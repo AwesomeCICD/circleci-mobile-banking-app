@@ -5,124 +5,359 @@ import BankingCore
 import Cards
 
 public enum TreasuryDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case queued
-    case archived
-    case approved
-    case draft
-    case failed
+    case rejected
     case submitted
+    case archived
+    case expired
+    case reversed
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived, .failed: return true
+        case .rejected, .archived, .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: TreasuryDescriptorRule.
-public struct TreasuryDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct TreasuryDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var notes: [String]
-    public var interestRate: Double
+    public var createdAt: Date
+    public var isReconciled: Bool
+    public var effectiveAt: Date
+    public var region: String
     public var requiresReview: Bool
     public var tags: [String]
-    public var amount: Money
-    public var region: String
-    public var effectiveAt: Date
+    public var notes: [String]
     public var riskScore: Double
-    public var isPrimary: Bool
-    public var merchantCategoryCode: Int64
+    public var accountNumber: String
+    public var feeAmount: Money
+    public var productCode: String
+    public var interestRate: Double
+    public var sequence: Int64
+    public var postedAt: Date?
     public var status: TreasuryDescriptorRuleStatus
 
-    public init(id: String, exchangeRate: Double, notes: [String], interestRate: Double, requiresReview: Bool, tags: [String], amount: Money, region: String, effectiveAt: Date, riskScore: Double, isPrimary: Bool, merchantCategoryCode: Int64, status: TreasuryDescriptorRuleStatus) {
+    public init(id: String, createdAt: Date, isReconciled: Bool, effectiveAt: Date, region: String, requiresReview: Bool, tags: [String], notes: [String], riskScore: Double, accountNumber: String, feeAmount: Money, productCode: String, interestRate: Double, sequence: Int64, postedAt: Date?, status: TreasuryDescriptorRuleStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.notes = notes
-        self.interestRate = interestRate
+        self.createdAt = createdAt
+        self.isReconciled = isReconciled
+        self.effectiveAt = effectiveAt
+        self.region = region
         self.requiresReview = requiresReview
         self.tags = tags
-        self.amount = amount
-        self.region = region
-        self.effectiveAt = effectiveAt
+        self.notes = notes
         self.riskScore = riskScore
-        self.isPrimary = isPrimary
-        self.merchantCategoryCode = merchantCategoryCode
+        self.accountNumber = accountNumber
+        self.feeAmount = feeAmount
+        self.productCode = productCode
+        self.interestRate = interestRate
+        self.sequence = sequence
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case notes = "notes"
-        case interestRate = "interest_rate"
+        case createdAt = "created_at"
+        case isReconciled = "is_reconciled"
+        case effectiveAt = "effective_at"
+        case region = "region"
         case requiresReview = "requires_review"
         case tags = "tags"
-        case amount = "amount"
-        case region = "region"
-        case effectiveAt = "effective_at"
+        case notes = "notes"
         case riskScore = "risk_score"
-        case isPrimary = "is_primary"
-        case merchantCategoryCode = "merchant_category_code"
+        case accountNumber = "account_number"
+        case feeAmount = "fee_amount"
+        case productCode = "product_code"
+        case interestRate = "interest_rate"
+        case sequence = "sequence"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "notes", "interest_rate", "requires_review", "tags", "amount", "region", "effective_at", "risk_score", "is_primary", "merchant_category_code", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "is_reconciled", "effective_at", "region", "requires_review", "tags", "notes", "risk_score", "account_number", "fee_amount", "product_code", "interest_rate", "sequence", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            notes.joined(separator: "|"),
-            String(interestRate),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            region,
             (requiresReview ? "Y" : "N"),
             tags.joined(separator: "|"),
-            MoneyFormatter.format(amount),
-            region,
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
             String(riskScore),
-            (isPrimary ? "Y" : "N"),
-            String(merchantCategoryCode),
+            accountNumber,
+            MoneyFormatter.format(feeAmount),
+            productCode,
+            String(interestRate),
+            String(sequence),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "TreasuryDescriptorRule \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(region) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(merchantCategoryCode))"
+        "TreasuryDescriptorRule \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "TRE") -> TreasuryDescriptorRule {
         TreasuryDescriptorRule(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            notes: ["1", "\(seed)"],
-            interestRate: Double(seed % 102) / 100.0,
-            requiresReview: seed % 2 == 0,
-            tags: ["4", "\(seed)"],
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            region: "\(prefix)-6-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            riskScore: Double(seed % 108) / 100.0,
-            isPrimary: seed % 2 == 0,
-            merchantCategoryCode: Int64(seed &* 21),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            isReconciled: seed % 3 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            region: "\(prefix)-3-\(seed)",
+            requiresReview: seed % 3 == 0,
+            tags: ["5", "\(seed)"],
+            notes: ["6", "\(seed)"],
+            riskScore: Double(seed % 107) / 100.0,
+            accountNumber: "\(prefix)-8-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-10-\(seed)",
+            interestRate: Double(seed % 111) / 100.0,
+            sequence: Int64(seed &* 23),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 103)) : nil,
             status: TreasuryDescriptorRuleStatus.allCases[seed % TreasuryDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: TreasuryDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> TreasuryDescriptorRule {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.tags = Redaction.mask(tags)
+        copy.notes = Redaction.mask(notes)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: TreasuryDescriptorRuleStatus) -> TreasuryDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case effectiveAt
+        case region
+        case riskScore
+        case accountNumber
+        case feeAmount
+        case productCode
+        case interestRate
+        case sequence
+    }
+
+    public static func sorted(_ records: [TreasuryDescriptorRule], by key: SortKey, ascending: Bool = true) -> [TreasuryDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [TreasuryDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

@@ -5,111 +5,300 @@ import BankingCore
 import Payments
 
 public enum DomesticReferralCreditStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case rejected
-    case pending
-    case active
-    case onHold
-    case archived
+    case inReview
     case failed
+    case archived
+    case reversed
+    case pending
+    case cancelled
+    case expired
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .archived, .failed: return true
+        case .failed, .archived, .reversed, .cancelled, .expired: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: DomesticReferralCredit.
-public struct DomesticReferralCredit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticReferralCredit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var currency: CurrencyCode
+    public var retryCount: Int64
     public var notes: [String]
-    public var effectiveAt: Date
+    public var tags: [String]
+    public var approvedBy: String?
+    public var externalID: String
     public var postedAt: Date?
-    public var amount: Money
-    public var riskScore: Double
+    public var channel: String
     public var closedAt: Date?
-    public var isReconciled: Bool
+    public var accountNumber: String
     public var createdAt: Date
+    public var region: String
     public var status: DomesticReferralCreditStatus
 
-    public init(id: String, currency: CurrencyCode, notes: [String], effectiveAt: Date, postedAt: Date?, amount: Money, riskScore: Double, closedAt: Date?, isReconciled: Bool, createdAt: Date, status: DomesticReferralCreditStatus) {
+    public init(id: String, retryCount: Int64, notes: [String], tags: [String], approvedBy: String?, externalID: String, postedAt: Date?, channel: String, closedAt: Date?, accountNumber: String, createdAt: Date, region: String, status: DomesticReferralCreditStatus) {
         self.id = id
-        self.currency = currency
+        self.retryCount = retryCount
         self.notes = notes
-        self.effectiveAt = effectiveAt
+        self.tags = tags
+        self.approvedBy = approvedBy
+        self.externalID = externalID
         self.postedAt = postedAt
-        self.amount = amount
-        self.riskScore = riskScore
+        self.channel = channel
         self.closedAt = closedAt
-        self.isReconciled = isReconciled
+        self.accountNumber = accountNumber
         self.createdAt = createdAt
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case currency = "currency"
+        case retryCount = "retry_count"
         case notes = "notes"
-        case effectiveAt = "effective_at"
+        case tags = "tags"
+        case approvedBy = "approved_by"
+        case externalID = "external_i_d"
         case postedAt = "posted_at"
-        case amount = "amount"
-        case riskScore = "risk_score"
+        case channel = "channel"
         case closedAt = "closed_at"
-        case isReconciled = "is_reconciled"
+        case accountNumber = "account_number"
         case createdAt = "created_at"
+        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "currency", "notes", "effective_at", "posted_at", "amount", "risk_score", "closed_at", "is_reconciled", "created_at", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "notes", "tags", "approved_by", "external_i_d", "posted_at", "channel", "closed_at", "account_number", "created_at", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            currency.rawValue,
+            String(retryCount),
             notes.joined(separator: "|"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            tags.joined(separator: "|"),
+            (approvedBy ?? ""),
+            externalID,
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(amount),
-            String(riskScore),
+            channel,
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isReconciled ? "Y" : "N"),
+            accountNumber,
             String(Int(createdAt.timeIntervalSince1970)),
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticReferralCredit \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "DomesticReferralCredit \(id) [\(status.rawValue)] \(String(retryCount)) · \(externalID) · \(channel) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticReferralCredit {
         DomesticReferralCredit(
             id: "\(prefix)-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            retryCount: Int64(seed &* 11),
             notes: ["1", "\(seed)"],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            riskScore: Double(seed % 105) / 100.0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            isReconciled: seed % 3 == 0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            tags: ["2", "\(seed)"],
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            externalID: "\(prefix)-4-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            channel: "\(prefix)-6-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            accountNumber: "\(prefix)-8-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            region: "\(prefix)-10-\(seed)",
             status: DomesticReferralCreditStatus.allCases[seed % DomesticReferralCreditStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticReferralCredit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticReferralCredit {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.tags = Redaction.mask(tags)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.externalID = Redaction.mask(externalID)
+        copy.channel = Redaction.mask(channel)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DomesticReferralCredit {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DomesticReferralCredit {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DomesticReferralCredit {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DomesticReferralCredit {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DomesticReferralCredit {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DomesticReferralCredit {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DomesticReferralCredit {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DomesticReferralCredit {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DomesticReferralCredit {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DomesticReferralCredit {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DomesticReferralCredit {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticReferralCreditStatus) -> DomesticReferralCredit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case externalID
+        case channel
+        case accountNumber
+        case createdAt
+        case region
+    }
+
+    public static func sorted(_ records: [DomesticReferralCredit], by key: SortKey, ascending: Bool = true) -> [DomesticReferralCredit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticReferralCredit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

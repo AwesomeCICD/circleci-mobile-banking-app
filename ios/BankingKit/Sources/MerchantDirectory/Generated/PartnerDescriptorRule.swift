@@ -5,149 +5,312 @@ import BankingCore
 import Cards
 
 public enum PartnerDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case archived
+    case pending
     case rejected
-    case draft
     case expired
     case queued
     case inReview
-    case settled
-    case submitted
+    case draft
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .expired, .settled: return true
+        case .rejected, .expired, .archived: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: PartnerDescriptorRule.
-public struct PartnerDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PartnerDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var amount: Money
-    public var isReconciled: Bool
-    public var memo: String?
-    public var externalID: String
-    public var sequence: Int64
-    public var isPrimary: Bool
-    public var merchantCategoryCode: Int64
-    public var feeAmount: Money
-    public var customerID: String
-    public var createdAt: Date
-    public var exchangeRate: Double
     public var channel: String
-    public var parentID: String?
+    public var productCode: String
+    public var merchantCategoryCode: Int64
+    public var interestRate: Double
     public var riskScore: Double
+    public var feeAmount: Money
+    public var effectiveAt: Date
+    public var currency: CurrencyCode
+    public var customerID: String
+    public var memo: String?
+    public var isPrimary: Bool
     public var status: PartnerDescriptorRuleStatus
 
-    public init(id: String, branchCode: String, amount: Money, isReconciled: Bool, memo: String?, externalID: String, sequence: Int64, isPrimary: Bool, merchantCategoryCode: Int64, feeAmount: Money, customerID: String, createdAt: Date, exchangeRate: Double, channel: String, parentID: String?, riskScore: Double, status: PartnerDescriptorRuleStatus) {
+    public init(id: String, channel: String, productCode: String, merchantCategoryCode: Int64, interestRate: Double, riskScore: Double, feeAmount: Money, effectiveAt: Date, currency: CurrencyCode, customerID: String, memo: String?, isPrimary: Bool, status: PartnerDescriptorRuleStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.amount = amount
-        self.isReconciled = isReconciled
-        self.memo = memo
-        self.externalID = externalID
-        self.sequence = sequence
-        self.isPrimary = isPrimary
-        self.merchantCategoryCode = merchantCategoryCode
-        self.feeAmount = feeAmount
-        self.customerID = customerID
-        self.createdAt = createdAt
-        self.exchangeRate = exchangeRate
         self.channel = channel
-        self.parentID = parentID
+        self.productCode = productCode
+        self.merchantCategoryCode = merchantCategoryCode
+        self.interestRate = interestRate
         self.riskScore = riskScore
+        self.feeAmount = feeAmount
+        self.effectiveAt = effectiveAt
+        self.currency = currency
+        self.customerID = customerID
+        self.memo = memo
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case amount = "amount"
-        case isReconciled = "is_reconciled"
-        case memo = "memo"
-        case externalID = "external_i_d"
-        case sequence = "sequence"
-        case isPrimary = "is_primary"
-        case merchantCategoryCode = "merchant_category_code"
-        case feeAmount = "fee_amount"
-        case customerID = "customer_i_d"
-        case createdAt = "created_at"
-        case exchangeRate = "exchange_rate"
         case channel = "channel"
-        case parentID = "parent_i_d"
+        case productCode = "product_code"
+        case merchantCategoryCode = "merchant_category_code"
+        case interestRate = "interest_rate"
         case riskScore = "risk_score"
+        case feeAmount = "fee_amount"
+        case effectiveAt = "effective_at"
+        case currency = "currency"
+        case customerID = "customer_i_d"
+        case memo = "memo"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "amount", "is_reconciled", "memo", "external_i_d", "sequence", "is_primary", "merchant_category_code", "fee_amount", "customer_i_d", "created_at", "exchange_rate", "channel", "parent_i_d", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "product_code", "merchant_category_code", "interest_rate", "risk_score", "fee_amount", "effective_at", "currency", "customer_i_d", "memo", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            MoneyFormatter.format(amount),
-            (isReconciled ? "Y" : "N"),
-            (memo ?? ""),
-            externalID,
-            String(sequence),
-            (isPrimary ? "Y" : "N"),
-            String(merchantCategoryCode),
-            MoneyFormatter.format(feeAmount),
-            customerID,
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(exchangeRate),
             channel,
-            (parentID ?? ""),
+            productCode,
+            String(merchantCategoryCode),
+            String(interestRate),
             String(riskScore),
+            MoneyFormatter.format(feeAmount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            currency.rawValue,
+            customerID,
+            (memo ?? ""),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PartnerDescriptorRule \(id) [\(status.rawValue)] \(branchCode) · \(MoneyFormatter.format(amount)) · \(externalID) · \(String(sequence))"
+        "PartnerDescriptorRule \(id) [\(status.rawValue)] \(channel) · \(productCode) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "PAR") -> PartnerDescriptorRule {
         PartnerDescriptorRule(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            isReconciled: seed % 4 == 0,
-            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            externalID: "\(prefix)-4-\(seed)",
-            sequence: Int64(seed &* 16),
-            isPrimary: seed % 2 == 0,
-            merchantCategoryCode: Int64(seed &* 18),
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            customerID: "\(prefix)-9-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            exchangeRate: Double(seed % 111) / 100.0,
-            channel: "\(prefix)-12-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-13-\(seed)",
-            riskScore: Double(seed % 114) / 100.0,
+            channel: "\(prefix)-0-\(seed)",
+            productCode: "\(prefix)-1-\(seed)",
+            merchantCategoryCode: Int64(seed &* 13),
+            interestRate: Double(seed % 103) / 100.0,
+            riskScore: Double(seed % 104) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            customerID: "\(prefix)-8-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            isPrimary: seed % 3 == 0,
             status: PartnerDescriptorRuleStatus.allCases[seed % PartnerDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PartnerDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PartnerDescriptorRule {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.productCode = Redaction.mask(productCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PartnerDescriptorRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PartnerDescriptorRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PartnerDescriptorRule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PartnerDescriptorRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PartnerDescriptorRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PartnerDescriptorRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PartnerDescriptorRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PartnerDescriptorRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PartnerDescriptorRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PartnerDescriptorRule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PartnerDescriptorRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: PartnerDescriptorRuleStatus) -> PartnerDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case productCode
+        case merchantCategoryCode
+        case interestRate
+        case riskScore
+        case feeAmount
+        case effectiveAt
+        case customerID
+    }
+
+    public static func sorted(_ records: [PartnerDescriptorRule], by key: SortKey, ascending: Bool = true) -> [PartnerDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PartnerDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

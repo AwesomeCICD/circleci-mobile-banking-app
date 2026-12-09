@@ -21,7 +21,7 @@ public enum ConsumerRiskSignalStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// RiskScoring record: ConsumerRiskSignal.
-public struct ConsumerRiskSignal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerRiskSignal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var channel: String
     public var notes: [String]
@@ -111,6 +111,166 @@ public struct ConsumerRiskSignal: Codable, Hashable, Sendable, Identifiable, Val
             accountNumber: "\(prefix)-8-\(seed)",
             status: ConsumerRiskSignalStatus.allCases[seed % ConsumerRiskSignalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerRiskSignal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerRiskSignal {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.notes = Redaction.mask(notes)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> ConsumerRiskSignal {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ConsumerRiskSignal {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ConsumerRiskSignal {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> ConsumerRiskSignal {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ConsumerRiskSignal {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> ConsumerRiskSignal {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> ConsumerRiskSignal {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ConsumerRiskSignal {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ConsumerRiskSignal {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerRiskSignalStatus) -> ConsumerRiskSignal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case settlementDate
+        case retryCount
+        case feeAmount
+        case exchangeRate
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [ConsumerRiskSignal], by key: SortKey, ascending: Bool = true) -> [ConsumerRiskSignal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerRiskSignal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

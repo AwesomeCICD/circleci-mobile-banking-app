@@ -6,118 +6,320 @@ import IBAN
 import AccountLedger
 
 public enum BatchTaxWithholdingStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case draft
-    case approved
-    case submitted
+    case reversed
     case pending
+    case submitted
+    case cancelled
+    case inReview
+    case failed
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected: return true
+        case .reversed, .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: BatchTaxWithholding.
-public struct BatchTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var accountNumber: String
-    public var postedAt: Date?
-    public var tags: [String]
-    public var settlementDate: Date
-    public var productCode: String
     public var notes: [String]
-    public var memo: String?
-    public var branchCode: String
     public var retryCount: Int64
+    public var postedAt: Date?
+    public var productCode: String
+    public var branchCode: String
+    public var feeAmount: Money
+    public var customerID: String
+    public var merchantCategoryCode: Int64
+    public var isPrimary: Bool
+    public var settlementDate: Date
+    public var closedAt: Date?
+    public var isReconciled: Bool
     public var status: BatchTaxWithholdingStatus
 
-    public init(id: String, amount: Money, accountNumber: String, postedAt: Date?, tags: [String], settlementDate: Date, productCode: String, notes: [String], memo: String?, branchCode: String, retryCount: Int64, status: BatchTaxWithholdingStatus) {
+    public init(id: String, notes: [String], retryCount: Int64, postedAt: Date?, productCode: String, branchCode: String, feeAmount: Money, customerID: String, merchantCategoryCode: Int64, isPrimary: Bool, settlementDate: Date, closedAt: Date?, isReconciled: Bool, status: BatchTaxWithholdingStatus) {
         self.id = id
-        self.amount = amount
-        self.accountNumber = accountNumber
-        self.postedAt = postedAt
-        self.tags = tags
-        self.settlementDate = settlementDate
-        self.productCode = productCode
         self.notes = notes
-        self.memo = memo
-        self.branchCode = branchCode
         self.retryCount = retryCount
+        self.postedAt = postedAt
+        self.productCode = productCode
+        self.branchCode = branchCode
+        self.feeAmount = feeAmount
+        self.customerID = customerID
+        self.merchantCategoryCode = merchantCategoryCode
+        self.isPrimary = isPrimary
+        self.settlementDate = settlementDate
+        self.closedAt = closedAt
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case accountNumber = "account_number"
-        case postedAt = "posted_at"
-        case tags = "tags"
-        case settlementDate = "settlement_date"
-        case productCode = "product_code"
         case notes = "notes"
-        case memo = "memo"
-        case branchCode = "branch_code"
         case retryCount = "retry_count"
+        case postedAt = "posted_at"
+        case productCode = "product_code"
+        case branchCode = "branch_code"
+        case feeAmount = "fee_amount"
+        case customerID = "customer_i_d"
+        case merchantCategoryCode = "merchant_category_code"
+        case isPrimary = "is_primary"
+        case settlementDate = "settlement_date"
+        case closedAt = "closed_at"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "account_number", "posted_at", "tags", "settlement_date", "product_code", "notes", "memo", "branch_code", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "retry_count", "posted_at", "product_code", "branch_code", "fee_amount", "customer_i_d", "merchant_category_code", "is_primary", "settlement_date", "closed_at", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            accountNumber,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            tags.joined(separator: "|"),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            productCode,
             notes.joined(separator: "|"),
-            (memo ?? ""),
-            branchCode,
             String(retryCount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            productCode,
+            branchCode,
+            MoneyFormatter.format(feeAmount),
+            customerID,
+            String(merchantCategoryCode),
+            (isPrimary ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchTaxWithholding \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(accountNumber) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(productCode)"
+        "BatchTaxWithholding \(id) [\(status.rawValue)] \(String(retryCount)) · \(productCode) · \(branchCode) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchTaxWithholding {
         BatchTaxWithholding(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            accountNumber: "\(prefix)-1-\(seed)",
+            notes: ["0", "\(seed)"],
+            retryCount: Int64(seed &* 12),
             postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            tags: ["3", "\(seed)"],
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            productCode: "\(prefix)-5-\(seed)",
-            notes: ["6", "\(seed)"],
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            branchCode: "\(prefix)-8-\(seed)",
-            retryCount: Int64(seed &* 20),
+            productCode: "\(prefix)-3-\(seed)",
+            branchCode: "\(prefix)-4-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-6-\(seed)",
+            merchantCategoryCode: Int64(seed &* 18),
+            isPrimary: seed % 4 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            isReconciled: seed % 4 == 0,
             status: BatchTaxWithholdingStatus.allCases[seed % BatchTaxWithholdingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchTaxWithholding) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchTaxWithholding {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BatchTaxWithholding {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BatchTaxWithholding {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BatchTaxWithholding {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BatchTaxWithholding {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> BatchTaxWithholding {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BatchTaxWithholding {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> BatchTaxWithholding {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchTaxWithholding {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BatchTaxWithholding {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchTaxWithholding {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> BatchTaxWithholding {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> BatchTaxWithholding {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchTaxWithholdingStatus) -> BatchTaxWithholding {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case productCode
+        case branchCode
+        case feeAmount
+        case customerID
+        case merchantCategoryCode
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [BatchTaxWithholding], by key: SortKey, ascending: Bool = true) -> [BatchTaxWithholding] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchTaxWithholding]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

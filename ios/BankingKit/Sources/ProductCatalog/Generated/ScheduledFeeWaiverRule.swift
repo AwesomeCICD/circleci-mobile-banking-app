@@ -5,119 +5,289 @@ import BankingCore
 import Fees
 
 public enum ScheduledFeeWaiverRuleStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case queued
+    case active
     case inReview
-    case failed
-    case draft
-    case pending
     case settled
+    case pending
+    case onHold
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .failed, .settled: return true
+        case .settled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: ScheduledFeeWaiverRule.
-public struct ScheduledFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var customerID: String
-    public var notes: [String]
-    public var isReconciled: Bool
-    public var postedAt: Date?
-    public var interestRate: Double
-    public var isPrimary: Bool
+    public var settlementDate: Date
+    public var requiresReview: Bool
     public var approvedBy: String?
     public var parentID: String?
-    public var externalID: String
+    public var limitAmount: Money
+    public var sequence: Int64
+    public var availableBalance: Money
+    public var amount: Money
+    public var counterpartyIBAN: String
+    public var isPrimary: Bool
     public var status: ScheduledFeeWaiverRuleStatus
 
-    public init(id: String, region: String, customerID: String, notes: [String], isReconciled: Bool, postedAt: Date?, interestRate: Double, isPrimary: Bool, approvedBy: String?, parentID: String?, externalID: String, status: ScheduledFeeWaiverRuleStatus) {
+    public init(id: String, settlementDate: Date, requiresReview: Bool, approvedBy: String?, parentID: String?, limitAmount: Money, sequence: Int64, availableBalance: Money, amount: Money, counterpartyIBAN: String, isPrimary: Bool, status: ScheduledFeeWaiverRuleStatus) {
         self.id = id
-        self.region = region
-        self.customerID = customerID
-        self.notes = notes
-        self.isReconciled = isReconciled
-        self.postedAt = postedAt
-        self.interestRate = interestRate
-        self.isPrimary = isPrimary
+        self.settlementDate = settlementDate
+        self.requiresReview = requiresReview
         self.approvedBy = approvedBy
         self.parentID = parentID
-        self.externalID = externalID
+        self.limitAmount = limitAmount
+        self.sequence = sequence
+        self.availableBalance = availableBalance
+        self.amount = amount
+        self.counterpartyIBAN = counterpartyIBAN
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case customerID = "customer_i_d"
-        case notes = "notes"
-        case isReconciled = "is_reconciled"
-        case postedAt = "posted_at"
-        case interestRate = "interest_rate"
-        case isPrimary = "is_primary"
+        case settlementDate = "settlement_date"
+        case requiresReview = "requires_review"
         case approvedBy = "approved_by"
         case parentID = "parent_i_d"
-        case externalID = "external_i_d"
+        case limitAmount = "limit_amount"
+        case sequence = "sequence"
+        case availableBalance = "available_balance"
+        case amount = "amount"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "customer_i_d", "notes", "is_reconciled", "posted_at", "interest_rate", "is_primary", "approved_by", "parent_i_d", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "requires_review", "approved_by", "parent_i_d", "limit_amount", "sequence", "available_balance", "amount", "counterparty_i_b_a_n", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            customerID,
-            notes.joined(separator: "|"),
-            (isReconciled ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(interestRate),
-            (isPrimary ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
             (approvedBy ?? ""),
             (parentID ?? ""),
-            externalID,
+            MoneyFormatter.format(limitAmount),
+            String(sequence),
+            MoneyFormatter.format(availableBalance),
+            MoneyFormatter.format(amount),
+            counterpartyIBAN,
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledFeeWaiverRule \(id) [\(status.rawValue)] \(region) · \(customerID) · \(externalID)"
+        "ScheduledFeeWaiverRule \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(String(sequence)) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledFeeWaiverRule {
         ScheduledFeeWaiverRule(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            customerID: "\(prefix)-1-\(seed)",
-            notes: ["2", "\(seed)"],
-            isReconciled: seed % 2 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            interestRate: Double(seed % 105) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            requiresReview: seed % 3 == 0,
+            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 16),
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
             isPrimary: seed % 2 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
             status: ScheduledFeeWaiverRuleStatus.allCases[seed % ScheduledFeeWaiverRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledFeeWaiverRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.parentID = Redaction.mask(parentID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledFeeWaiverRuleStatus) -> ScheduledFeeWaiverRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case limitAmount
+        case sequence
+        case availableBalance
+        case amount
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [ScheduledFeeWaiverRule], by key: SortKey, ascending: Bool = true) -> [ScheduledFeeWaiverRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledFeeWaiverRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

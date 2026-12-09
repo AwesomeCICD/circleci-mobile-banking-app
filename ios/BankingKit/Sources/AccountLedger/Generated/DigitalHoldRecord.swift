@@ -4,120 +4,319 @@ import Foundation
 import BankingCore
 
 public enum DigitalHoldRecordStatus: String, Codable, CaseIterable, Sendable {
-    case queued
+    case cancelled
+    case inReview
+    case onHold
     case submitted
-    case active
-    case expired
-    case settled
-    case draft
-    case pending
     case approved
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .settled: return true
+        case .cancelled, .archived: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: DigitalHoldRecord.
-public struct DigitalHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var requiresReview: Bool
-    public var reference: String
-    public var settlementDate: Date
-    public var retryCount: Int64
-    public var tags: [String]
+    public var sequence: Int64
+    public var amount: Money
     public var availableBalance: Money
-    public var counterpartyIBAN: String
-    public var exchangeRate: Double
+    public var merchantCategoryCode: Int64
     public var riskScore: Double
+    public var feeAmount: Money
+    public var notes: [String]
+    public var isReconciled: Bool
+    public var accountNumber: String
+    public var isPrimary: Bool
+    public var channel: String
     public var status: DigitalHoldRecordStatus
 
-    public init(id: String, region: String, requiresReview: Bool, reference: String, settlementDate: Date, retryCount: Int64, tags: [String], availableBalance: Money, counterpartyIBAN: String, exchangeRate: Double, riskScore: Double, status: DigitalHoldRecordStatus) {
+    public init(id: String, sequence: Int64, amount: Money, availableBalance: Money, merchantCategoryCode: Int64, riskScore: Double, feeAmount: Money, notes: [String], isReconciled: Bool, accountNumber: String, isPrimary: Bool, channel: String, status: DigitalHoldRecordStatus) {
         self.id = id
-        self.region = region
-        self.requiresReview = requiresReview
-        self.reference = reference
-        self.settlementDate = settlementDate
-        self.retryCount = retryCount
-        self.tags = tags
+        self.sequence = sequence
+        self.amount = amount
         self.availableBalance = availableBalance
-        self.counterpartyIBAN = counterpartyIBAN
-        self.exchangeRate = exchangeRate
+        self.merchantCategoryCode = merchantCategoryCode
         self.riskScore = riskScore
+        self.feeAmount = feeAmount
+        self.notes = notes
+        self.isReconciled = isReconciled
+        self.accountNumber = accountNumber
+        self.isPrimary = isPrimary
+        self.channel = channel
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case requiresReview = "requires_review"
-        case reference = "reference"
-        case settlementDate = "settlement_date"
-        case retryCount = "retry_count"
-        case tags = "tags"
+        case sequence = "sequence"
+        case amount = "amount"
         case availableBalance = "available_balance"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case exchangeRate = "exchange_rate"
+        case merchantCategoryCode = "merchant_category_code"
         case riskScore = "risk_score"
+        case feeAmount = "fee_amount"
+        case notes = "notes"
+        case isReconciled = "is_reconciled"
+        case accountNumber = "account_number"
+        case isPrimary = "is_primary"
+        case channel = "channel"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "requires_review", "reference", "settlement_date", "retry_count", "tags", "available_balance", "counterparty_i_b_a_n", "exchange_rate", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "sequence", "amount", "available_balance", "merchant_category_code", "risk_score", "fee_amount", "notes", "is_reconciled", "account_number", "is_primary", "channel", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            (requiresReview ? "Y" : "N"),
-            reference,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(retryCount),
-            tags.joined(separator: "|"),
+            String(sequence),
+            MoneyFormatter.format(amount),
             MoneyFormatter.format(availableBalance),
-            counterpartyIBAN,
-            String(exchangeRate),
+            String(merchantCategoryCode),
             String(riskScore),
+            MoneyFormatter.format(feeAmount),
+            notes.joined(separator: "|"),
+            (isReconciled ? "Y" : "N"),
+            accountNumber,
+            (isPrimary ? "Y" : "N"),
+            channel,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalHoldRecord \(id) [\(status.rawValue)] \(region) · \(reference) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(retryCount))"
+        "DigitalHoldRecord \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(availableBalance)) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalHoldRecord {
         DigitalHoldRecord(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            requiresReview: seed % 3 == 0,
-            reference: "\(prefix)-2-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            retryCount: Int64(seed &* 15),
-            tags: ["5", "\(seed)"],
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-7-\(seed)",
-            exchangeRate: Double(seed % 108) / 100.0,
-            riskScore: Double(seed % 109) / 100.0,
+            sequence: Int64(seed &* 11),
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 14),
+            riskScore: Double(seed % 104) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            notes: ["6", "\(seed)"],
+            isReconciled: seed % 3 == 0,
+            accountNumber: "\(prefix)-8-\(seed)",
+            isPrimary: seed % 2 == 0,
+            channel: "\(prefix)-10-\(seed)",
             status: DigitalHoldRecordStatus.allCases[seed % DigitalHoldRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalHoldRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalHoldRecord {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DigitalHoldRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DigitalHoldRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DigitalHoldRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DigitalHoldRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DigitalHoldRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DigitalHoldRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DigitalHoldRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DigitalHoldRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DigitalHoldRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DigitalHoldRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DigitalHoldRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalHoldRecordStatus) -> DigitalHoldRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case amount
+        case availableBalance
+        case merchantCategoryCode
+        case riskScore
+        case feeAmount
+        case accountNumber
+        case channel
+    }
+
+    public static func sorted(_ records: [DigitalHoldRecord], by key: SortKey, ascending: Bool = true) -> [DigitalHoldRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalHoldRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

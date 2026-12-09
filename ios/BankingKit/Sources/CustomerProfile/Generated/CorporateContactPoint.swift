@@ -21,7 +21,7 @@ public enum CorporateContactPointStatus: String, Codable, CaseIterable, Sendable
 }
 
 /// CustomerProfile record: CorporateContactPoint.
-public struct CorporateContactPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateContactPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var feeAmount: Money
     public var settlementDate: Date
@@ -115,6 +115,170 @@ public struct CorporateContactPoint: Codable, Hashable, Sendable, Identifiable, 
             postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
             status: CorporateContactPointStatus.allCases[seed % CorporateContactPointStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateContactPoint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateContactPoint {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> CorporateContactPoint {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CorporateContactPoint {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CorporateContactPoint {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CorporateContactPoint {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CorporateContactPoint {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CorporateContactPoint {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CorporateContactPoint {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> CorporateContactPoint {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CorporateContactPoint {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CorporateContactPoint {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateContactPointStatus) -> CorporateContactPoint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case settlementDate
+        case retryCount
+        case region
+        case createdAt
+        case channel
+    }
+
+    public static func sorted(_ records: [CorporateContactPoint], by key: SortKey, ascending: Bool = true) -> [CorporateContactPoint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateContactPoint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

@@ -6,144 +6,364 @@ import Cards
 import Limits
 
 public enum DigitalChargebackRecordStatus: String, Codable, CaseIterable, Sendable {
+    case inReview
     case active
-    case pending
-    case queued
-    case approved
+    case cancelled
+    case archived
 
     public var isTerminal: Bool {
         switch self {
+        case .cancelled, .archived: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: DigitalChargebackRecord.
-public struct DigitalChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var closedAt: Date?
-    public var region: String
-    public var interestRate: Double
-    public var availableBalance: Money
-    public var approvedBy: String?
-    public var reference: String
-    public var productCode: String
-    public var settlementDate: Date
-    public var requiresReview: Bool
-    public var customerID: String
     public var postedAt: Date?
+    public var region: String
     public var merchantCategoryCode: Int64
+    public var retryCount: Int64
+    public var sequence: Int64
+    public var productCode: String
+    public var tags: [String]
+    public var branchCode: String
     public var createdAt: Date
-    public var channel: String
+    public var reference: String
+    public var effectiveAt: Date
+    public var customerID: String
+    public var notes: [String]
+    public var externalID: String
     public var status: DigitalChargebackRecordStatus
 
-    public init(id: String, tags: [String], closedAt: Date?, region: String, interestRate: Double, availableBalance: Money, approvedBy: String?, reference: String, productCode: String, settlementDate: Date, requiresReview: Bool, customerID: String, postedAt: Date?, merchantCategoryCode: Int64, createdAt: Date, channel: String, status: DigitalChargebackRecordStatus) {
+    public init(id: String, postedAt: Date?, region: String, merchantCategoryCode: Int64, retryCount: Int64, sequence: Int64, productCode: String, tags: [String], branchCode: String, createdAt: Date, reference: String, effectiveAt: Date, customerID: String, notes: [String], externalID: String, status: DigitalChargebackRecordStatus) {
         self.id = id
-        self.tags = tags
-        self.closedAt = closedAt
-        self.region = region
-        self.interestRate = interestRate
-        self.availableBalance = availableBalance
-        self.approvedBy = approvedBy
-        self.reference = reference
-        self.productCode = productCode
-        self.settlementDate = settlementDate
-        self.requiresReview = requiresReview
-        self.customerID = customerID
         self.postedAt = postedAt
+        self.region = region
         self.merchantCategoryCode = merchantCategoryCode
+        self.retryCount = retryCount
+        self.sequence = sequence
+        self.productCode = productCode
+        self.tags = tags
+        self.branchCode = branchCode
         self.createdAt = createdAt
-        self.channel = channel
+        self.reference = reference
+        self.effectiveAt = effectiveAt
+        self.customerID = customerID
+        self.notes = notes
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case closedAt = "closed_at"
-        case region = "region"
-        case interestRate = "interest_rate"
-        case availableBalance = "available_balance"
-        case approvedBy = "approved_by"
-        case reference = "reference"
-        case productCode = "product_code"
-        case settlementDate = "settlement_date"
-        case requiresReview = "requires_review"
-        case customerID = "customer_i_d"
         case postedAt = "posted_at"
+        case region = "region"
         case merchantCategoryCode = "merchant_category_code"
+        case retryCount = "retry_count"
+        case sequence = "sequence"
+        case productCode = "product_code"
+        case tags = "tags"
+        case branchCode = "branch_code"
         case createdAt = "created_at"
-        case channel = "channel"
+        case reference = "reference"
+        case effectiveAt = "effective_at"
+        case customerID = "customer_i_d"
+        case notes = "notes"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "closed_at", "region", "interest_rate", "available_balance", "approved_by", "reference", "product_code", "settlement_date", "requires_review", "customer_i_d", "posted_at", "merchant_category_code", "created_at", "channel", "status"]
+    public static let csvHeader: [String] = ["id", "posted_at", "region", "merchant_category_code", "retry_count", "sequence", "product_code", "tags", "branch_code", "created_at", "reference", "effective_at", "customer_i_d", "notes", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            region,
-            String(interestRate),
-            MoneyFormatter.format(availableBalance),
-            (approvedBy ?? ""),
-            reference,
-            productCode,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (requiresReview ? "Y" : "N"),
-            customerID,
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            region,
             String(merchantCategoryCode),
+            String(retryCount),
+            String(sequence),
+            productCode,
+            tags.joined(separator: "|"),
+            branchCode,
             String(Int(createdAt.timeIntervalSince1970)),
-            channel,
+            reference,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            customerID,
+            notes.joined(separator: "|"),
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalChargebackRecord \(id) [\(status.rawValue)] \(region) · \(MoneyFormatter.format(availableBalance)) · \(reference) · \(productCode)"
+        "DigitalChargebackRecord \(id) [\(status.rawValue)] \(region) · \(String(merchantCategoryCode)) · \(String(retryCount)) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalChargebackRecord {
         DigitalChargebackRecord(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            region: "\(prefix)-2-\(seed)",
-            interestRate: Double(seed % 103) / 100.0,
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            reference: "\(prefix)-6-\(seed)",
-            productCode: "\(prefix)-7-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            requiresReview: seed % 2 == 0,
-            customerID: "\(prefix)-10-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
-            merchantCategoryCode: Int64(seed &* 23),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
-            channel: "\(prefix)-14-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            region: "\(prefix)-1-\(seed)",
+            merchantCategoryCode: Int64(seed &* 13),
+            retryCount: Int64(seed &* 14),
+            sequence: Int64(seed &* 15),
+            productCode: "\(prefix)-5-\(seed)",
+            tags: ["6", "\(seed)"],
+            branchCode: "\(prefix)-7-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            reference: "\(prefix)-9-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            customerID: "\(prefix)-11-\(seed)",
+            notes: ["12", "\(seed)"],
+            externalID: "\(prefix)-13-\(seed)",
             status: DigitalChargebackRecordStatus.allCases[seed % DigitalChargebackRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalChargebackRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalChargebackRecord {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.productCode = Redaction.mask(productCode)
+        copy.tags = Redaction.mask(tags)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DigitalChargebackRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DigitalChargebackRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DigitalChargebackRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DigitalChargebackRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DigitalChargebackRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DigitalChargebackRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DigitalChargebackRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DigitalChargebackRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DigitalChargebackRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DigitalChargebackRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DigitalChargebackRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DigitalChargebackRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DigitalChargebackRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DigitalChargebackRecord {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalChargebackRecordStatus) -> DigitalChargebackRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case merchantCategoryCode
+        case retryCount
+        case sequence
+        case productCode
+        case branchCode
+        case createdAt
+        case reference
+        case effectiveAt
+        case customerID
+        case externalID
+    }
+
+    public static func sorted(_ records: [DigitalChargebackRecord], by key: SortKey, ascending: Bool = true) -> [DigitalChargebackRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalChargebackRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

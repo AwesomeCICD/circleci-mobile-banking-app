@@ -4,148 +4,298 @@ import Foundation
 import BankingCore
 
 public enum CommercialAccrualRecordStatus: String, Codable, CaseIterable, Sendable {
+    case onHold
+    case draft
     case cancelled
+    case approved
+    case pending
     case active
-    case reversed
-    case queued
-    case archived
-    case failed
-    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed, .archived, .failed: return true
+        case .cancelled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: CommercialAccrualRecord.
-public struct CommercialAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CommercialAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var productCode: String
-    public var postedAt: Date?
-    public var branchCode: String
-    public var availableBalance: Money
-    public var currency: CurrencyCode
-    public var createdAt: Date
-    public var isPrimary: Bool
-    public var accountNumber: String
-    public var reference: String
-    public var channel: String
     public var riskScore: Double
-    public var notes: [String]
-    public var sequence: Int64
+    public var isPrimary: Bool
+    public var interestRate: Double
     public var customerID: String
+    public var merchantCategoryCode: Int64
     public var counterpartyIBAN: String
+    public var productCode: String
+    public var exchangeRate: Double
+    public var closedAt: Date?
+    public var region: String
     public var status: CommercialAccrualRecordStatus
 
-    public init(id: String, productCode: String, postedAt: Date?, branchCode: String, availableBalance: Money, currency: CurrencyCode, createdAt: Date, isPrimary: Bool, accountNumber: String, reference: String, channel: String, riskScore: Double, notes: [String], sequence: Int64, customerID: String, counterpartyIBAN: String, status: CommercialAccrualRecordStatus) {
+    public init(id: String, riskScore: Double, isPrimary: Bool, interestRate: Double, customerID: String, merchantCategoryCode: Int64, counterpartyIBAN: String, productCode: String, exchangeRate: Double, closedAt: Date?, region: String, status: CommercialAccrualRecordStatus) {
         self.id = id
-        self.productCode = productCode
-        self.postedAt = postedAt
-        self.branchCode = branchCode
-        self.availableBalance = availableBalance
-        self.currency = currency
-        self.createdAt = createdAt
-        self.isPrimary = isPrimary
-        self.accountNumber = accountNumber
-        self.reference = reference
-        self.channel = channel
         self.riskScore = riskScore
-        self.notes = notes
-        self.sequence = sequence
+        self.isPrimary = isPrimary
+        self.interestRate = interestRate
         self.customerID = customerID
+        self.merchantCategoryCode = merchantCategoryCode
         self.counterpartyIBAN = counterpartyIBAN
+        self.productCode = productCode
+        self.exchangeRate = exchangeRate
+        self.closedAt = closedAt
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case productCode = "product_code"
-        case postedAt = "posted_at"
-        case branchCode = "branch_code"
-        case availableBalance = "available_balance"
-        case currency = "currency"
-        case createdAt = "created_at"
-        case isPrimary = "is_primary"
-        case accountNumber = "account_number"
-        case reference = "reference"
-        case channel = "channel"
         case riskScore = "risk_score"
-        case notes = "notes"
-        case sequence = "sequence"
+        case isPrimary = "is_primary"
+        case interestRate = "interest_rate"
         case customerID = "customer_i_d"
+        case merchantCategoryCode = "merchant_category_code"
         case counterpartyIBAN = "counterparty_i_b_a_n"
+        case productCode = "product_code"
+        case exchangeRate = "exchange_rate"
+        case closedAt = "closed_at"
+        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "product_code", "posted_at", "branch_code", "available_balance", "currency", "created_at", "is_primary", "account_number", "reference", "channel", "risk_score", "notes", "sequence", "customer_i_d", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "risk_score", "is_primary", "interest_rate", "customer_i_d", "merchant_category_code", "counterparty_i_b_a_n", "product_code", "exchange_rate", "closed_at", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            productCode,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            branchCode,
-            MoneyFormatter.format(availableBalance),
-            currency.rawValue,
-            String(Int(createdAt.timeIntervalSince1970)),
-            (isPrimary ? "Y" : "N"),
-            accountNumber,
-            reference,
-            channel,
             String(riskScore),
-            notes.joined(separator: "|"),
-            String(sequence),
+            (isPrimary ? "Y" : "N"),
+            String(interestRate),
             customerID,
+            String(merchantCategoryCode),
             counterpartyIBAN,
+            productCode,
+            String(exchangeRate),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CommercialAccrualRecord \(id) [\(status.rawValue)] \(productCode) · \(branchCode) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "CommercialAccrualRecord \(id) [\(status.rawValue)] \(customerID) · \(String(merchantCategoryCode)) · \(counterpartyIBAN) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "COM") -> CommercialAccrualRecord {
         CommercialAccrualRecord(
             id: "\(prefix)-\(seed)",
-            productCode: "\(prefix)-0-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            branchCode: "\(prefix)-2-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            isPrimary: seed % 2 == 0,
-            accountNumber: "\(prefix)-7-\(seed)",
-            reference: "\(prefix)-8-\(seed)",
-            channel: "\(prefix)-9-\(seed)",
-            riskScore: Double(seed % 110) / 100.0,
-            notes: ["11", "\(seed)"],
-            sequence: Int64(seed &* 23),
-            customerID: "\(prefix)-13-\(seed)",
-            counterpartyIBAN: "\(prefix)-14-\(seed)",
+            riskScore: Double(seed % 100) / 100.0,
+            isPrimary: seed % 3 == 0,
+            interestRate: Double(seed % 102) / 100.0,
+            customerID: "\(prefix)-3-\(seed)",
+            merchantCategoryCode: Int64(seed &* 15),
+            counterpartyIBAN: "\(prefix)-5-\(seed)",
+            productCode: "\(prefix)-6-\(seed)",
+            exchangeRate: Double(seed % 107) / 100.0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            region: "\(prefix)-9-\(seed)",
             status: CommercialAccrualRecordStatus.allCases[seed % CommercialAccrualRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CommercialAccrualRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CommercialAccrualRecord {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.productCode = Redaction.mask(productCode)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> CommercialAccrualRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CommercialAccrualRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CommercialAccrualRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CommercialAccrualRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CommercialAccrualRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> CommercialAccrualRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CommercialAccrualRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CommercialAccrualRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CommercialAccrualRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CommercialAccrualRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: CommercialAccrualRecordStatus) -> CommercialAccrualRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case interestRate
+        case customerID
+        case merchantCategoryCode
+        case counterpartyIBAN
+        case productCode
+        case exchangeRate
+        case region
+    }
+
+    public static func sorted(_ records: [CommercialAccrualRecord], by key: SortKey, ascending: Bool = true) -> [CommercialAccrualRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [CommercialAccrualRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

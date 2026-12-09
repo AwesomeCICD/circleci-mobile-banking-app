@@ -21,7 +21,7 @@ public enum QuarterlyContactPointStatus: String, Codable, CaseIterable, Sendable
 }
 
 /// CustomerProfile record: QuarterlyContactPoint.
-public struct QuarterlyContactPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyContactPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var tags: [String]
     public var accountNumber: String
@@ -112,6 +112,151 @@ public struct QuarterlyContactPoint: Codable, Hashable, Sendable, Identifiable, 
             memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: QuarterlyContactPointStatus.allCases[seed % QuarterlyContactPointStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyContactPoint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyContactPoint {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.externalID = Redaction.mask(externalID)
+        copy.channel = Redaction.mask(channel)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> QuarterlyContactPoint {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> QuarterlyContactPoint {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> QuarterlyContactPoint {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> QuarterlyContactPoint {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> QuarterlyContactPoint {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> QuarterlyContactPoint {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> QuarterlyContactPoint {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> QuarterlyContactPoint {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> QuarterlyContactPoint {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyContactPointStatus) -> QuarterlyContactPoint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case externalID
+        case channel
+        case branchCode
+    }
+
+    public static func sorted(_ records: [QuarterlyContactPoint], by key: SortKey, ascending: Bool = true) -> [QuarterlyContactPoint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+    }
+
+    public static func aggregate(_ records: [QuarterlyContactPoint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+        }
     }
 }
 

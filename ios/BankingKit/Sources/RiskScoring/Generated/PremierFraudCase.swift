@@ -6,140 +6,260 @@ import Cards
 import Limits
 
 public enum PremierFraudCaseStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case reversed
-    case expired
-    case rejected
-    case settled
+    case failed
+    case queued
+    case cancelled
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .expired, .rejected, .settled: return true
+        case .failed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: PremierFraudCase.
-public struct PremierFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var riskScore: Double
-    public var accountNumber: String
-    public var postedAt: Date?
-    public var merchantCategoryCode: Int64
-    public var createdAt: Date
-    public var memo: String?
+    public var productCode: String
     public var requiresReview: Bool
+    public var externalID: String
     public var parentID: String?
-    public var reference: String
-    public var customerID: String
-    public var feeAmount: Money
     public var settlementDate: Date
-    public var region: String
+    public var notes: [String]
+    public var customerID: String
+    public var closedAt: Date?
+    public var exchangeRate: Double
     public var status: PremierFraudCaseStatus
 
-    public init(id: String, externalID: String, riskScore: Double, accountNumber: String, postedAt: Date?, merchantCategoryCode: Int64, createdAt: Date, memo: String?, requiresReview: Bool, parentID: String?, reference: String, customerID: String, feeAmount: Money, settlementDate: Date, region: String, status: PremierFraudCaseStatus) {
+    public init(id: String, productCode: String, requiresReview: Bool, externalID: String, parentID: String?, settlementDate: Date, notes: [String], customerID: String, closedAt: Date?, exchangeRate: Double, status: PremierFraudCaseStatus) {
         self.id = id
-        self.externalID = externalID
-        self.riskScore = riskScore
-        self.accountNumber = accountNumber
-        self.postedAt = postedAt
-        self.merchantCategoryCode = merchantCategoryCode
-        self.createdAt = createdAt
-        self.memo = memo
+        self.productCode = productCode
         self.requiresReview = requiresReview
+        self.externalID = externalID
         self.parentID = parentID
-        self.reference = reference
-        self.customerID = customerID
-        self.feeAmount = feeAmount
         self.settlementDate = settlementDate
-        self.region = region
+        self.notes = notes
+        self.customerID = customerID
+        self.closedAt = closedAt
+        self.exchangeRate = exchangeRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case riskScore = "risk_score"
-        case accountNumber = "account_number"
-        case postedAt = "posted_at"
-        case merchantCategoryCode = "merchant_category_code"
-        case createdAt = "created_at"
-        case memo = "memo"
+        case productCode = "product_code"
         case requiresReview = "requires_review"
+        case externalID = "external_i_d"
         case parentID = "parent_i_d"
-        case reference = "reference"
-        case customerID = "customer_i_d"
-        case feeAmount = "fee_amount"
         case settlementDate = "settlement_date"
-        case region = "region"
+        case notes = "notes"
+        case customerID = "customer_i_d"
+        case closedAt = "closed_at"
+        case exchangeRate = "exchange_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "risk_score", "account_number", "posted_at", "merchant_category_code", "created_at", "memo", "requires_review", "parent_i_d", "reference", "customer_i_d", "fee_amount", "settlement_date", "region", "status"]
+    public static let csvHeader: [String] = ["id", "product_code", "requires_review", "external_i_d", "parent_i_d", "settlement_date", "notes", "customer_i_d", "closed_at", "exchange_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            String(riskScore),
-            accountNumber,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(merchantCategoryCode),
-            String(Int(createdAt.timeIntervalSince1970)),
-            (memo ?? ""),
+            productCode,
             (requiresReview ? "Y" : "N"),
+            externalID,
             (parentID ?? ""),
-            reference,
-            customerID,
-            MoneyFormatter.format(feeAmount),
             String(Int(settlementDate.timeIntervalSince1970)),
-            region,
+            notes.joined(separator: "|"),
+            customerID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierFraudCase \(id) [\(status.rawValue)] \(externalID) · \(accountNumber) · \(String(merchantCategoryCode)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "PremierFraudCase \(id) [\(status.rawValue)] \(productCode) · \(externalID) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierFraudCase {
         PremierFraudCase(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            riskScore: Double(seed % 101) / 100.0,
-            accountNumber: "\(prefix)-2-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            merchantCategoryCode: Int64(seed &* 15),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            productCode: "\(prefix)-0-\(seed)",
             requiresReview: seed % 3 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            reference: "\(prefix)-9-\(seed)",
-            customerID: "\(prefix)-10-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            region: "\(prefix)-13-\(seed)",
+            externalID: "\(prefix)-2-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            notes: ["5", "\(seed)"],
+            customerID: "\(prefix)-6-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            exchangeRate: Double(seed % 108) / 100.0,
             status: PremierFraudCaseStatus.allCases[seed % PremierFraudCaseStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierFraudCase) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierFraudCase {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.notes = Redaction.mask(notes)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PremierFraudCase {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PremierFraudCase {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PremierFraudCase {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PremierFraudCase {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PremierFraudCase {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PremierFraudCase {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PremierFraudCase {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PremierFraudCase {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> PremierFraudCase {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierFraudCaseStatus) -> PremierFraudCase {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case externalID
+        case settlementDate
+        case customerID
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [PremierFraudCase], by key: SortKey, ascending: Bool = true) -> [PremierFraudCase] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PremierFraudCase]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

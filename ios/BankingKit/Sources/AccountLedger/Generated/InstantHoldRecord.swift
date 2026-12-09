@@ -4,111 +4,342 @@ import Foundation
 import BankingCore
 
 public enum InstantHoldRecordStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case active
-    case pending
-    case approved
-    case submitted
+    case expired
     case reversed
+    case active
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed: return true
+        case .expired, .reversed, .archived: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: InstantHoldRecord.
-public struct InstantHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var settlementDate: Date
-    public var isReconciled: Bool
-    public var currency: CurrencyCode
-    public var approvedBy: String?
-    public var externalID: String
     public var interestRate: Double
-    public var availableBalance: Money
+    public var reference: String
+    public var effectiveAt: Date
+    public var counterpartyIBAN: String
+    public var merchantCategoryCode: Int64
+    public var notes: [String]
+    public var settlementDate: Date
+    public var amount: Money
+    public var accountNumber: String
     public var parentID: String?
-    public var sequence: Int64
+    public var exchangeRate: Double
+    public var requiresReview: Bool
+    public var currency: CurrencyCode
     public var status: InstantHoldRecordStatus
 
-    public init(id: String, settlementDate: Date, isReconciled: Bool, currency: CurrencyCode, approvedBy: String?, externalID: String, interestRate: Double, availableBalance: Money, parentID: String?, sequence: Int64, status: InstantHoldRecordStatus) {
+    public init(id: String, interestRate: Double, reference: String, effectiveAt: Date, counterpartyIBAN: String, merchantCategoryCode: Int64, notes: [String], settlementDate: Date, amount: Money, accountNumber: String, parentID: String?, exchangeRate: Double, requiresReview: Bool, currency: CurrencyCode, status: InstantHoldRecordStatus) {
         self.id = id
-        self.settlementDate = settlementDate
-        self.isReconciled = isReconciled
-        self.currency = currency
-        self.approvedBy = approvedBy
-        self.externalID = externalID
         self.interestRate = interestRate
-        self.availableBalance = availableBalance
+        self.reference = reference
+        self.effectiveAt = effectiveAt
+        self.counterpartyIBAN = counterpartyIBAN
+        self.merchantCategoryCode = merchantCategoryCode
+        self.notes = notes
+        self.settlementDate = settlementDate
+        self.amount = amount
+        self.accountNumber = accountNumber
         self.parentID = parentID
-        self.sequence = sequence
+        self.exchangeRate = exchangeRate
+        self.requiresReview = requiresReview
+        self.currency = currency
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case settlementDate = "settlement_date"
-        case isReconciled = "is_reconciled"
-        case currency = "currency"
-        case approvedBy = "approved_by"
-        case externalID = "external_i_d"
         case interestRate = "interest_rate"
-        case availableBalance = "available_balance"
+        case reference = "reference"
+        case effectiveAt = "effective_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case merchantCategoryCode = "merchant_category_code"
+        case notes = "notes"
+        case settlementDate = "settlement_date"
+        case amount = "amount"
+        case accountNumber = "account_number"
         case parentID = "parent_i_d"
-        case sequence = "sequence"
+        case exchangeRate = "exchange_rate"
+        case requiresReview = "requires_review"
+        case currency = "currency"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "is_reconciled", "currency", "approved_by", "external_i_d", "interest_rate", "available_balance", "parent_i_d", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "reference", "effective_at", "counterparty_i_b_a_n", "merchant_category_code", "notes", "settlement_date", "amount", "account_number", "parent_i_d", "exchange_rate", "requires_review", "currency", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
-            currency.rawValue,
-            (approvedBy ?? ""),
-            externalID,
             String(interestRate),
-            MoneyFormatter.format(availableBalance),
+            reference,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            counterpartyIBAN,
+            String(merchantCategoryCode),
+            notes.joined(separator: "|"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            MoneyFormatter.format(amount),
+            accountNumber,
             (parentID ?? ""),
-            String(sequence),
+            String(exchangeRate),
+            (requiresReview ? "Y" : "N"),
+            currency.rawValue,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantHoldRecord \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(externalID) · \(MoneyFormatter.format(availableBalance)) · \(String(sequence))"
+        "InstantHoldRecord \(id) [\(status.rawValue)] \(reference) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantHoldRecord {
         InstantHoldRecord(
             id: "\(prefix)-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            isReconciled: seed % 3 == 0,
+            interestRate: Double(seed % 100) / 100.0,
+            reference: "\(prefix)-1-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            merchantCategoryCode: Int64(seed &* 15),
+            notes: ["5", "\(seed)"],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-8-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            exchangeRate: Double(seed % 110) / 100.0,
+            requiresReview: seed % 4 == 0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            externalID: "\(prefix)-4-\(seed)",
-            interestRate: Double(seed % 105) / 100.0,
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            sequence: Int64(seed &* 19),
             status: InstantHoldRecordStatus.allCases[seed % InstantHoldRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantHoldRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantHoldRecord {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.notes = Redaction.mask(notes)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InstantHoldRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InstantHoldRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InstantHoldRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> InstantHoldRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InstantHoldRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> InstantHoldRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InstantHoldRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InstantHoldRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InstantHoldRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InstantHoldRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InstantHoldRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> InstantHoldRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantHoldRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantHoldRecordStatus) -> InstantHoldRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case reference
+        case effectiveAt
+        case counterpartyIBAN
+        case merchantCategoryCode
+        case settlementDate
+        case amount
+        case accountNumber
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [InstantHoldRecord], by key: SortKey, ascending: Bool = true) -> [InstantHoldRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [InstantHoldRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

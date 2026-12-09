@@ -21,7 +21,7 @@ public enum SweepSanctionsScreenStatus: String, Codable, CaseIterable, Sendable 
 }
 
 /// ComplianceReporting record: SweepSanctionsScreen.
-public struct SweepSanctionsScreen: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepSanctionsScreen: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var isReconciled: Bool
     public var interestRate: Double
@@ -129,6 +129,204 @@ public struct SweepSanctionsScreen: Codable, Hashable, Sendable, Identifiable, V
             notes: ["11", "\(seed)"],
             status: SweepSanctionsScreenStatus.allCases[seed % SweepSanctionsScreenStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepSanctionsScreen) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepSanctionsScreen {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> SweepSanctionsScreen {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> SweepSanctionsScreen {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> SweepSanctionsScreen {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> SweepSanctionsScreen {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> SweepSanctionsScreen {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> SweepSanctionsScreen {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> SweepSanctionsScreen {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> SweepSanctionsScreen {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> SweepSanctionsScreen {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> SweepSanctionsScreen {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> SweepSanctionsScreen {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> SweepSanctionsScreen {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepSanctionsScreenStatus) -> SweepSanctionsScreen {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case merchantCategoryCode
+        case productCode
+        case counterpartyIBAN
+        case limitAmount
+        case customerID
+        case externalID
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [SweepSanctionsScreen], by key: SortKey, ascending: Bool = true) -> [SweepSanctionsScreen] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [SweepSanctionsScreen]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

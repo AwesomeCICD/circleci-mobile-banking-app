@@ -6,146 +6,364 @@ import Cards
 import Limits
 
 public enum AnnualDeviceFingerprintStatus: String, Codable, CaseIterable, Sendable {
-    case expired
     case failed
+    case reversed
+    case archived
+    case submitted
+    case draft
     case settled
     case onHold
-    case queued
-    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .failed, .settled: return true
+        case .failed, .reversed, .archived, .settled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: AnnualDeviceFingerprint.
-public struct AnnualDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
-    public var region: String
-    public var requiresReview: Bool
-    public var merchantCategoryCode: Int64
-    public var productCode: String
-    public var counterpartyIBAN: String
-    public var externalID: String
+    public var parentID: String?
+    public var closedAt: Date?
+    public var isReconciled: Bool
     public var retryCount: Int64
-    public var createdAt: Date
+    public var counterpartyIBAN: String
     public var limitAmount: Money
-    public var availableBalance: Money
-    public var amount: Money
     public var currency: CurrencyCode
-    public var postedAt: Date?
-    public var sequence: Int64
+    public var amount: Money
+    public var exchangeRate: Double
+    public var externalID: String
+    public var approvedBy: String?
+    public var reference: String
+    public var productCode: String
+    public var branchCode: String
     public var status: AnnualDeviceFingerprintStatus
 
-    public init(id: String, effectiveAt: Date, region: String, requiresReview: Bool, merchantCategoryCode: Int64, productCode: String, counterpartyIBAN: String, externalID: String, retryCount: Int64, createdAt: Date, limitAmount: Money, availableBalance: Money, amount: Money, currency: CurrencyCode, postedAt: Date?, sequence: Int64, status: AnnualDeviceFingerprintStatus) {
+    public init(id: String, parentID: String?, closedAt: Date?, isReconciled: Bool, retryCount: Int64, counterpartyIBAN: String, limitAmount: Money, currency: CurrencyCode, amount: Money, exchangeRate: Double, externalID: String, approvedBy: String?, reference: String, productCode: String, branchCode: String, status: AnnualDeviceFingerprintStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
-        self.region = region
-        self.requiresReview = requiresReview
-        self.merchantCategoryCode = merchantCategoryCode
-        self.productCode = productCode
-        self.counterpartyIBAN = counterpartyIBAN
-        self.externalID = externalID
+        self.parentID = parentID
+        self.closedAt = closedAt
+        self.isReconciled = isReconciled
         self.retryCount = retryCount
-        self.createdAt = createdAt
+        self.counterpartyIBAN = counterpartyIBAN
         self.limitAmount = limitAmount
-        self.availableBalance = availableBalance
-        self.amount = amount
         self.currency = currency
-        self.postedAt = postedAt
-        self.sequence = sequence
+        self.amount = amount
+        self.exchangeRate = exchangeRate
+        self.externalID = externalID
+        self.approvedBy = approvedBy
+        self.reference = reference
+        self.productCode = productCode
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
-        case region = "region"
-        case requiresReview = "requires_review"
-        case merchantCategoryCode = "merchant_category_code"
-        case productCode = "product_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case externalID = "external_i_d"
+        case parentID = "parent_i_d"
+        case closedAt = "closed_at"
+        case isReconciled = "is_reconciled"
         case retryCount = "retry_count"
-        case createdAt = "created_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case limitAmount = "limit_amount"
-        case availableBalance = "available_balance"
-        case amount = "amount"
         case currency = "currency"
-        case postedAt = "posted_at"
-        case sequence = "sequence"
+        case amount = "amount"
+        case exchangeRate = "exchange_rate"
+        case externalID = "external_i_d"
+        case approvedBy = "approved_by"
+        case reference = "reference"
+        case productCode = "product_code"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "region", "requires_review", "merchant_category_code", "product_code", "counterparty_i_b_a_n", "external_i_d", "retry_count", "created_at", "limit_amount", "available_balance", "amount", "currency", "posted_at", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "closed_at", "is_reconciled", "retry_count", "counterparty_i_b_a_n", "limit_amount", "currency", "amount", "exchange_rate", "external_i_d", "approved_by", "reference", "product_code", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            region,
-            (requiresReview ? "Y" : "N"),
-            String(merchantCategoryCode),
-            productCode,
-            counterpartyIBAN,
-            externalID,
+            (parentID ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (isReconciled ? "Y" : "N"),
             String(retryCount),
-            String(Int(createdAt.timeIntervalSince1970)),
+            counterpartyIBAN,
             MoneyFormatter.format(limitAmount),
-            MoneyFormatter.format(availableBalance),
-            MoneyFormatter.format(amount),
             currency.rawValue,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(sequence),
+            MoneyFormatter.format(amount),
+            String(exchangeRate),
+            externalID,
+            (approvedBy ?? ""),
+            reference,
+            productCode,
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualDeviceFingerprint \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region) · \(String(merchantCategoryCode)) · \(productCode)"
+        "AnnualDeviceFingerprint \(id) [\(status.rawValue)] \(String(retryCount)) · \(counterpartyIBAN) · \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualDeviceFingerprint {
         AnnualDeviceFingerprint(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            region: "\(prefix)-1-\(seed)",
-            requiresReview: seed % 4 == 0,
-            merchantCategoryCode: Int64(seed &* 14),
-            productCode: "\(prefix)-4-\(seed)",
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            externalID: "\(prefix)-6-\(seed)",
-            retryCount: Int64(seed &* 18),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            isReconciled: seed % 4 == 0,
+            retryCount: Int64(seed &* 14),
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 103)) : nil,
-            sequence: Int64(seed &* 25),
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 108) / 100.0,
+            externalID: "\(prefix)-9-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            reference: "\(prefix)-11-\(seed)",
+            productCode: "\(prefix)-12-\(seed)",
+            branchCode: "\(prefix)-13-\(seed)",
             status: AnnualDeviceFingerprintStatus.allCases[seed % AnnualDeviceFingerprintStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualDeviceFingerprint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.externalID = Redaction.mask(externalID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.reference = Redaction.mask(reference)
+        copy.productCode = Redaction.mask(productCode)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualDeviceFingerprintStatus) -> AnnualDeviceFingerprint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case counterpartyIBAN
+        case limitAmount
+        case amount
+        case exchangeRate
+        case externalID
+        case reference
+        case productCode
+        case branchCode
+    }
+
+    public static func sorted(_ records: [AnnualDeviceFingerprint], by key: SortKey, ascending: Bool = true) -> [AnnualDeviceFingerprint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualDeviceFingerprint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

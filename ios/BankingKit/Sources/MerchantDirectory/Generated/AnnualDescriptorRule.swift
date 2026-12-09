@@ -5,135 +5,364 @@ import BankingCore
 import Cards
 
 public enum AnnualDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case archived
-    case reversed
+    case pending
     case approved
+    case inReview
+    case rejected
+    case failed
+    case submitted
     case settled
-    case cancelled
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .reversed, .settled, .cancelled: return true
+        case .rejected, .failed, .settled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: AnnualDescriptorRule.
-public struct AnnualDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var riskScore: Double
-    public var approvedBy: String?
-    public var accountNumber: String
-    public var isReconciled: Bool
-    public var createdAt: Date
+    public var counterpartyIBAN: String
     public var tags: [String]
-    public var postedAt: Date?
-    public var retryCount: Int64
-    public var productCode: String
+    public var parentID: String?
+    public var currency: CurrencyCode
+    public var effectiveAt: Date
+    public var limitAmount: Money
+    public var requiresReview: Bool
+    public var feeAmount: Money
+    public var memo: String?
+    public var notes: [String]
+    public var region: String
+    public var interestRate: Double
     public var exchangeRate: Double
-    public var externalID: String
-    public var merchantCategoryCode: Int64
-    public var isPrimary: Bool
+    public var amount: Money
     public var status: AnnualDescriptorRuleStatus
 
-    public init(id: String, riskScore: Double, approvedBy: String?, accountNumber: String, isReconciled: Bool, createdAt: Date, tags: [String], postedAt: Date?, retryCount: Int64, productCode: String, exchangeRate: Double, externalID: String, merchantCategoryCode: Int64, isPrimary: Bool, status: AnnualDescriptorRuleStatus) {
+    public init(id: String, counterpartyIBAN: String, tags: [String], parentID: String?, currency: CurrencyCode, effectiveAt: Date, limitAmount: Money, requiresReview: Bool, feeAmount: Money, memo: String?, notes: [String], region: String, interestRate: Double, exchangeRate: Double, amount: Money, status: AnnualDescriptorRuleStatus) {
         self.id = id
-        self.riskScore = riskScore
-        self.approvedBy = approvedBy
-        self.accountNumber = accountNumber
-        self.isReconciled = isReconciled
-        self.createdAt = createdAt
+        self.counterpartyIBAN = counterpartyIBAN
         self.tags = tags
-        self.postedAt = postedAt
-        self.retryCount = retryCount
-        self.productCode = productCode
+        self.parentID = parentID
+        self.currency = currency
+        self.effectiveAt = effectiveAt
+        self.limitAmount = limitAmount
+        self.requiresReview = requiresReview
+        self.feeAmount = feeAmount
+        self.memo = memo
+        self.notes = notes
+        self.region = region
+        self.interestRate = interestRate
         self.exchangeRate = exchangeRate
-        self.externalID = externalID
-        self.merchantCategoryCode = merchantCategoryCode
-        self.isPrimary = isPrimary
+        self.amount = amount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case riskScore = "risk_score"
-        case approvedBy = "approved_by"
-        case accountNumber = "account_number"
-        case isReconciled = "is_reconciled"
-        case createdAt = "created_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case tags = "tags"
-        case postedAt = "posted_at"
-        case retryCount = "retry_count"
-        case productCode = "product_code"
+        case parentID = "parent_i_d"
+        case currency = "currency"
+        case effectiveAt = "effective_at"
+        case limitAmount = "limit_amount"
+        case requiresReview = "requires_review"
+        case feeAmount = "fee_amount"
+        case memo = "memo"
+        case notes = "notes"
+        case region = "region"
+        case interestRate = "interest_rate"
         case exchangeRate = "exchange_rate"
-        case externalID = "external_i_d"
-        case merchantCategoryCode = "merchant_category_code"
-        case isPrimary = "is_primary"
+        case amount = "amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "risk_score", "approved_by", "account_number", "is_reconciled", "created_at", "tags", "posted_at", "retry_count", "product_code", "exchange_rate", "external_i_d", "merchant_category_code", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "tags", "parent_i_d", "currency", "effective_at", "limit_amount", "requires_review", "fee_amount", "memo", "notes", "region", "interest_rate", "exchange_rate", "amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(riskScore),
-            (approvedBy ?? ""),
-            accountNumber,
-            (isReconciled ? "Y" : "N"),
-            String(Int(createdAt.timeIntervalSince1970)),
+            counterpartyIBAN,
             tags.joined(separator: "|"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(retryCount),
-            productCode,
+            (parentID ?? ""),
+            currency.rawValue,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            MoneyFormatter.format(limitAmount),
+            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(feeAmount),
+            (memo ?? ""),
+            notes.joined(separator: "|"),
+            region,
+            String(interestRate),
             String(exchangeRate),
-            externalID,
-            String(merchantCategoryCode),
-            (isPrimary ? "Y" : "N"),
+            MoneyFormatter.format(amount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualDescriptorRule \(id) [\(status.rawValue)] \(accountNumber) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(retryCount)) · \(productCode)"
+        "AnnualDescriptorRule \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualDescriptorRule {
         AnnualDescriptorRule(
             id: "\(prefix)-\(seed)",
-            riskScore: Double(seed % 100) / 100.0,
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            accountNumber: "\(prefix)-2-\(seed)",
-            isReconciled: seed % 2 == 0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            tags: ["5", "\(seed)"],
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            retryCount: Int64(seed &* 18),
-            productCode: "\(prefix)-8-\(seed)",
-            exchangeRate: Double(seed % 109) / 100.0,
-            externalID: "\(prefix)-10-\(seed)",
-            merchantCategoryCode: Int64(seed &* 22),
-            isPrimary: seed % 2 == 0,
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            tags: ["1", "\(seed)"],
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            requiresReview: seed % 2 == 0,
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            notes: ["9", "\(seed)"],
+            region: "\(prefix)-10-\(seed)",
+            interestRate: Double(seed % 111) / 100.0,
+            exchangeRate: Double(seed % 112) / 100.0,
+            amount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
             status: AnnualDescriptorRuleStatus.allCases[seed % AnnualDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualDescriptorRule {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.tags = Redaction.mask(tags)
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> AnnualDescriptorRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> AnnualDescriptorRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> AnnualDescriptorRule {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> AnnualDescriptorRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> AnnualDescriptorRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> AnnualDescriptorRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> AnnualDescriptorRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> AnnualDescriptorRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> AnnualDescriptorRule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> AnnualDescriptorRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> AnnualDescriptorRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> AnnualDescriptorRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> AnnualDescriptorRule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> AnnualDescriptorRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualDescriptorRuleStatus) -> AnnualDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case effectiveAt
+        case limitAmount
+        case feeAmount
+        case region
+        case interestRate
+        case exchangeRate
+        case amount
+    }
+
+    public static func sorted(_ records: [AnnualDescriptorRule], by key: SortKey, ascending: Bool = true) -> [AnnualDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

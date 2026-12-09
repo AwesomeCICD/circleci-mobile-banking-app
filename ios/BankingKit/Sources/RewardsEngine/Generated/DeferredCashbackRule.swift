@@ -5,118 +5,301 @@ import BankingCore
 import Payments
 
 public enum DeferredCashbackRuleStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case cancelled
-    case failed
+    case rejected
     case settled
-    case active
+    case archived
+    case onHold
+    case pending
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled, .failed, .settled: return true
+        case .rejected, .settled, .archived: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: DeferredCashbackRule.
-public struct DeferredCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
-    public var limitAmount: Money
-    public var parentID: String?
-    public var counterpartyIBAN: String
-    public var accountNumber: String
-    public var availableBalance: Money
+    public var exchangeRate: Double
+    public var currency: CurrencyCode
+    public var amount: Money
+    public var productCode: String
     public var retryCount: Int64
-    public var createdAt: Date
-    public var approvedBy: String?
-    public var region: String
+    public var interestRate: Double
+    public var closedAt: Date?
+    public var accountNumber: String
+    public var customerID: String
+    public var riskScore: Double
     public var status: DeferredCashbackRuleStatus
 
-    public init(id: String, channel: String, limitAmount: Money, parentID: String?, counterpartyIBAN: String, accountNumber: String, availableBalance: Money, retryCount: Int64, createdAt: Date, approvedBy: String?, region: String, status: DeferredCashbackRuleStatus) {
+    public init(id: String, exchangeRate: Double, currency: CurrencyCode, amount: Money, productCode: String, retryCount: Int64, interestRate: Double, closedAt: Date?, accountNumber: String, customerID: String, riskScore: Double, status: DeferredCashbackRuleStatus) {
         self.id = id
-        self.channel = channel
-        self.limitAmount = limitAmount
-        self.parentID = parentID
-        self.counterpartyIBAN = counterpartyIBAN
-        self.accountNumber = accountNumber
-        self.availableBalance = availableBalance
+        self.exchangeRate = exchangeRate
+        self.currency = currency
+        self.amount = amount
+        self.productCode = productCode
         self.retryCount = retryCount
-        self.createdAt = createdAt
-        self.approvedBy = approvedBy
-        self.region = region
+        self.interestRate = interestRate
+        self.closedAt = closedAt
+        self.accountNumber = accountNumber
+        self.customerID = customerID
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
-        case limitAmount = "limit_amount"
-        case parentID = "parent_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case accountNumber = "account_number"
-        case availableBalance = "available_balance"
+        case exchangeRate = "exchange_rate"
+        case currency = "currency"
+        case amount = "amount"
+        case productCode = "product_code"
         case retryCount = "retry_count"
-        case createdAt = "created_at"
-        case approvedBy = "approved_by"
-        case region = "region"
+        case interestRate = "interest_rate"
+        case closedAt = "closed_at"
+        case accountNumber = "account_number"
+        case customerID = "customer_i_d"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "limit_amount", "parent_i_d", "counterparty_i_b_a_n", "account_number", "available_balance", "retry_count", "created_at", "approved_by", "region", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "currency", "amount", "product_code", "retry_count", "interest_rate", "closed_at", "account_number", "customer_i_d", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
-            MoneyFormatter.format(limitAmount),
-            (parentID ?? ""),
-            counterpartyIBAN,
-            accountNumber,
-            MoneyFormatter.format(availableBalance),
+            String(exchangeRate),
+            currency.rawValue,
+            MoneyFormatter.format(amount),
+            productCode,
             String(retryCount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
-            region,
+            String(interestRate),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            accountNumber,
+            customerID,
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredCashbackRule \(id) [\(status.rawValue)] \(channel) · \(MoneyFormatter.format(limitAmount)) · \(counterpartyIBAN) · \(accountNumber)"
+        "DeferredCashbackRule \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(productCode) · \(String(retryCount)) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredCashbackRule {
         DeferredCashbackRule(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            accountNumber: "\(prefix)-4-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 17),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            region: "\(prefix)-9-\(seed)",
+            exchangeRate: Double(seed % 100) / 100.0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-3-\(seed)",
+            retryCount: Int64(seed &* 15),
+            interestRate: Double(seed % 105) / 100.0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            accountNumber: "\(prefix)-7-\(seed)",
+            customerID: "\(prefix)-8-\(seed)",
+            riskScore: Double(seed % 109) / 100.0,
             status: DeferredCashbackRuleStatus.allCases[seed % DeferredCashbackRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredCashbackRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredCashbackRule {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DeferredCashbackRule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DeferredCashbackRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DeferredCashbackRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DeferredCashbackRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DeferredCashbackRule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DeferredCashbackRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DeferredCashbackRule {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DeferredCashbackRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DeferredCashbackRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DeferredCashbackRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredCashbackRuleStatus) -> DeferredCashbackRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case amount
+        case productCode
+        case retryCount
+        case interestRate
+        case accountNumber
+        case customerID
+        case riskScore
+    }
+
+    public static func sorted(_ records: [DeferredCashbackRule], by key: SortKey, ascending: Bool = true) -> [DeferredCashbackRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredCashbackRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

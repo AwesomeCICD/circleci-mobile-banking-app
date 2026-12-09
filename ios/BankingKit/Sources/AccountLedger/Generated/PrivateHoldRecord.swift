@@ -4,131 +4,387 @@ import Foundation
 import BankingCore
 
 public enum PrivateHoldRecordStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case submitted
-    case failed
     case archived
-    case onHold
-    case active
-    case reversed
-    case settled
+    case rejected
+    case expired
+    case queued
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .failed, .archived, .reversed, .settled: return true
+        case .archived, .rejected, .expired: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: PrivateHoldRecord.
-public struct PrivateHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var parentID: String?
+    public var feeAmount: Money
+    public var createdAt: Date
     public var isPrimary: Bool
-    public var currency: CurrencyCode
+    public var customerID: String
     public var merchantCategoryCode: Int64
-    public var retryCount: Int64
-    public var tags: [String]
-    public var exchangeRate: Double
-    public var postedAt: Date?
-    public var reference: String
+    public var externalID: String
     public var notes: [String]
-    public var effectiveAt: Date
+    public var region: String
+    public var memo: String?
+    public var postedAt: Date?
+    public var accountNumber: String
+    public var branchCode: String
+    public var amount: Money
+    public var riskScore: Double
+    public var availableBalance: Money
     public var status: PrivateHoldRecordStatus
 
-    public init(id: String, region: String, parentID: String?, isPrimary: Bool, currency: CurrencyCode, merchantCategoryCode: Int64, retryCount: Int64, tags: [String], exchangeRate: Double, postedAt: Date?, reference: String, notes: [String], effectiveAt: Date, status: PrivateHoldRecordStatus) {
+    public init(id: String, feeAmount: Money, createdAt: Date, isPrimary: Bool, customerID: String, merchantCategoryCode: Int64, externalID: String, notes: [String], region: String, memo: String?, postedAt: Date?, accountNumber: String, branchCode: String, amount: Money, riskScore: Double, availableBalance: Money, status: PrivateHoldRecordStatus) {
         self.id = id
-        self.region = region
-        self.parentID = parentID
+        self.feeAmount = feeAmount
+        self.createdAt = createdAt
         self.isPrimary = isPrimary
-        self.currency = currency
+        self.customerID = customerID
         self.merchantCategoryCode = merchantCategoryCode
-        self.retryCount = retryCount
-        self.tags = tags
-        self.exchangeRate = exchangeRate
-        self.postedAt = postedAt
-        self.reference = reference
+        self.externalID = externalID
         self.notes = notes
-        self.effectiveAt = effectiveAt
+        self.region = region
+        self.memo = memo
+        self.postedAt = postedAt
+        self.accountNumber = accountNumber
+        self.branchCode = branchCode
+        self.amount = amount
+        self.riskScore = riskScore
+        self.availableBalance = availableBalance
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case parentID = "parent_i_d"
+        case feeAmount = "fee_amount"
+        case createdAt = "created_at"
         case isPrimary = "is_primary"
-        case currency = "currency"
+        case customerID = "customer_i_d"
         case merchantCategoryCode = "merchant_category_code"
-        case retryCount = "retry_count"
-        case tags = "tags"
-        case exchangeRate = "exchange_rate"
-        case postedAt = "posted_at"
-        case reference = "reference"
+        case externalID = "external_i_d"
         case notes = "notes"
-        case effectiveAt = "effective_at"
+        case region = "region"
+        case memo = "memo"
+        case postedAt = "posted_at"
+        case accountNumber = "account_number"
+        case branchCode = "branch_code"
+        case amount = "amount"
+        case riskScore = "risk_score"
+        case availableBalance = "available_balance"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "parent_i_d", "is_primary", "currency", "merchant_category_code", "retry_count", "tags", "exchange_rate", "posted_at", "reference", "notes", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "fee_amount", "created_at", "is_primary", "customer_i_d", "merchant_category_code", "external_i_d", "notes", "region", "memo", "posted_at", "account_number", "branch_code", "amount", "risk_score", "available_balance", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            (parentID ?? ""),
+            MoneyFormatter.format(feeAmount),
+            String(Int(createdAt.timeIntervalSince1970)),
             (isPrimary ? "Y" : "N"),
-            currency.rawValue,
+            customerID,
             String(merchantCategoryCode),
-            String(retryCount),
-            tags.joined(separator: "|"),
-            String(exchangeRate),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            reference,
+            externalID,
             notes.joined(separator: "|"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            region,
+            (memo ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            accountNumber,
+            branchCode,
+            MoneyFormatter.format(amount),
+            String(riskScore),
+            MoneyFormatter.format(availableBalance),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateHoldRecord \(id) [\(status.rawValue)] \(region) · \(String(merchantCategoryCode)) · \(String(retryCount)) · \(reference)"
+        "PrivateHoldRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateHoldRecord {
         PrivateHoldRecord(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
             isPrimary: seed % 4 == 0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            customerID: "\(prefix)-3-\(seed)",
             merchantCategoryCode: Int64(seed &* 15),
-            retryCount: Int64(seed &* 16),
-            tags: ["6", "\(seed)"],
-            exchangeRate: Double(seed % 107) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            reference: "\(prefix)-9-\(seed)",
-            notes: ["10", "\(seed)"],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            externalID: "\(prefix)-5-\(seed)",
+            notes: ["6", "\(seed)"],
+            region: "\(prefix)-7-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
+            accountNumber: "\(prefix)-10-\(seed)",
+            branchCode: "\(prefix)-11-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 113) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
             status: PrivateHoldRecordStatus.allCases[seed % PrivateHoldRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateHoldRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateHoldRecord {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PrivateHoldRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PrivateHoldRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivateHoldRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PrivateHoldRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PrivateHoldRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PrivateHoldRecord {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PrivateHoldRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PrivateHoldRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PrivateHoldRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PrivateHoldRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PrivateHoldRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> PrivateHoldRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> PrivateHoldRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PrivateHoldRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> PrivateHoldRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateHoldRecordStatus) -> PrivateHoldRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case createdAt
+        case customerID
+        case merchantCategoryCode
+        case externalID
+        case region
+        case accountNumber
+        case branchCode
+        case amount
+        case riskScore
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [PrivateHoldRecord], by key: SortKey, ascending: Bool = true) -> [PrivateHoldRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateHoldRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

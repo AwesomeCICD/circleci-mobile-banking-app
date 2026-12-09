@@ -23,7 +23,7 @@ public enum CorporateSanctionsScreenStatus: String, Codable, CaseIterable, Senda
 }
 
 /// ComplianceReporting record: CorporateSanctionsScreen.
-public struct CorporateSanctionsScreen: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateSanctionsScreen: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var parentID: String?
     public var externalID: String
@@ -131,6 +131,195 @@ public struct CorporateSanctionsScreen: Codable, Hashable, Sendable, Identifiabl
             isPrimary: seed % 4 == 0,
             status: CorporateSanctionsScreenStatus.allCases[seed % CorporateSanctionsScreenStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateSanctionsScreen) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateSanctionsScreen {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateSanctionsScreenStatus) -> CorporateSanctionsScreen {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case effectiveAt
+        case accountNumber
+        case branchCode
+        case merchantCategoryCode
+        case reference
+        case riskScore
+    }
+
+    public static func sorted(_ records: [CorporateSanctionsScreen], by key: SortKey, ascending: Bool = true) -> [CorporateSanctionsScreen] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateSanctionsScreen]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

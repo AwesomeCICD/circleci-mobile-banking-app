@@ -19,7 +19,7 @@ public enum EscrowLedgerEntryStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// AccountLedger record: EscrowLedgerEntry.
-public struct EscrowLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var approvedBy: String?
     public var isReconciled: Bool
@@ -115,6 +115,167 @@ public struct EscrowLedgerEntry: Codable, Hashable, Sendable, Identifiable, Vali
             notes: ["9", "\(seed)"],
             status: EscrowLedgerEntryStatus.allCases[seed % EscrowLedgerEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowLedgerEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowLedgerEntry {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.channel = Redaction.mask(channel)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> EscrowLedgerEntry {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> EscrowLedgerEntry {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> EscrowLedgerEntry {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> EscrowLedgerEntry {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> EscrowLedgerEntry {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> EscrowLedgerEntry {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> EscrowLedgerEntry {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> EscrowLedgerEntry {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> EscrowLedgerEntry {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> EscrowLedgerEntry {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowLedgerEntryStatus) -> EscrowLedgerEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case productCode
+        case riskScore
+        case channel
+    }
+
+    public static func sorted(_ records: [EscrowLedgerEntry], by key: SortKey, ascending: Bool = true) -> [EscrowLedgerEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowLedgerEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

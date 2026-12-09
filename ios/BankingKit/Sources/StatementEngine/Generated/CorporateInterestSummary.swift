@@ -5,124 +5,328 @@ import BankingCore
 import AccountLedger
 
 public enum CorporateInterestSummaryStatus: String, Codable, CaseIterable, Sendable {
+    case archived
+    case queued
+    case expired
     case cancelled
-    case failed
-    case inReview
-    case approved
-    case settled
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .failed, .settled: return true
+        case .archived, .expired, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: CorporateInterestSummary.
-public struct CorporateInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var merchantCategoryCode: Int64
-    public var productCode: String
+    public var requiresReview: Bool
+    public var availableBalance: Money
+    public var reference: String
+    public var isPrimary: Bool
+    public var interestRate: Double
+    public var tags: [String]
     public var retryCount: Int64
-    public var postedAt: Date?
-    public var counterpartyIBAN: String
+    public var parentID: String?
     public var region: String
     public var externalID: String
-    public var tags: [String]
-    public var customerID: String
-    public var settlementDate: Date
-    public var reference: String
+    public var sequence: Int64
+    public var branchCode: String
     public var status: CorporateInterestSummaryStatus
 
-    public init(id: String, merchantCategoryCode: Int64, productCode: String, retryCount: Int64, postedAt: Date?, counterpartyIBAN: String, region: String, externalID: String, tags: [String], customerID: String, settlementDate: Date, reference: String, status: CorporateInterestSummaryStatus) {
+    public init(id: String, requiresReview: Bool, availableBalance: Money, reference: String, isPrimary: Bool, interestRate: Double, tags: [String], retryCount: Int64, parentID: String?, region: String, externalID: String, sequence: Int64, branchCode: String, status: CorporateInterestSummaryStatus) {
         self.id = id
-        self.merchantCategoryCode = merchantCategoryCode
-        self.productCode = productCode
+        self.requiresReview = requiresReview
+        self.availableBalance = availableBalance
+        self.reference = reference
+        self.isPrimary = isPrimary
+        self.interestRate = interestRate
+        self.tags = tags
         self.retryCount = retryCount
-        self.postedAt = postedAt
-        self.counterpartyIBAN = counterpartyIBAN
+        self.parentID = parentID
         self.region = region
         self.externalID = externalID
-        self.tags = tags
-        self.customerID = customerID
-        self.settlementDate = settlementDate
-        self.reference = reference
+        self.sequence = sequence
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case merchantCategoryCode = "merchant_category_code"
-        case productCode = "product_code"
+        case requiresReview = "requires_review"
+        case availableBalance = "available_balance"
+        case reference = "reference"
+        case isPrimary = "is_primary"
+        case interestRate = "interest_rate"
+        case tags = "tags"
         case retryCount = "retry_count"
-        case postedAt = "posted_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case parentID = "parent_i_d"
         case region = "region"
         case externalID = "external_i_d"
-        case tags = "tags"
-        case customerID = "customer_i_d"
-        case settlementDate = "settlement_date"
-        case reference = "reference"
+        case sequence = "sequence"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "product_code", "retry_count", "posted_at", "counterparty_i_b_a_n", "region", "external_i_d", "tags", "customer_i_d", "settlement_date", "reference", "status"]
+    public static let csvHeader: [String] = ["id", "requires_review", "available_balance", "reference", "is_primary", "interest_rate", "tags", "retry_count", "parent_i_d", "region", "external_i_d", "sequence", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(merchantCategoryCode),
-            productCode,
+            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(availableBalance),
+            reference,
+            (isPrimary ? "Y" : "N"),
+            String(interestRate),
+            tags.joined(separator: "|"),
             String(retryCount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            counterpartyIBAN,
+            (parentID ?? ""),
             region,
             externalID,
-            tags.joined(separator: "|"),
-            customerID,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            reference,
+            String(sequence),
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateInterestSummary \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(productCode) · \(String(retryCount)) · \(counterpartyIBAN)"
+        "CorporateInterestSummary \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(reference) · \(String(retryCount)) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateInterestSummary {
         CorporateInterestSummary(
             id: "\(prefix)-\(seed)",
-            merchantCategoryCode: Int64(seed &* 11),
-            productCode: "\(prefix)-1-\(seed)",
-            retryCount: Int64(seed &* 13),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            region: "\(prefix)-5-\(seed)",
-            externalID: "\(prefix)-6-\(seed)",
-            tags: ["7", "\(seed)"],
-            customerID: "\(prefix)-8-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            reference: "\(prefix)-10-\(seed)",
+            requiresReview: seed % 2 == 0,
+            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-2-\(seed)",
+            isPrimary: seed % 2 == 0,
+            interestRate: Double(seed % 104) / 100.0,
+            tags: ["5", "\(seed)"],
+            retryCount: Int64(seed &* 17),
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            region: "\(prefix)-8-\(seed)",
+            externalID: "\(prefix)-9-\(seed)",
+            sequence: Int64(seed &* 21),
+            branchCode: "\(prefix)-11-\(seed)",
             status: CorporateInterestSummaryStatus.allCases[seed % CorporateInterestSummaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateInterestSummary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateInterestSummary {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.tags = Redaction.mask(tags)
+        copy.parentID = Redaction.mask(parentID)
+        copy.region = Redaction.mask(region)
+        copy.externalID = Redaction.mask(externalID)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CorporateInterestSummary {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CorporateInterestSummary {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CorporateInterestSummary {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CorporateInterestSummary {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CorporateInterestSummary {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CorporateInterestSummary {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CorporateInterestSummary {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CorporateInterestSummary {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CorporateInterestSummary {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CorporateInterestSummary {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CorporateInterestSummary {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CorporateInterestSummary {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateInterestSummaryStatus) -> CorporateInterestSummary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case reference
+        case interestRate
+        case retryCount
+        case region
+        case externalID
+        case sequence
+        case branchCode
+    }
+
+    public static func sorted(_ records: [CorporateInterestSummary], by key: SortKey, ascending: Bool = true) -> [CorporateInterestSummary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateInterestSummary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

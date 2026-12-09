@@ -21,7 +21,7 @@ public enum OvernightLedgerEntryStatus: String, Codable, CaseIterable, Sendable 
 }
 
 /// AccountLedger record: OvernightLedgerEntry.
-public struct OvernightLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var isReconciled: Bool
     public var memo: String?
@@ -130,6 +130,211 @@ public struct OvernightLedgerEntry: Codable, Hashable, Sendable, Identifiable, V
             closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
             status: OvernightLedgerEntryStatus.allCases[seed % OvernightLedgerEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightLedgerEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightLedgerEntry {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightLedgerEntry {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> OvernightLedgerEntry {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> OvernightLedgerEntry {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> OvernightLedgerEntry {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> OvernightLedgerEntry {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> OvernightLedgerEntry {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> OvernightLedgerEntry {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> OvernightLedgerEntry {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> OvernightLedgerEntry {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> OvernightLedgerEntry {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> OvernightLedgerEntry {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> OvernightLedgerEntry {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightLedgerEntryStatus) -> OvernightLedgerEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case branchCode
+        case availableBalance
+        case retryCount
+        case limitAmount
+        case interestRate
+        case amount
+        case region
+    }
+
+    public static func sorted(_ records: [OvernightLedgerEntry], by key: SortKey, ascending: Bool = true) -> [OvernightLedgerEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightLedgerEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

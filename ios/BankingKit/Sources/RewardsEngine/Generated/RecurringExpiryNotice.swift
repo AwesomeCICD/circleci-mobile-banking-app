@@ -5,119 +5,317 @@ import BankingCore
 import Payments
 
 public enum RecurringExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case failed
+    case settled
+    case pending
+    case queued
     case onHold
-    case archived
-    case submitted
-    case draft
+    case expired
+    case inReview
+    case failed
     case active
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .failed, .archived: return true
+        case .settled, .expired, .failed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: RecurringExpiryNotice.
-public struct RecurringExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var settlementDate: Date
-    public var counterpartyIBAN: String
-    public var notes: [String]
+    public var exchangeRate: Double
+    public var amount: Money
     public var merchantCategoryCode: Int64
     public var effectiveAt: Date
-    public var exchangeRate: Double
-    public var tags: [String]
-    public var limitAmount: Money
-    public var interestRate: Double
     public var closedAt: Date?
+    public var parentID: String?
+    public var interestRate: Double
+    public var externalID: String
+    public var productCode: String
+    public var requiresReview: Bool
+    public var retryCount: Int64
     public var status: RecurringExpiryNoticeStatus
 
-    public init(id: String, settlementDate: Date, counterpartyIBAN: String, notes: [String], merchantCategoryCode: Int64, effectiveAt: Date, exchangeRate: Double, tags: [String], limitAmount: Money, interestRate: Double, closedAt: Date?, status: RecurringExpiryNoticeStatus) {
+    public init(id: String, exchangeRate: Double, amount: Money, merchantCategoryCode: Int64, effectiveAt: Date, closedAt: Date?, parentID: String?, interestRate: Double, externalID: String, productCode: String, requiresReview: Bool, retryCount: Int64, status: RecurringExpiryNoticeStatus) {
         self.id = id
-        self.settlementDate = settlementDate
-        self.counterpartyIBAN = counterpartyIBAN
-        self.notes = notes
+        self.exchangeRate = exchangeRate
+        self.amount = amount
         self.merchantCategoryCode = merchantCategoryCode
         self.effectiveAt = effectiveAt
-        self.exchangeRate = exchangeRate
-        self.tags = tags
-        self.limitAmount = limitAmount
-        self.interestRate = interestRate
         self.closedAt = closedAt
+        self.parentID = parentID
+        self.interestRate = interestRate
+        self.externalID = externalID
+        self.productCode = productCode
+        self.requiresReview = requiresReview
+        self.retryCount = retryCount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case settlementDate = "settlement_date"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case notes = "notes"
+        case exchangeRate = "exchange_rate"
+        case amount = "amount"
         case merchantCategoryCode = "merchant_category_code"
         case effectiveAt = "effective_at"
-        case exchangeRate = "exchange_rate"
-        case tags = "tags"
-        case limitAmount = "limit_amount"
-        case interestRate = "interest_rate"
         case closedAt = "closed_at"
+        case parentID = "parent_i_d"
+        case interestRate = "interest_rate"
+        case externalID = "external_i_d"
+        case productCode = "product_code"
+        case requiresReview = "requires_review"
+        case retryCount = "retry_count"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "counterparty_i_b_a_n", "notes", "merchant_category_code", "effective_at", "exchange_rate", "tags", "limit_amount", "interest_rate", "closed_at", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "amount", "merchant_category_code", "effective_at", "closed_at", "parent_i_d", "interest_rate", "external_i_d", "product_code", "requires_review", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            counterpartyIBAN,
-            notes.joined(separator: "|"),
+            String(exchangeRate),
+            MoneyFormatter.format(amount),
             String(merchantCategoryCode),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            String(exchangeRate),
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(limitAmount),
-            String(interestRate),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (parentID ?? ""),
+            String(interestRate),
+            externalID,
+            productCode,
+            (requiresReview ? "Y" : "N"),
+            String(retryCount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringExpiryNotice \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(counterpartyIBAN) · \(String(merchantCategoryCode)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "RecurringExpiryNotice \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringExpiryNotice {
         RecurringExpiryNotice(
             id: "\(prefix)-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            notes: ["2", "\(seed)"],
-            merchantCategoryCode: Int64(seed &* 14),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            exchangeRate: Double(seed % 105) / 100.0,
-            tags: ["6", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 108) / 100.0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
+            exchangeRate: Double(seed % 100) / 100.0,
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 13),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            interestRate: Double(seed % 106) / 100.0,
+            externalID: "\(prefix)-7-\(seed)",
+            productCode: "\(prefix)-8-\(seed)",
+            requiresReview: seed % 2 == 0,
+            retryCount: Int64(seed &* 21),
             status: RecurringExpiryNoticeStatus.allCases[seed % RecurringExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringExpiryNotice {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RecurringExpiryNotice {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RecurringExpiryNotice {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RecurringExpiryNotice {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RecurringExpiryNotice {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RecurringExpiryNotice {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RecurringExpiryNotice {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RecurringExpiryNotice {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RecurringExpiryNotice {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RecurringExpiryNotice {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RecurringExpiryNotice {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RecurringExpiryNotice {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringExpiryNoticeStatus) -> RecurringExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case amount
+        case merchantCategoryCode
+        case effectiveAt
+        case interestRate
+        case externalID
+        case productCode
+        case retryCount
+    }
+
+    public static func sorted(_ records: [RecurringExpiryNotice], by key: SortKey, ascending: Bool = true) -> [RecurringExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

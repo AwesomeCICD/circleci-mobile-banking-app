@@ -23,7 +23,7 @@ public enum EscrowStatementSectionStatus: String, Codable, CaseIterable, Sendabl
 }
 
 /// StatementEngine record: EscrowStatementSection.
-public struct EscrowStatementSection: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowStatementSection: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var closedAt: Date?
     public var notes: [String]
@@ -133,6 +133,208 @@ public struct EscrowStatementSection: Codable, Hashable, Sendable, Identifiable,
             approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
             status: EscrowStatementSectionStatus.allCases[seed % EscrowStatementSectionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowStatementSection) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowStatementSection {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.customerID = Redaction.mask(customerID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> EscrowStatementSection {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> EscrowStatementSection {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> EscrowStatementSection {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> EscrowStatementSection {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> EscrowStatementSection {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> EscrowStatementSection {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> EscrowStatementSection {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> EscrowStatementSection {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> EscrowStatementSection {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> EscrowStatementSection {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> EscrowStatementSection {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> EscrowStatementSection {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowStatementSectionStatus) -> EscrowStatementSection {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case retryCount
+        case accountNumber
+        case feeAmount
+        case exchangeRate
+        case availableBalance
+        case amount
+        case customerID
+    }
+
+    public static func sorted(_ records: [EscrowStatementSection], by key: SortKey, ascending: Bool = true) -> [EscrowStatementSection] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowStatementSection]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

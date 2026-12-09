@@ -5,72 +5,70 @@ import BankingCore
 import Payments
 
 public enum DomesticBonusCampaignStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case archived
     case onHold
-    case submitted
+    case rejected
+    case settled
+    case archived
+    case queued
+    case failed
+    case inReview
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived: return true
+        case .rejected, .settled, .archived, .failed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: DomesticBonusCampaign.
-public struct DomesticBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var counterpartyIBAN: String
-    public var channel: String
-    public var settlementDate: Date
-    public var merchantCategoryCode: Int64
-    public var memo: String?
+    public var requiresReview: Bool
+    public var currency: CurrencyCode
+    public var sequence: Int64
+    public var retryCount: Int64
+    public var tags: [String]
+    public var reference: String
+    public var isReconciled: Bool
     public var region: String
     public var feeAmount: Money
-    public var parentID: String?
-    public var sequence: Int64
-    public var reference: String
-    public var branchCode: String
-    public var createdAt: Date
+    public var channel: String
+    public var settlementDate: Date
     public var interestRate: Double
     public var status: DomesticBonusCampaignStatus
 
-    public init(id: String, exchangeRate: Double, counterpartyIBAN: String, channel: String, settlementDate: Date, merchantCategoryCode: Int64, memo: String?, region: String, feeAmount: Money, parentID: String?, sequence: Int64, reference: String, branchCode: String, createdAt: Date, interestRate: Double, status: DomesticBonusCampaignStatus) {
+    public init(id: String, requiresReview: Bool, currency: CurrencyCode, sequence: Int64, retryCount: Int64, tags: [String], reference: String, isReconciled: Bool, region: String, feeAmount: Money, channel: String, settlementDate: Date, interestRate: Double, status: DomesticBonusCampaignStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.counterpartyIBAN = counterpartyIBAN
-        self.channel = channel
-        self.settlementDate = settlementDate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.memo = memo
+        self.requiresReview = requiresReview
+        self.currency = currency
+        self.sequence = sequence
+        self.retryCount = retryCount
+        self.tags = tags
+        self.reference = reference
+        self.isReconciled = isReconciled
         self.region = region
         self.feeAmount = feeAmount
-        self.parentID = parentID
-        self.sequence = sequence
-        self.reference = reference
-        self.branchCode = branchCode
-        self.createdAt = createdAt
+        self.channel = channel
+        self.settlementDate = settlementDate
         self.interestRate = interestRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case channel = "channel"
-        case settlementDate = "settlement_date"
-        case merchantCategoryCode = "merchant_category_code"
-        case memo = "memo"
+        case requiresReview = "requires_review"
+        case currency = "currency"
+        case sequence = "sequence"
+        case retryCount = "retry_count"
+        case tags = "tags"
+        case reference = "reference"
+        case isReconciled = "is_reconciled"
         case region = "region"
         case feeAmount = "fee_amount"
-        case parentID = "parent_i_d"
-        case sequence = "sequence"
-        case reference = "reference"
-        case branchCode = "branch_code"
-        case createdAt = "created_at"
+        case channel = "channel"
+        case settlementDate = "settlement_date"
         case interestRate = "interest_rate"
         case status = "status"
     }
@@ -78,67 +76,256 @@ public struct DomesticBonusCampaign: Codable, Hashable, Sendable, Identifiable, 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "counterparty_i_b_a_n", "channel", "settlement_date", "merchant_category_code", "memo", "region", "fee_amount", "parent_i_d", "sequence", "reference", "branch_code", "created_at", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "requires_review", "currency", "sequence", "retry_count", "tags", "reference", "is_reconciled", "region", "fee_amount", "channel", "settlement_date", "interest_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            counterpartyIBAN,
-            channel,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(merchantCategoryCode),
-            (memo ?? ""),
+            (requiresReview ? "Y" : "N"),
+            currency.rawValue,
+            String(sequence),
+            String(retryCount),
+            tags.joined(separator: "|"),
+            reference,
+            (isReconciled ? "Y" : "N"),
             region,
             MoneyFormatter.format(feeAmount),
-            (parentID ?? ""),
-            String(sequence),
-            reference,
-            branchCode,
-            String(Int(createdAt.timeIntervalSince1970)),
+            channel,
+            String(Int(settlementDate.timeIntervalSince1970)),
             String(interestRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticBonusCampaign \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(merchantCategoryCode))"
+        "DomesticBonusCampaign \(id) [\(status.rawValue)] \(String(sequence)) · \(String(retryCount)) · \(reference) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticBonusCampaign {
         DomesticBonusCampaign(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            channel: "\(prefix)-2-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            merchantCategoryCode: Int64(seed &* 15),
-            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            region: "\(prefix)-6-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            sequence: Int64(seed &* 20),
-            reference: "\(prefix)-10-\(seed)",
-            branchCode: "\(prefix)-11-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            interestRate: Double(seed % 113) / 100.0,
+            requiresReview: seed % 2 == 0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            sequence: Int64(seed &* 13),
+            retryCount: Int64(seed &* 14),
+            tags: ["4", "\(seed)"],
+            reference: "\(prefix)-5-\(seed)",
+            isReconciled: seed % 2 == 0,
+            region: "\(prefix)-7-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-9-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            interestRate: Double(seed % 111) / 100.0,
             status: DomesticBonusCampaignStatus.allCases[seed % DomesticBonusCampaignStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticBonusCampaign) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticBonusCampaign {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DomesticBonusCampaign {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DomesticBonusCampaign {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DomesticBonusCampaign {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DomesticBonusCampaign {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DomesticBonusCampaign {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DomesticBonusCampaign {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DomesticBonusCampaign {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DomesticBonusCampaign {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DomesticBonusCampaign {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DomesticBonusCampaign {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DomesticBonusCampaign {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DomesticBonusCampaign {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticBonusCampaignStatus) -> DomesticBonusCampaign {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case retryCount
+        case reference
+        case region
+        case feeAmount
+        case channel
+        case settlementDate
+        case interestRate
+    }
+
+    public static func sorted(_ records: [DomesticBonusCampaign], by key: SortKey, ascending: Bool = true) -> [DomesticBonusCampaign] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticBonusCampaign]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

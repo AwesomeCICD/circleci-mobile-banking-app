@@ -7,113 +7,325 @@ import AccountLedger
 
 public enum RecurringRetentionPolicyStatus: String, Codable, CaseIterable, Sendable {
     case archived
-    case draft
-    case active
-    case settled
-    case pending
-    case submitted
+    case reversed
+    case onHold
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled: return true
+        case .archived, .reversed, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: RecurringRetentionPolicy.
-public struct RecurringRetentionPolicy: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringRetentionPolicy: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var counterpartyIBAN: String
-    public var retryCount: Int64
     public var productCode: String
-    public var channel: String
-    public var region: String
-    public var limitAmount: Money
-    public var memo: String?
-    public var sequence: Int64
+    public var retryCount: Int64
+    public var amount: Money
+    public var riskScore: Double
+    public var externalID: String
+    public var interestRate: Double
+    public var isReconciled: Bool
+    public var notes: [String]
+    public var currency: CurrencyCode
+    public var availableBalance: Money
+    public var parentID: String?
+    public var postedAt: Date?
     public var status: RecurringRetentionPolicyStatus
 
-    public init(id: String, externalID: String, counterpartyIBAN: String, retryCount: Int64, productCode: String, channel: String, region: String, limitAmount: Money, memo: String?, sequence: Int64, status: RecurringRetentionPolicyStatus) {
+    public init(id: String, productCode: String, retryCount: Int64, amount: Money, riskScore: Double, externalID: String, interestRate: Double, isReconciled: Bool, notes: [String], currency: CurrencyCode, availableBalance: Money, parentID: String?, postedAt: Date?, status: RecurringRetentionPolicyStatus) {
         self.id = id
-        self.externalID = externalID
-        self.counterpartyIBAN = counterpartyIBAN
-        self.retryCount = retryCount
         self.productCode = productCode
-        self.channel = channel
-        self.region = region
-        self.limitAmount = limitAmount
-        self.memo = memo
-        self.sequence = sequence
+        self.retryCount = retryCount
+        self.amount = amount
+        self.riskScore = riskScore
+        self.externalID = externalID
+        self.interestRate = interestRate
+        self.isReconciled = isReconciled
+        self.notes = notes
+        self.currency = currency
+        self.availableBalance = availableBalance
+        self.parentID = parentID
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case retryCount = "retry_count"
         case productCode = "product_code"
-        case channel = "channel"
-        case region = "region"
-        case limitAmount = "limit_amount"
-        case memo = "memo"
-        case sequence = "sequence"
+        case retryCount = "retry_count"
+        case amount = "amount"
+        case riskScore = "risk_score"
+        case externalID = "external_i_d"
+        case interestRate = "interest_rate"
+        case isReconciled = "is_reconciled"
+        case notes = "notes"
+        case currency = "currency"
+        case availableBalance = "available_balance"
+        case parentID = "parent_i_d"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "counterparty_i_b_a_n", "retry_count", "product_code", "channel", "region", "limit_amount", "memo", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "product_code", "retry_count", "amount", "risk_score", "external_i_d", "interest_rate", "is_reconciled", "notes", "currency", "available_balance", "parent_i_d", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            counterpartyIBAN,
-            String(retryCount),
             productCode,
-            channel,
-            region,
-            MoneyFormatter.format(limitAmount),
-            (memo ?? ""),
-            String(sequence),
+            String(retryCount),
+            MoneyFormatter.format(amount),
+            String(riskScore),
+            externalID,
+            String(interestRate),
+            (isReconciled ? "Y" : "N"),
+            notes.joined(separator: "|"),
+            currency.rawValue,
+            MoneyFormatter.format(availableBalance),
+            (parentID ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringRetentionPolicy \(id) [\(status.rawValue)] \(externalID) · \(counterpartyIBAN) · \(String(retryCount)) · \(productCode)"
+        "RecurringRetentionPolicy \(id) [\(status.rawValue)] \(productCode) · \(String(retryCount)) · \(MoneyFormatter.format(amount)) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringRetentionPolicy {
         RecurringRetentionPolicy(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            retryCount: Int64(seed &* 13),
-            productCode: "\(prefix)-3-\(seed)",
-            channel: "\(prefix)-4-\(seed)",
-            region: "\(prefix)-5-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            sequence: Int64(seed &* 19),
+            productCode: "\(prefix)-0-\(seed)",
+            retryCount: Int64(seed &* 12),
+            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 103) / 100.0,
+            externalID: "\(prefix)-4-\(seed)",
+            interestRate: Double(seed % 105) / 100.0,
+            isReconciled: seed % 2 == 0,
+            notes: ["7", "\(seed)"],
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
             status: RecurringRetentionPolicyStatus.allCases[seed % RecurringRetentionPolicyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringRetentionPolicy) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringRetentionPolicy {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringRetentionPolicyStatus) -> RecurringRetentionPolicy {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case retryCount
+        case amount
+        case riskScore
+        case externalID
+        case interestRate
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [RecurringRetentionPolicy], by key: SortKey, ascending: Bool = true) -> [RecurringRetentionPolicy] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringRetentionPolicy]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

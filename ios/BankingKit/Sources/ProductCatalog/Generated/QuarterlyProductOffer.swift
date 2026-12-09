@@ -19,7 +19,7 @@ public enum QuarterlyProductOfferStatus: String, Codable, CaseIterable, Sendable
 }
 
 /// ProductCatalog record: QuarterlyProductOffer.
-public struct QuarterlyProductOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyProductOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var effectiveAt: Date
     public var channel: String
@@ -143,6 +143,236 @@ public struct QuarterlyProductOffer: Codable, Hashable, Sendable, Identifiable, 
             parentID: seed % 3 == 0 ? nil : "note-14-\(seed)",
             status: QuarterlyProductOfferStatus.allCases[seed % QuarterlyProductOfferStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyProductOffer) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyProductOffer {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.reference = Redaction.mask(reference)
+        copy.notes = Redaction.mask(notes)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> QuarterlyProductOffer {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> QuarterlyProductOffer {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> QuarterlyProductOffer {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> QuarterlyProductOffer {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> QuarterlyProductOffer {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> QuarterlyProductOffer {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> QuarterlyProductOffer {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> QuarterlyProductOffer {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> QuarterlyProductOffer {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> QuarterlyProductOffer {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> QuarterlyProductOffer {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> QuarterlyProductOffer {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> QuarterlyProductOffer {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> QuarterlyProductOffer {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> QuarterlyProductOffer {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyProductOfferStatus) -> QuarterlyProductOffer {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case channel
+        case settlementDate
+        case reference
+        case retryCount
+        case availableBalance
+        case branchCode
+        case riskScore
+        case accountNumber
+        case createdAt
+    }
+
+    public static func sorted(_ records: [QuarterlyProductOffer], by key: SortKey, ascending: Bool = true) -> [QuarterlyProductOffer] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [QuarterlyProductOffer]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

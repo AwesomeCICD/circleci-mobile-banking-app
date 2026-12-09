@@ -4,125 +4,261 @@ import Foundation
 import BankingCore
 
 public enum CorporateHouseholdMemberStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case settled
-    case archived
+    case submitted
     case onHold
+    case inReview
+    case failed
+    case archived
+    case active
     case expired
-    case draft
-    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled, .archived, .expired: return true
+        case .failed, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: CorporateHouseholdMember.
-public struct CorporateHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var parentID: String?
+    public var postedAt: Date?
+    public var closedAt: Date?
+    public var memo: String?
+    public var tags: [String]
     public var region: String
-    public var amount: Money
-    public var reference: String
-    public var externalID: String
-    public var merchantCategoryCode: Int64
-    public var sequence: Int64
-    public var channel: String
-    public var isReconciled: Bool
-    public var availableBalance: Money
-    public var retryCount: Int64
     public var isPrimary: Bool
+    public var sequence: Int64
+    public var retryCount: Int64
     public var status: CorporateHouseholdMemberStatus
 
-    public init(id: String, region: String, amount: Money, reference: String, externalID: String, merchantCategoryCode: Int64, sequence: Int64, channel: String, isReconciled: Bool, availableBalance: Money, retryCount: Int64, isPrimary: Bool, status: CorporateHouseholdMemberStatus) {
+    public init(id: String, parentID: String?, postedAt: Date?, closedAt: Date?, memo: String?, tags: [String], region: String, isPrimary: Bool, sequence: Int64, retryCount: Int64, status: CorporateHouseholdMemberStatus) {
         self.id = id
+        self.parentID = parentID
+        self.postedAt = postedAt
+        self.closedAt = closedAt
+        self.memo = memo
+        self.tags = tags
         self.region = region
-        self.amount = amount
-        self.reference = reference
-        self.externalID = externalID
-        self.merchantCategoryCode = merchantCategoryCode
-        self.sequence = sequence
-        self.channel = channel
-        self.isReconciled = isReconciled
-        self.availableBalance = availableBalance
-        self.retryCount = retryCount
         self.isPrimary = isPrimary
+        self.sequence = sequence
+        self.retryCount = retryCount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case parentID = "parent_i_d"
+        case postedAt = "posted_at"
+        case closedAt = "closed_at"
+        case memo = "memo"
+        case tags = "tags"
         case region = "region"
-        case amount = "amount"
-        case reference = "reference"
-        case externalID = "external_i_d"
-        case merchantCategoryCode = "merchant_category_code"
-        case sequence = "sequence"
-        case channel = "channel"
-        case isReconciled = "is_reconciled"
-        case availableBalance = "available_balance"
-        case retryCount = "retry_count"
         case isPrimary = "is_primary"
+        case sequence = "sequence"
+        case retryCount = "retry_count"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "amount", "reference", "external_i_d", "merchant_category_code", "sequence", "channel", "is_reconciled", "available_balance", "retry_count", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "posted_at", "closed_at", "memo", "tags", "region", "is_primary", "sequence", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            (parentID ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (memo ?? ""),
+            tags.joined(separator: "|"),
             region,
-            MoneyFormatter.format(amount),
-            reference,
-            externalID,
-            String(merchantCategoryCode),
-            String(sequence),
-            channel,
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(availableBalance),
-            String(retryCount),
             (isPrimary ? "Y" : "N"),
+            String(sequence),
+            String(retryCount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateHouseholdMember \(id) [\(status.rawValue)] \(region) · \(MoneyFormatter.format(amount)) · \(reference) · \(externalID)"
+        "CorporateHouseholdMember \(id) [\(status.rawValue)] \(region) · \(String(sequence)) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateHouseholdMember {
         CorporateHouseholdMember(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-2-\(seed)",
-            externalID: "\(prefix)-3-\(seed)",
-            merchantCategoryCode: Int64(seed &* 15),
-            sequence: Int64(seed &* 16),
-            channel: "\(prefix)-6-\(seed)",
-            isReconciled: seed % 3 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 20),
-            isPrimary: seed % 3 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            tags: ["4", "\(seed)"],
+            region: "\(prefix)-5-\(seed)",
+            isPrimary: seed % 2 == 0,
+            sequence: Int64(seed &* 18),
+            retryCount: Int64(seed &* 19),
             status: CorporateHouseholdMemberStatus.allCases[seed % CorporateHouseholdMemberStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateHouseholdMember) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateHouseholdMember {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CorporateHouseholdMember {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CorporateHouseholdMember {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CorporateHouseholdMember {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CorporateHouseholdMember {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CorporateHouseholdMember {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CorporateHouseholdMember {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CorporateHouseholdMember {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CorporateHouseholdMember {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CorporateHouseholdMember {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateHouseholdMemberStatus) -> CorporateHouseholdMember {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case sequence
+        case retryCount
+    }
+
+    public static func sorted(_ records: [CorporateHouseholdMember], by key: SortKey, ascending: Bool = true) -> [CorporateHouseholdMember] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateHouseholdMember]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

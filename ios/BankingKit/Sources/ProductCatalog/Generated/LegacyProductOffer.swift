@@ -21,7 +21,7 @@ public enum LegacyProductOfferStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// ProductCatalog record: LegacyProductOffer.
-public struct LegacyProductOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyProductOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var isReconciled: Bool
     public var effectiveAt: Date
@@ -115,6 +115,177 @@ public struct LegacyProductOffer: Codable, Hashable, Sendable, Identifiable, Val
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
             status: LegacyProductOfferStatus.allCases[seed % LegacyProductOfferStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyProductOffer) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyProductOffer {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.productCode = Redaction.mask(productCode)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> LegacyProductOffer {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> LegacyProductOffer {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> LegacyProductOffer {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> LegacyProductOffer {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> LegacyProductOffer {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> LegacyProductOffer {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> LegacyProductOffer {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> LegacyProductOffer {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> LegacyProductOffer {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> LegacyProductOffer {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyProductOfferStatus) -> LegacyProductOffer {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case retryCount
+        case region
+        case productCode
+        case branchCode
+        case feeAmount
+        case interestRate
+    }
+
+    public static func sorted(_ records: [LegacyProductOffer], by key: SortKey, ascending: Bool = true) -> [LegacyProductOffer] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyProductOffer]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

@@ -5,138 +5,389 @@ import BankingCore
 import Fees
 
 public enum CorporateOverdraftPlanStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case approved
-    case onHold
-    case cancelled
+    case queued
     case submitted
-    case active
+    case approved
     case rejected
+    case cancelled
+    case archived
+    case expired
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .cancelled, .rejected: return true
+        case .rejected, .cancelled, .archived, .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: CorporateOverdraftPlan.
-public struct CorporateOverdraftPlan: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateOverdraftPlan: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var feeAmount: Money
-    public var effectiveAt: Date
-    public var region: String
-    public var postedAt: Date?
-    public var accountNumber: String
-    public var closedAt: Date?
+    public var interestRate: Double
+    public var channel: String
+    public var isPrimary: Bool
+    public var retryCount: Int64
     public var externalID: String
-    public var parentID: String?
-    public var exchangeRate: Double
-    public var merchantCategoryCode: Int64
-    public var reference: String
     public var amount: Money
+    public var counterpartyIBAN: String
+    public var customerID: String
+    public var effectiveAt: Date
     public var limitAmount: Money
+    public var branchCode: String
+    public var memo: String?
+    public var createdAt: Date
+    public var approvedBy: String?
+    public var accountNumber: String
     public var status: CorporateOverdraftPlanStatus
 
-    public init(id: String, feeAmount: Money, effectiveAt: Date, region: String, postedAt: Date?, accountNumber: String, closedAt: Date?, externalID: String, parentID: String?, exchangeRate: Double, merchantCategoryCode: Int64, reference: String, amount: Money, limitAmount: Money, status: CorporateOverdraftPlanStatus) {
+    public init(id: String, interestRate: Double, channel: String, isPrimary: Bool, retryCount: Int64, externalID: String, amount: Money, counterpartyIBAN: String, customerID: String, effectiveAt: Date, limitAmount: Money, branchCode: String, memo: String?, createdAt: Date, approvedBy: String?, accountNumber: String, status: CorporateOverdraftPlanStatus) {
         self.id = id
-        self.feeAmount = feeAmount
-        self.effectiveAt = effectiveAt
-        self.region = region
-        self.postedAt = postedAt
-        self.accountNumber = accountNumber
-        self.closedAt = closedAt
+        self.interestRate = interestRate
+        self.channel = channel
+        self.isPrimary = isPrimary
+        self.retryCount = retryCount
         self.externalID = externalID
-        self.parentID = parentID
-        self.exchangeRate = exchangeRate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.reference = reference
         self.amount = amount
+        self.counterpartyIBAN = counterpartyIBAN
+        self.customerID = customerID
+        self.effectiveAt = effectiveAt
         self.limitAmount = limitAmount
+        self.branchCode = branchCode
+        self.memo = memo
+        self.createdAt = createdAt
+        self.approvedBy = approvedBy
+        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case feeAmount = "fee_amount"
-        case effectiveAt = "effective_at"
-        case region = "region"
-        case postedAt = "posted_at"
-        case accountNumber = "account_number"
-        case closedAt = "closed_at"
+        case interestRate = "interest_rate"
+        case channel = "channel"
+        case isPrimary = "is_primary"
+        case retryCount = "retry_count"
         case externalID = "external_i_d"
-        case parentID = "parent_i_d"
-        case exchangeRate = "exchange_rate"
-        case merchantCategoryCode = "merchant_category_code"
-        case reference = "reference"
         case amount = "amount"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case customerID = "customer_i_d"
+        case effectiveAt = "effective_at"
         case limitAmount = "limit_amount"
+        case branchCode = "branch_code"
+        case memo = "memo"
+        case createdAt = "created_at"
+        case approvedBy = "approved_by"
+        case accountNumber = "account_number"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "fee_amount", "effective_at", "region", "posted_at", "account_number", "closed_at", "external_i_d", "parent_i_d", "exchange_rate", "merchant_category_code", "reference", "amount", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "channel", "is_primary", "retry_count", "external_i_d", "amount", "counterparty_i_b_a_n", "customer_i_d", "effective_at", "limit_amount", "branch_code", "memo", "created_at", "approved_by", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(feeAmount),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            region,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            accountNumber,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(interestRate),
+            channel,
+            (isPrimary ? "Y" : "N"),
+            String(retryCount),
             externalID,
-            (parentID ?? ""),
-            String(exchangeRate),
-            String(merchantCategoryCode),
-            reference,
             MoneyFormatter.format(amount),
+            counterpartyIBAN,
+            customerID,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             MoneyFormatter.format(limitAmount),
+            branchCode,
+            (memo ?? ""),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateOverdraftPlan \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region) · \(accountNumber)"
+        "CorporateOverdraftPlan \(id) [\(status.rawValue)] \(channel) · \(String(retryCount)) · \(externalID) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateOverdraftPlan {
         CorporateOverdraftPlan(
             id: "\(prefix)-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            region: "\(prefix)-2-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            accountNumber: "\(prefix)-4-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            externalID: "\(prefix)-6-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            exchangeRate: Double(seed % 108) / 100.0,
-            merchantCategoryCode: Int64(seed &* 20),
-            reference: "\(prefix)-10-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            limitAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            interestRate: Double(seed % 100) / 100.0,
+            channel: "\(prefix)-1-\(seed)",
+            isPrimary: seed % 4 == 0,
+            retryCount: Int64(seed &* 14),
+            externalID: "\(prefix)-4-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-6-\(seed)",
+            customerID: "\(prefix)-7-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-10-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            approvedBy: seed % 3 == 0 ? nil : "note-13-\(seed)",
+            accountNumber: "\(prefix)-14-\(seed)",
             status: CorporateOverdraftPlanStatus.allCases[seed % CorporateOverdraftPlanStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateOverdraftPlan) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateOverdraftPlan {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.customerID = Redaction.mask(customerID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateOverdraftPlanStatus) -> CorporateOverdraftPlan {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case channel
+        case retryCount
+        case externalID
+        case amount
+        case counterpartyIBAN
+        case customerID
+        case effectiveAt
+        case limitAmount
+        case branchCode
+        case createdAt
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [CorporateOverdraftPlan], by key: SortKey, ascending: Bool = true) -> [CorporateOverdraftPlan] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateOverdraftPlan]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

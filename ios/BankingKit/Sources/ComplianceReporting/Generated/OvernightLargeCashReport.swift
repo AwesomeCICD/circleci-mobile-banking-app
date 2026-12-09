@@ -6,118 +6,287 @@ import IBAN
 import AccountLedger
 
 public enum OvernightLargeCashReportStatus: String, Codable, CaseIterable, Sendable {
-    case archived
     case approved
-    case active
     case rejected
-    case reversed
+    case submitted
     case expired
-    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .reversed, .expired, .settled: return true
+        case .rejected, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: OvernightLargeCashReport.
-public struct OvernightLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var reference: String
-    public var currency: CurrencyCode
+    public var merchantCategoryCode: Int64
     public var retryCount: Int64
-    public var availableBalance: Money
-    public var counterpartyIBAN: String
-    public var limitAmount: Money
-    public var requiresReview: Bool
     public var interestRate: Double
-    public var settlementDate: Date
-    public var amount: Money
+    public var notes: [String]
+    public var limitAmount: Money
+    public var tags: [String]
+    public var closedAt: Date?
+    public var isReconciled: Bool
+    public var productCode: String
+    public var memo: String?
     public var status: OvernightLargeCashReportStatus
 
-    public init(id: String, reference: String, currency: CurrencyCode, retryCount: Int64, availableBalance: Money, counterpartyIBAN: String, limitAmount: Money, requiresReview: Bool, interestRate: Double, settlementDate: Date, amount: Money, status: OvernightLargeCashReportStatus) {
+    public init(id: String, merchantCategoryCode: Int64, retryCount: Int64, interestRate: Double, notes: [String], limitAmount: Money, tags: [String], closedAt: Date?, isReconciled: Bool, productCode: String, memo: String?, status: OvernightLargeCashReportStatus) {
         self.id = id
-        self.reference = reference
-        self.currency = currency
+        self.merchantCategoryCode = merchantCategoryCode
         self.retryCount = retryCount
-        self.availableBalance = availableBalance
-        self.counterpartyIBAN = counterpartyIBAN
-        self.limitAmount = limitAmount
-        self.requiresReview = requiresReview
         self.interestRate = interestRate
-        self.settlementDate = settlementDate
-        self.amount = amount
+        self.notes = notes
+        self.limitAmount = limitAmount
+        self.tags = tags
+        self.closedAt = closedAt
+        self.isReconciled = isReconciled
+        self.productCode = productCode
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case reference = "reference"
-        case currency = "currency"
+        case merchantCategoryCode = "merchant_category_code"
         case retryCount = "retry_count"
-        case availableBalance = "available_balance"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case limitAmount = "limit_amount"
-        case requiresReview = "requires_review"
         case interestRate = "interest_rate"
-        case settlementDate = "settlement_date"
-        case amount = "amount"
+        case notes = "notes"
+        case limitAmount = "limit_amount"
+        case tags = "tags"
+        case closedAt = "closed_at"
+        case isReconciled = "is_reconciled"
+        case productCode = "product_code"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "currency", "retry_count", "available_balance", "counterparty_i_b_a_n", "limit_amount", "requires_review", "interest_rate", "settlement_date", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "merchant_category_code", "retry_count", "interest_rate", "notes", "limit_amount", "tags", "closed_at", "is_reconciled", "product_code", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            reference,
-            currency.rawValue,
+            String(merchantCategoryCode),
             String(retryCount),
-            MoneyFormatter.format(availableBalance),
-            counterpartyIBAN,
-            MoneyFormatter.format(limitAmount),
-            (requiresReview ? "Y" : "N"),
             String(interestRate),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
+            notes.joined(separator: "|"),
+            MoneyFormatter.format(limitAmount),
+            tags.joined(separator: "|"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (isReconciled ? "Y" : "N"),
+            productCode,
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightLargeCashReport \(id) [\(status.rawValue)] \(reference) · \(String(retryCount)) · \(MoneyFormatter.format(availableBalance)) · \(counterpartyIBAN)"
+        "OvernightLargeCashReport \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(String(retryCount)) · \(MoneyFormatter.format(limitAmount)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightLargeCashReport {
         OvernightLargeCashReport(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            retryCount: Int64(seed &* 13),
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            requiresReview: seed % 2 == 0,
-            interestRate: Double(seed % 107) / 100.0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 11),
+            retryCount: Int64(seed &* 12),
+            interestRate: Double(seed % 102) / 100.0,
+            notes: ["3", "\(seed)"],
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            tags: ["5", "\(seed)"],
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            isReconciled: seed % 3 == 0,
+            productCode: "\(prefix)-8-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
             status: OvernightLargeCashReportStatus.allCases[seed % OvernightLargeCashReportStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightLargeCashReport) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightLargeCashReport {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> OvernightLargeCashReport {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> OvernightLargeCashReport {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> OvernightLargeCashReport {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> OvernightLargeCashReport {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> OvernightLargeCashReport {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> OvernightLargeCashReport {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> OvernightLargeCashReport {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightLargeCashReport {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> OvernightLargeCashReport {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> OvernightLargeCashReport {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightLargeCashReportStatus) -> OvernightLargeCashReport {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case retryCount
+        case interestRate
+        case limitAmount
+        case productCode
+    }
+
+    public static func sorted(_ records: [OvernightLargeCashReport], by key: SortKey, ascending: Bool = true) -> [OvernightLargeCashReport] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightLargeCashReport]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

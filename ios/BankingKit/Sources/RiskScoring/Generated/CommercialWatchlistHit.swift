@@ -6,131 +6,279 @@ import Cards
 import Limits
 
 public enum CommercialWatchlistHitStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case queued
-    case approved
     case failed
+    case active
+    case pending
+    case submitted
+    case draft
+    case settled
     case reversed
-    case cancelled
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .reversed, .cancelled: return true
+        case .failed, .settled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: CommercialWatchlistHit.
-public struct CommercialWatchlistHit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CommercialWatchlistHit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var closedAt: Date?
-    public var accountNumber: String
-    public var riskScore: Double
-    public var productCode: String
-    public var retryCount: Int64
+    public var exchangeRate: Double
     public var interestRate: Double
+    public var availableBalance: Money
+    public var accountNumber: String
+    public var externalID: String
+    public var parentID: String?
+    public var productCode: String
+    public var reference: String
     public var isPrimary: Bool
-    public var region: String
-    public var postedAt: Date?
-    public var merchantCategoryCode: Int64
-    public var sequence: Int64
-    public var feeAmount: Money
     public var status: CommercialWatchlistHitStatus
 
-    public init(id: String, closedAt: Date?, accountNumber: String, riskScore: Double, productCode: String, retryCount: Int64, interestRate: Double, isPrimary: Bool, region: String, postedAt: Date?, merchantCategoryCode: Int64, sequence: Int64, feeAmount: Money, status: CommercialWatchlistHitStatus) {
+    public init(id: String, exchangeRate: Double, interestRate: Double, availableBalance: Money, accountNumber: String, externalID: String, parentID: String?, productCode: String, reference: String, isPrimary: Bool, status: CommercialWatchlistHitStatus) {
         self.id = id
-        self.closedAt = closedAt
-        self.accountNumber = accountNumber
-        self.riskScore = riskScore
-        self.productCode = productCode
-        self.retryCount = retryCount
+        self.exchangeRate = exchangeRate
         self.interestRate = interestRate
+        self.availableBalance = availableBalance
+        self.accountNumber = accountNumber
+        self.externalID = externalID
+        self.parentID = parentID
+        self.productCode = productCode
+        self.reference = reference
         self.isPrimary = isPrimary
-        self.region = region
-        self.postedAt = postedAt
-        self.merchantCategoryCode = merchantCategoryCode
-        self.sequence = sequence
-        self.feeAmount = feeAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case closedAt = "closed_at"
-        case accountNumber = "account_number"
-        case riskScore = "risk_score"
-        case productCode = "product_code"
-        case retryCount = "retry_count"
+        case exchangeRate = "exchange_rate"
         case interestRate = "interest_rate"
+        case availableBalance = "available_balance"
+        case accountNumber = "account_number"
+        case externalID = "external_i_d"
+        case parentID = "parent_i_d"
+        case productCode = "product_code"
+        case reference = "reference"
         case isPrimary = "is_primary"
-        case region = "region"
-        case postedAt = "posted_at"
-        case merchantCategoryCode = "merchant_category_code"
-        case sequence = "sequence"
-        case feeAmount = "fee_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "account_number", "risk_score", "product_code", "retry_count", "interest_rate", "is_primary", "region", "posted_at", "merchant_category_code", "sequence", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "interest_rate", "available_balance", "account_number", "external_i_d", "parent_i_d", "product_code", "reference", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            accountNumber,
-            String(riskScore),
-            productCode,
-            String(retryCount),
+            String(exchangeRate),
             String(interestRate),
+            MoneyFormatter.format(availableBalance),
+            accountNumber,
+            externalID,
+            (parentID ?? ""),
+            productCode,
+            reference,
             (isPrimary ? "Y" : "N"),
-            region,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(merchantCategoryCode),
-            String(sequence),
-            MoneyFormatter.format(feeAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CommercialWatchlistHit \(id) [\(status.rawValue)] \(accountNumber) · \(productCode) · \(String(retryCount)) · \(region)"
+        "CommercialWatchlistHit \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(accountNumber) · \(externalID) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "COM") -> CommercialWatchlistHit {
         CommercialWatchlistHit(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            accountNumber: "\(prefix)-1-\(seed)",
-            riskScore: Double(seed % 102) / 100.0,
-            productCode: "\(prefix)-3-\(seed)",
-            retryCount: Int64(seed &* 15),
-            interestRate: Double(seed % 105) / 100.0,
-            isPrimary: seed % 2 == 0,
-            region: "\(prefix)-7-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            merchantCategoryCode: Int64(seed &* 20),
-            sequence: Int64(seed &* 21),
-            feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 100) / 100.0,
+            interestRate: Double(seed % 101) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-3-\(seed)",
+            externalID: "\(prefix)-4-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            productCode: "\(prefix)-6-\(seed)",
+            reference: "\(prefix)-7-\(seed)",
+            isPrimary: seed % 4 == 0,
             status: CommercialWatchlistHitStatus.allCases[seed % CommercialWatchlistHitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CommercialWatchlistHit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CommercialWatchlistHit {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.externalID = Redaction.mask(externalID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CommercialWatchlistHit {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CommercialWatchlistHit {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CommercialWatchlistHit {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CommercialWatchlistHit {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CommercialWatchlistHit {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CommercialWatchlistHit {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CommercialWatchlistHit {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CommercialWatchlistHit {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CommercialWatchlistHit {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: CommercialWatchlistHitStatus) -> CommercialWatchlistHit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case interestRate
+        case availableBalance
+        case accountNumber
+        case externalID
+        case productCode
+        case reference
+    }
+
+    public static func sorted(_ records: [CommercialWatchlistHit], by key: SortKey, ascending: Bool = true) -> [CommercialWatchlistHit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CommercialWatchlistHit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

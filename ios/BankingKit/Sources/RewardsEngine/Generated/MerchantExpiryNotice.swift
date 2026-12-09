@@ -5,71 +5,59 @@ import BankingCore
 import Payments
 
 public enum MerchantExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
+    case pending
     case onHold
     case rejected
-    case settled
-    case archived
-    case queued
-    case failed
     case inReview
-    case cancelled
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .settled, .archived, .failed, .cancelled: return true
+        case .rejected: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: MerchantExpiryNotice.
-public struct MerchantExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct MerchantExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var requiresReview: Bool
-    public var currency: CurrencyCode
     public var sequence: Int64
+    public var effectiveAt: Date
+    public var postedAt: Date?
+    public var externalID: String
+    public var productCode: String
+    public var notes: [String]
+    public var channel: String
     public var retryCount: Int64
     public var tags: [String]
-    public var reference: String
-    public var isReconciled: Bool
-    public var region: String
-    public var feeAmount: Money
-    public var channel: String
-    public var settlementDate: Date
-    public var interestRate: Double
     public var status: MerchantExpiryNoticeStatus
 
-    public init(id: String, requiresReview: Bool, currency: CurrencyCode, sequence: Int64, retryCount: Int64, tags: [String], reference: String, isReconciled: Bool, region: String, feeAmount: Money, channel: String, settlementDate: Date, interestRate: Double, status: MerchantExpiryNoticeStatus) {
+    public init(id: String, sequence: Int64, effectiveAt: Date, postedAt: Date?, externalID: String, productCode: String, notes: [String], channel: String, retryCount: Int64, tags: [String], status: MerchantExpiryNoticeStatus) {
         self.id = id
-        self.requiresReview = requiresReview
-        self.currency = currency
         self.sequence = sequence
+        self.effectiveAt = effectiveAt
+        self.postedAt = postedAt
+        self.externalID = externalID
+        self.productCode = productCode
+        self.notes = notes
+        self.channel = channel
         self.retryCount = retryCount
         self.tags = tags
-        self.reference = reference
-        self.isReconciled = isReconciled
-        self.region = region
-        self.feeAmount = feeAmount
-        self.channel = channel
-        self.settlementDate = settlementDate
-        self.interestRate = interestRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case requiresReview = "requires_review"
-        case currency = "currency"
         case sequence = "sequence"
+        case effectiveAt = "effective_at"
+        case postedAt = "posted_at"
+        case externalID = "external_i_d"
+        case productCode = "product_code"
+        case notes = "notes"
+        case channel = "channel"
         case retryCount = "retry_count"
         case tags = "tags"
-        case reference = "reference"
-        case isReconciled = "is_reconciled"
-        case region = "region"
-        case feeAmount = "fee_amount"
-        case channel = "channel"
-        case settlementDate = "settlement_date"
-        case interestRate = "interest_rate"
         case status = "status"
     }
 
@@ -77,58 +65,209 @@ public struct MerchantExpiryNotice: Codable, Hashable, Sendable, Identifiable, V
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "requires_review", "currency", "sequence", "retry_count", "tags", "reference", "is_reconciled", "region", "fee_amount", "channel", "settlement_date", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "sequence", "effective_at", "posted_at", "external_i_d", "product_code", "notes", "channel", "retry_count", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (requiresReview ? "Y" : "N"),
-            currency.rawValue,
             String(sequence),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            externalID,
+            productCode,
+            notes.joined(separator: "|"),
+            channel,
             String(retryCount),
             tags.joined(separator: "|"),
-            reference,
-            (isReconciled ? "Y" : "N"),
-            region,
-            MoneyFormatter.format(feeAmount),
-            channel,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(interestRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "MerchantExpiryNotice \(id) [\(status.rawValue)] \(String(sequence)) · \(String(retryCount)) · \(reference) · \(region)"
+        "MerchantExpiryNotice \(id) [\(status.rawValue)] \(String(sequence)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(externalID) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "MER") -> MerchantExpiryNotice {
         MerchantExpiryNotice(
             id: "\(prefix)-\(seed)",
-            requiresReview: seed % 2 == 0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            sequence: Int64(seed &* 13),
-            retryCount: Int64(seed &* 14),
-            tags: ["4", "\(seed)"],
-            reference: "\(prefix)-5-\(seed)",
-            isReconciled: seed % 2 == 0,
-            region: "\(prefix)-7-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-9-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            interestRate: Double(seed % 111) / 100.0,
+            sequence: Int64(seed &* 11),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            externalID: "\(prefix)-3-\(seed)",
+            productCode: "\(prefix)-4-\(seed)",
+            notes: ["5", "\(seed)"],
+            channel: "\(prefix)-6-\(seed)",
+            retryCount: Int64(seed &* 18),
+            tags: ["8", "\(seed)"],
             status: MerchantExpiryNoticeStatus.allCases[seed % MerchantExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: MerchantExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> MerchantExpiryNotice {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> MerchantExpiryNotice {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> MerchantExpiryNotice {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> MerchantExpiryNotice {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> MerchantExpiryNotice {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> MerchantExpiryNotice {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> MerchantExpiryNotice {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> MerchantExpiryNotice {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> MerchantExpiryNotice {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> MerchantExpiryNotice {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: MerchantExpiryNoticeStatus) -> MerchantExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case effectiveAt
+        case externalID
+        case productCode
+        case channel
+        case retryCount
+    }
+
+    public static func sorted(_ records: [MerchantExpiryNotice], by key: SortKey, ascending: Bool = true) -> [MerchantExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [MerchantExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

@@ -4,131 +4,305 @@ import Foundation
 import BankingCore
 
 public enum RegionalJournalLineStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case inReview
-    case draft
-    case cancelled
+    case active
+    case failed
+    case queued
     case expired
-    case reversed
     case archived
+    case draft
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .expired, .reversed, .archived: return true
+        case .failed, .expired, .archived: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: RegionalJournalLine.
-public struct RegionalJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var notes: [String]
-    public var customerID: String
-    public var availableBalance: Money
-    public var limitAmount: Money
+    public var effectiveAt: Date
     public var closedAt: Date?
-    public var createdAt: Date
-    public var interestRate: Double
-    public var requiresReview: Bool
-    public var exchangeRate: Double
-    public var riskScore: Double
-    public var accountNumber: String
+    public var isPrimary: Bool
+    public var sequence: Int64
+    public var retryCount: Int64
+    public var reference: String
     public var memo: String?
+    public var riskScore: Double
+    public var branchCode: String
+    public var requiresReview: Bool
+    public var productCode: String
     public var status: RegionalJournalLineStatus
 
-    public init(id: String, notes: [String], customerID: String, availableBalance: Money, limitAmount: Money, closedAt: Date?, createdAt: Date, interestRate: Double, requiresReview: Bool, exchangeRate: Double, riskScore: Double, accountNumber: String, memo: String?, status: RegionalJournalLineStatus) {
+    public init(id: String, effectiveAt: Date, closedAt: Date?, isPrimary: Bool, sequence: Int64, retryCount: Int64, reference: String, memo: String?, riskScore: Double, branchCode: String, requiresReview: Bool, productCode: String, status: RegionalJournalLineStatus) {
         self.id = id
-        self.notes = notes
-        self.customerID = customerID
-        self.availableBalance = availableBalance
-        self.limitAmount = limitAmount
+        self.effectiveAt = effectiveAt
         self.closedAt = closedAt
-        self.createdAt = createdAt
-        self.interestRate = interestRate
-        self.requiresReview = requiresReview
-        self.exchangeRate = exchangeRate
-        self.riskScore = riskScore
-        self.accountNumber = accountNumber
+        self.isPrimary = isPrimary
+        self.sequence = sequence
+        self.retryCount = retryCount
+        self.reference = reference
         self.memo = memo
+        self.riskScore = riskScore
+        self.branchCode = branchCode
+        self.requiresReview = requiresReview
+        self.productCode = productCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case notes = "notes"
-        case customerID = "customer_i_d"
-        case availableBalance = "available_balance"
-        case limitAmount = "limit_amount"
+        case effectiveAt = "effective_at"
         case closedAt = "closed_at"
-        case createdAt = "created_at"
-        case interestRate = "interest_rate"
-        case requiresReview = "requires_review"
-        case exchangeRate = "exchange_rate"
-        case riskScore = "risk_score"
-        case accountNumber = "account_number"
+        case isPrimary = "is_primary"
+        case sequence = "sequence"
+        case retryCount = "retry_count"
+        case reference = "reference"
         case memo = "memo"
+        case riskScore = "risk_score"
+        case branchCode = "branch_code"
+        case requiresReview = "requires_review"
+        case productCode = "product_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "notes", "customer_i_d", "available_balance", "limit_amount", "closed_at", "created_at", "interest_rate", "requires_review", "exchange_rate", "risk_score", "account_number", "memo", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "closed_at", "is_primary", "sequence", "retry_count", "reference", "memo", "risk_score", "branch_code", "requires_review", "product_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            notes.joined(separator: "|"),
-            customerID,
-            MoneyFormatter.format(availableBalance),
-            MoneyFormatter.format(limitAmount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(interestRate),
-            (requiresReview ? "Y" : "N"),
-            String(exchangeRate),
-            String(riskScore),
-            accountNumber,
+            (isPrimary ? "Y" : "N"),
+            String(sequence),
+            String(retryCount),
+            reference,
             (memo ?? ""),
+            String(riskScore),
+            branchCode,
+            (requiresReview ? "Y" : "N"),
+            productCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalJournalLine \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "RegionalJournalLine \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(sequence)) · \(String(retryCount)) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalJournalLine {
         RegionalJournalLine(
             id: "\(prefix)-\(seed)",
-            notes: ["0", "\(seed)"],
-            customerID: "\(prefix)-1-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            interestRate: Double(seed % 106) / 100.0,
-            requiresReview: seed % 3 == 0,
-            exchangeRate: Double(seed % 108) / 100.0,
-            riskScore: Double(seed % 109) / 100.0,
-            accountNumber: "\(prefix)-10-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            isPrimary: seed % 4 == 0,
+            sequence: Int64(seed &* 14),
+            retryCount: Int64(seed &* 15),
+            reference: "\(prefix)-5-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            riskScore: Double(seed % 107) / 100.0,
+            branchCode: "\(prefix)-8-\(seed)",
+            requiresReview: seed % 2 == 0,
+            productCode: "\(prefix)-10-\(seed)",
             status: RegionalJournalLineStatus.allCases[seed % RegionalJournalLineStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalJournalLine) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalJournalLine {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.memo = Redaction.mask(memo)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RegionalJournalLine {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RegionalJournalLine {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RegionalJournalLine {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RegionalJournalLine {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RegionalJournalLine {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RegionalJournalLine {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RegionalJournalLine {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RegionalJournalLine {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RegionalJournalLine {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RegionalJournalLine {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RegionalJournalLine {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalJournalLineStatus) -> RegionalJournalLine {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case sequence
+        case retryCount
+        case reference
+        case riskScore
+        case branchCode
+        case productCode
+    }
+
+    public static func sorted(_ records: [RegionalJournalLine], by key: SortKey, ascending: Bool = true) -> [RegionalJournalLine] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalJournalLine]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

@@ -22,7 +22,7 @@ public enum RegionalLedgerEntryStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// AccountLedger record: RegionalLedgerEntry.
-public struct RegionalLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var riskScore: Double
     public var sequence: Int64
@@ -127,6 +127,204 @@ public struct RegionalLedgerEntry: Codable, Hashable, Sendable, Identifiable, Va
             createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
             status: RegionalLedgerEntryStatus.allCases[seed % RegionalLedgerEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalLedgerEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalLedgerEntry {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RegionalLedgerEntry {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RegionalLedgerEntry {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RegionalLedgerEntry {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RegionalLedgerEntry {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RegionalLedgerEntry {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RegionalLedgerEntry {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RegionalLedgerEntry {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RegionalLedgerEntry {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RegionalLedgerEntry {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RegionalLedgerEntry {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RegionalLedgerEntry {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RegionalLedgerEntry {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalLedgerEntryStatus) -> RegionalLedgerEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case sequence
+        case exchangeRate
+        case feeAmount
+        case limitAmount
+        case settlementDate
+        case reference
+        case createdAt
+    }
+
+    public static func sorted(_ records: [RegionalLedgerEntry], by key: SortKey, ascending: Bool = true) -> [RegionalLedgerEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalLedgerEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

@@ -6,143 +6,272 @@ import Cards
 import Limits
 
 public enum DomesticWatchlistHitStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case submitted
-    case failed
-    case approved
-    case draft
-    case cancelled
-    case active
     case inReview
+    case onHold
+    case failed
+    case pending
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .failed, .cancelled: return true
+        case .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: DomesticWatchlistHit.
-public struct DomesticWatchlistHit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticWatchlistHit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var tags: [String]
-    public var sequence: Int64
+    public var accountNumber: String
+    public var reference: String
+    public var postedAt: Date?
     public var productCode: String
     public var isPrimary: Bool
-    public var approvedBy: String?
-    public var retryCount: Int64
-    public var parentID: String?
-    public var channel: String
-    public var settlementDate: Date
+    public var counterpartyIBAN: String
+    public var currency: CurrencyCode
+    public var tags: [String]
     public var requiresReview: Bool
-    public var interestRate: Double
-    public var exchangeRate: Double
-    public var postedAt: Date?
+    public var customerID: String
     public var status: DomesticWatchlistHitStatus
 
-    public init(id: String, region: String, tags: [String], sequence: Int64, productCode: String, isPrimary: Bool, approvedBy: String?, retryCount: Int64, parentID: String?, channel: String, settlementDate: Date, requiresReview: Bool, interestRate: Double, exchangeRate: Double, postedAt: Date?, status: DomesticWatchlistHitStatus) {
+    public init(id: String, accountNumber: String, reference: String, postedAt: Date?, productCode: String, isPrimary: Bool, counterpartyIBAN: String, currency: CurrencyCode, tags: [String], requiresReview: Bool, customerID: String, status: DomesticWatchlistHitStatus) {
         self.id = id
-        self.region = region
-        self.tags = tags
-        self.sequence = sequence
+        self.accountNumber = accountNumber
+        self.reference = reference
+        self.postedAt = postedAt
         self.productCode = productCode
         self.isPrimary = isPrimary
-        self.approvedBy = approvedBy
-        self.retryCount = retryCount
-        self.parentID = parentID
-        self.channel = channel
-        self.settlementDate = settlementDate
+        self.counterpartyIBAN = counterpartyIBAN
+        self.currency = currency
+        self.tags = tags
         self.requiresReview = requiresReview
-        self.interestRate = interestRate
-        self.exchangeRate = exchangeRate
-        self.postedAt = postedAt
+        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case tags = "tags"
-        case sequence = "sequence"
+        case accountNumber = "account_number"
+        case reference = "reference"
+        case postedAt = "posted_at"
         case productCode = "product_code"
         case isPrimary = "is_primary"
-        case approvedBy = "approved_by"
-        case retryCount = "retry_count"
-        case parentID = "parent_i_d"
-        case channel = "channel"
-        case settlementDate = "settlement_date"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case currency = "currency"
+        case tags = "tags"
         case requiresReview = "requires_review"
-        case interestRate = "interest_rate"
-        case exchangeRate = "exchange_rate"
-        case postedAt = "posted_at"
+        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "tags", "sequence", "product_code", "is_primary", "approved_by", "retry_count", "parent_i_d", "channel", "settlement_date", "requires_review", "interest_rate", "exchange_rate", "posted_at", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "reference", "posted_at", "product_code", "is_primary", "counterparty_i_b_a_n", "currency", "tags", "requires_review", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            tags.joined(separator: "|"),
-            String(sequence),
+            accountNumber,
+            reference,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             productCode,
             (isPrimary ? "Y" : "N"),
-            (approvedBy ?? ""),
-            String(retryCount),
-            (parentID ?? ""),
-            channel,
-            String(Int(settlementDate.timeIntervalSince1970)),
+            counterpartyIBAN,
+            currency.rawValue,
+            tags.joined(separator: "|"),
             (requiresReview ? "Y" : "N"),
-            String(interestRate),
-            String(exchangeRate),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticWatchlistHit \(id) [\(status.rawValue)] \(region) · \(String(sequence)) · \(productCode) · \(String(retryCount))"
+        "DomesticWatchlistHit \(id) [\(status.rawValue)] \(accountNumber) · \(reference) · \(productCode) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticWatchlistHit {
         DomesticWatchlistHit(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            tags: ["1", "\(seed)"],
-            sequence: Int64(seed &* 13),
+            accountNumber: "\(prefix)-0-\(seed)",
+            reference: "\(prefix)-1-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
             productCode: "\(prefix)-3-\(seed)",
             isPrimary: seed % 3 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            retryCount: Int64(seed &* 17),
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            channel: "\(prefix)-8-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            requiresReview: seed % 3 == 0,
-            interestRate: Double(seed % 111) / 100.0,
-            exchangeRate: Double(seed % 112) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 103)) : nil,
+            counterpartyIBAN: "\(prefix)-5-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            tags: ["7", "\(seed)"],
+            requiresReview: seed % 4 == 0,
+            customerID: "\(prefix)-9-\(seed)",
             status: DomesticWatchlistHitStatus.allCases[seed % DomesticWatchlistHitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticWatchlistHit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticWatchlistHit {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        copy.productCode = Redaction.mask(productCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.tags = Redaction.mask(tags)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DomesticWatchlistHit {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DomesticWatchlistHit {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DomesticWatchlistHit {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DomesticWatchlistHit {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DomesticWatchlistHit {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DomesticWatchlistHit {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DomesticWatchlistHit {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DomesticWatchlistHit {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DomesticWatchlistHit {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DomesticWatchlistHit {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticWatchlistHitStatus) -> DomesticWatchlistHit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case reference
+        case productCode
+        case counterpartyIBAN
+        case customerID
+    }
+
+    public static func sorted(_ records: [DomesticWatchlistHit], by key: SortKey, ascending: Bool = true) -> [DomesticWatchlistHit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+    }
+
+    public static func aggregate(_ records: [DomesticWatchlistHit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+        }
     }
 }
 

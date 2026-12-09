@@ -5,111 +5,269 @@ import BankingCore
 import Fees
 
 public enum EscrowEligibilityRuleStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case queued
-    case draft
-    case approved
     case pending
+    case rejected
+    case inReview
+    case archived
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived: return true
+        case .rejected, .archived, .settled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: EscrowEligibilityRule.
-public struct EscrowEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var merchantCategoryCode: Int64
-    public var exchangeRate: Double
-    public var limitAmount: Money
-    public var feeAmount: Money
+    public var interestRate: Double
+    public var isPrimary: Bool
+    public var reference: String
+    public var channel: String
+    public var sequence: Int64
     public var createdAt: Date
-    public var requiresReview: Bool
-    public var approvedBy: String?
-    public var postedAt: Date?
     public var externalID: String
+    public var currency: CurrencyCode
+    public var branchCode: String
     public var status: EscrowEligibilityRuleStatus
 
-    public init(id: String, merchantCategoryCode: Int64, exchangeRate: Double, limitAmount: Money, feeAmount: Money, createdAt: Date, requiresReview: Bool, approvedBy: String?, postedAt: Date?, externalID: String, status: EscrowEligibilityRuleStatus) {
+    public init(id: String, interestRate: Double, isPrimary: Bool, reference: String, channel: String, sequence: Int64, createdAt: Date, externalID: String, currency: CurrencyCode, branchCode: String, status: EscrowEligibilityRuleStatus) {
         self.id = id
-        self.merchantCategoryCode = merchantCategoryCode
-        self.exchangeRate = exchangeRate
-        self.limitAmount = limitAmount
-        self.feeAmount = feeAmount
+        self.interestRate = interestRate
+        self.isPrimary = isPrimary
+        self.reference = reference
+        self.channel = channel
+        self.sequence = sequence
         self.createdAt = createdAt
-        self.requiresReview = requiresReview
-        self.approvedBy = approvedBy
-        self.postedAt = postedAt
         self.externalID = externalID
+        self.currency = currency
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case merchantCategoryCode = "merchant_category_code"
-        case exchangeRate = "exchange_rate"
-        case limitAmount = "limit_amount"
-        case feeAmount = "fee_amount"
+        case interestRate = "interest_rate"
+        case isPrimary = "is_primary"
+        case reference = "reference"
+        case channel = "channel"
+        case sequence = "sequence"
         case createdAt = "created_at"
-        case requiresReview = "requires_review"
-        case approvedBy = "approved_by"
-        case postedAt = "posted_at"
         case externalID = "external_i_d"
+        case currency = "currency"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "exchange_rate", "limit_amount", "fee_amount", "created_at", "requires_review", "approved_by", "posted_at", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "is_primary", "reference", "channel", "sequence", "created_at", "external_i_d", "currency", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(merchantCategoryCode),
-            String(exchangeRate),
-            MoneyFormatter.format(limitAmount),
-            MoneyFormatter.format(feeAmount),
+            String(interestRate),
+            (isPrimary ? "Y" : "N"),
+            reference,
+            channel,
+            String(sequence),
             String(Int(createdAt.timeIntervalSince1970)),
-            (requiresReview ? "Y" : "N"),
-            (approvedBy ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             externalID,
+            currency.rawValue,
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowEligibilityRule \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "EscrowEligibilityRule \(id) [\(status.rawValue)] \(reference) · \(channel) · \(String(sequence)) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowEligibilityRule {
         EscrowEligibilityRule(
             id: "\(prefix)-\(seed)",
-            merchantCategoryCode: Int64(seed &* 11),
-            exchangeRate: Double(seed % 101) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            requiresReview: seed % 4 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            externalID: "\(prefix)-8-\(seed)",
+            interestRate: Double(seed % 100) / 100.0,
+            isPrimary: seed % 3 == 0,
+            reference: "\(prefix)-2-\(seed)",
+            channel: "\(prefix)-3-\(seed)",
+            sequence: Int64(seed &* 15),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            externalID: "\(prefix)-6-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            branchCode: "\(prefix)-8-\(seed)",
             status: EscrowEligibilityRuleStatus.allCases[seed % EscrowEligibilityRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowEligibilityRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowEligibilityRule {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> EscrowEligibilityRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> EscrowEligibilityRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> EscrowEligibilityRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> EscrowEligibilityRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> EscrowEligibilityRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> EscrowEligibilityRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> EscrowEligibilityRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> EscrowEligibilityRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> EscrowEligibilityRule {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowEligibilityRuleStatus) -> EscrowEligibilityRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case reference
+        case channel
+        case sequence
+        case createdAt
+        case externalID
+        case branchCode
+    }
+
+    public static func sorted(_ records: [EscrowEligibilityRule], by key: SortKey, ascending: Bool = true) -> [EscrowEligibilityRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowEligibilityRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

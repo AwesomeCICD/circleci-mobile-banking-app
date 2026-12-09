@@ -5,130 +5,279 @@ import BankingCore
 import Cards
 
 public enum InstantTerminalProfileStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case inReview
-    case reversed
-    case draft
-    case archived
     case queued
+    case active
+    case pending
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .archived: return true
+        case .archived: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: InstantTerminalProfile.
-public struct InstantTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var requiresReview: Bool
-    public var channel: String
-    public var accountNumber: String
-    public var closedAt: Date?
-    public var reference: String
     public var amount: Money
+    public var requiresReview: Bool
+    public var retryCount: Int64
+    public var currency: CurrencyCode
+    public var region: String
     public var feeAmount: Money
-    public var tags: [String]
-    public var riskScore: Double
-    public var isReconciled: Bool
-    public var parentID: String?
-    public var approvedBy: String?
+    public var merchantCategoryCode: Int64
+    public var externalID: String
+    public var interestRate: Double
     public var status: InstantTerminalProfileStatus
 
-    public init(id: String, requiresReview: Bool, channel: String, accountNumber: String, closedAt: Date?, reference: String, amount: Money, feeAmount: Money, tags: [String], riskScore: Double, isReconciled: Bool, parentID: String?, approvedBy: String?, status: InstantTerminalProfileStatus) {
+    public init(id: String, amount: Money, requiresReview: Bool, retryCount: Int64, currency: CurrencyCode, region: String, feeAmount: Money, merchantCategoryCode: Int64, externalID: String, interestRate: Double, status: InstantTerminalProfileStatus) {
         self.id = id
-        self.requiresReview = requiresReview
-        self.channel = channel
-        self.accountNumber = accountNumber
-        self.closedAt = closedAt
-        self.reference = reference
         self.amount = amount
+        self.requiresReview = requiresReview
+        self.retryCount = retryCount
+        self.currency = currency
+        self.region = region
         self.feeAmount = feeAmount
-        self.tags = tags
-        self.riskScore = riskScore
-        self.isReconciled = isReconciled
-        self.parentID = parentID
-        self.approvedBy = approvedBy
+        self.merchantCategoryCode = merchantCategoryCode
+        self.externalID = externalID
+        self.interestRate = interestRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case requiresReview = "requires_review"
-        case channel = "channel"
-        case accountNumber = "account_number"
-        case closedAt = "closed_at"
-        case reference = "reference"
         case amount = "amount"
+        case requiresReview = "requires_review"
+        case retryCount = "retry_count"
+        case currency = "currency"
+        case region = "region"
         case feeAmount = "fee_amount"
-        case tags = "tags"
-        case riskScore = "risk_score"
-        case isReconciled = "is_reconciled"
-        case parentID = "parent_i_d"
-        case approvedBy = "approved_by"
+        case merchantCategoryCode = "merchant_category_code"
+        case externalID = "external_i_d"
+        case interestRate = "interest_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "requires_review", "channel", "account_number", "closed_at", "reference", "amount", "fee_amount", "tags", "risk_score", "is_reconciled", "parent_i_d", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "requires_review", "retry_count", "currency", "region", "fee_amount", "merchant_category_code", "external_i_d", "interest_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (requiresReview ? "Y" : "N"),
-            channel,
-            accountNumber,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            reference,
             MoneyFormatter.format(amount),
+            (requiresReview ? "Y" : "N"),
+            String(retryCount),
+            currency.rawValue,
+            region,
             MoneyFormatter.format(feeAmount),
-            tags.joined(separator: "|"),
-            String(riskScore),
-            (isReconciled ? "Y" : "N"),
-            (parentID ?? ""),
-            (approvedBy ?? ""),
+            String(merchantCategoryCode),
+            externalID,
+            String(interestRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantTerminalProfile \(id) [\(status.rawValue)] \(channel) · \(accountNumber) · \(reference) · \(MoneyFormatter.format(amount))"
+        "InstantTerminalProfile \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(retryCount)) · \(region) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantTerminalProfile {
         InstantTerminalProfile(
             id: "\(prefix)-\(seed)",
-            requiresReview: seed % 2 == 0,
-            channel: "\(prefix)-1-\(seed)",
-            accountNumber: "\(prefix)-2-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            reference: "\(prefix)-4-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            tags: ["7", "\(seed)"],
-            riskScore: Double(seed % 108) / 100.0,
-            isReconciled: seed % 2 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            requiresReview: seed % 3 == 0,
+            retryCount: Int64(seed &* 13),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            region: "\(prefix)-4-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 17),
+            externalID: "\(prefix)-7-\(seed)",
+            interestRate: Double(seed % 108) / 100.0,
             status: InstantTerminalProfileStatus.allCases[seed % InstantTerminalProfileStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantTerminalProfile) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantTerminalProfile {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InstantTerminalProfile {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> InstantTerminalProfile {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InstantTerminalProfile {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantTerminalProfile {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> InstantTerminalProfile {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> InstantTerminalProfile {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InstantTerminalProfile {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InstantTerminalProfile {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InstantTerminalProfile {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantTerminalProfileStatus) -> InstantTerminalProfile {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case retryCount
+        case region
+        case feeAmount
+        case merchantCategoryCode
+        case externalID
+        case interestRate
+    }
+
+    public static func sorted(_ records: [InstantTerminalProfile], by key: SortKey, ascending: Bool = true) -> [InstantTerminalProfile] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [InstantTerminalProfile]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

@@ -6,150 +6,266 @@ import Cards
 import Limits
 
 public enum CorporateChargebackRecordStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case pending
-    case cancelled
-    case active
-    case draft
-    case archived
+    case expired
+    case submitted
     case failed
+    case pending
+    case settled
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .archived, .failed: return true
+        case .expired, .failed, .settled, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: CorporateChargebackRecord.
-public struct CorporateChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
-    public var interestRate: Double
-    public var riskScore: Double
-    public var settlementDate: Date
+    public var isPrimary: Bool
     public var productCode: String
-    public var externalID: String
+    public var tags: [String]
+    public var notes: [String]
+    public var riskScore: Double
+    public var reference: String
     public var exchangeRate: Double
-    public var merchantCategoryCode: Int64
-    public var approvedBy: String?
     public var branchCode: String
-    public var postedAt: Date?
-    public var region: String
-    public var limitAmount: Money
-    public var memo: String?
-    public var customerID: String
+    public var requiresReview: Bool
     public var status: CorporateChargebackRecordStatus
 
-    public init(id: String, channel: String, interestRate: Double, riskScore: Double, settlementDate: Date, productCode: String, externalID: String, exchangeRate: Double, merchantCategoryCode: Int64, approvedBy: String?, branchCode: String, postedAt: Date?, region: String, limitAmount: Money, memo: String?, customerID: String, status: CorporateChargebackRecordStatus) {
+    public init(id: String, isPrimary: Bool, productCode: String, tags: [String], notes: [String], riskScore: Double, reference: String, exchangeRate: Double, branchCode: String, requiresReview: Bool, status: CorporateChargebackRecordStatus) {
         self.id = id
-        self.channel = channel
-        self.interestRate = interestRate
-        self.riskScore = riskScore
-        self.settlementDate = settlementDate
+        self.isPrimary = isPrimary
         self.productCode = productCode
-        self.externalID = externalID
+        self.tags = tags
+        self.notes = notes
+        self.riskScore = riskScore
+        self.reference = reference
         self.exchangeRate = exchangeRate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.approvedBy = approvedBy
         self.branchCode = branchCode
-        self.postedAt = postedAt
-        self.region = region
-        self.limitAmount = limitAmount
-        self.memo = memo
-        self.customerID = customerID
+        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
-        case interestRate = "interest_rate"
-        case riskScore = "risk_score"
-        case settlementDate = "settlement_date"
+        case isPrimary = "is_primary"
         case productCode = "product_code"
-        case externalID = "external_i_d"
+        case tags = "tags"
+        case notes = "notes"
+        case riskScore = "risk_score"
+        case reference = "reference"
         case exchangeRate = "exchange_rate"
-        case merchantCategoryCode = "merchant_category_code"
-        case approvedBy = "approved_by"
         case branchCode = "branch_code"
-        case postedAt = "posted_at"
-        case region = "region"
-        case limitAmount = "limit_amount"
-        case memo = "memo"
-        case customerID = "customer_i_d"
+        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "interest_rate", "risk_score", "settlement_date", "product_code", "external_i_d", "exchange_rate", "merchant_category_code", "approved_by", "branch_code", "posted_at", "region", "limit_amount", "memo", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "product_code", "tags", "notes", "risk_score", "reference", "exchange_rate", "branch_code", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
-            String(interestRate),
-            String(riskScore),
-            String(Int(settlementDate.timeIntervalSince1970)),
+            (isPrimary ? "Y" : "N"),
             productCode,
-            externalID,
+            tags.joined(separator: "|"),
+            notes.joined(separator: "|"),
+            String(riskScore),
+            reference,
             String(exchangeRate),
-            String(merchantCategoryCode),
-            (approvedBy ?? ""),
             branchCode,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            region,
-            MoneyFormatter.format(limitAmount),
-            (memo ?? ""),
-            customerID,
+            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateChargebackRecord \(id) [\(status.rawValue)] \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(productCode) · \(externalID)"
+        "CorporateChargebackRecord \(id) [\(status.rawValue)] \(productCode) · \(reference) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateChargebackRecord {
         CorporateChargebackRecord(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
-            interestRate: Double(seed % 101) / 100.0,
-            riskScore: Double(seed % 102) / 100.0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            productCode: "\(prefix)-4-\(seed)",
-            externalID: "\(prefix)-5-\(seed)",
+            isPrimary: seed % 2 == 0,
+            productCode: "\(prefix)-1-\(seed)",
+            tags: ["2", "\(seed)"],
+            notes: ["3", "\(seed)"],
+            riskScore: Double(seed % 104) / 100.0,
+            reference: "\(prefix)-5-\(seed)",
             exchangeRate: Double(seed % 106) / 100.0,
-            merchantCategoryCode: Int64(seed &* 18),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            branchCode: "\(prefix)-9-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
-            region: "\(prefix)-11-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-13-\(seed)",
-            customerID: "\(prefix)-14-\(seed)",
+            branchCode: "\(prefix)-7-\(seed)",
+            requiresReview: seed % 4 == 0,
             status: CorporateChargebackRecordStatus.allCases[seed % CorporateChargebackRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateChargebackRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateChargebackRecord {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.tags = Redaction.mask(tags)
+        copy.notes = Redaction.mask(notes)
+        copy.reference = Redaction.mask(reference)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CorporateChargebackRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CorporateChargebackRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CorporateChargebackRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CorporateChargebackRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> CorporateChargebackRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CorporateChargebackRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CorporateChargebackRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CorporateChargebackRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CorporateChargebackRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateChargebackRecordStatus) -> CorporateChargebackRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case riskScore
+        case reference
+        case exchangeRate
+        case branchCode
+    }
+
+    public static func sorted(_ records: [CorporateChargebackRecord], by key: SortKey, ascending: Bool = true) -> [CorporateChargebackRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateChargebackRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

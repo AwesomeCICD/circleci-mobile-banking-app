@@ -5,144 +5,271 @@ import BankingCore
 import AccountLedger
 
 public enum StudentCycleTotalStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case failed
-    case reversed
-    case approved
-    case onHold
-    case inReview
+    case settled
     case submitted
+    case reversed
     case rejected
+    case onHold
+    case draft
+    case pending
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .reversed, .rejected: return true
+        case .settled, .reversed, .rejected, .failed: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: StudentCycleTotal.
-public struct StudentCycleTotal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct StudentCycleTotal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var notes: [String]
-    public var postedAt: Date?
-    public var amount: Money
-    public var counterpartyIBAN: String
-    public var createdAt: Date
-    public var channel: String
-    public var interestRate: Double
-    public var isPrimary: Bool
-    public var customerID: String
-    public var merchantCategoryCode: Int64
+    public var availableBalance: Money
+    public var reference: String
     public var branchCode: String
-    public var tags: [String]
-    public var region: String
+    public var sequence: Int64
     public var approvedBy: String?
+    public var effectiveAt: Date
+    public var notes: [String]
+    public var requiresReview: Bool
+    public var accountNumber: String
     public var status: StudentCycleTotalStatus
 
-    public init(id: String, notes: [String], postedAt: Date?, amount: Money, counterpartyIBAN: String, createdAt: Date, channel: String, interestRate: Double, isPrimary: Bool, customerID: String, merchantCategoryCode: Int64, branchCode: String, tags: [String], region: String, approvedBy: String?, status: StudentCycleTotalStatus) {
+    public init(id: String, availableBalance: Money, reference: String, branchCode: String, sequence: Int64, approvedBy: String?, effectiveAt: Date, notes: [String], requiresReview: Bool, accountNumber: String, status: StudentCycleTotalStatus) {
         self.id = id
-        self.notes = notes
-        self.postedAt = postedAt
-        self.amount = amount
-        self.counterpartyIBAN = counterpartyIBAN
-        self.createdAt = createdAt
-        self.channel = channel
-        self.interestRate = interestRate
-        self.isPrimary = isPrimary
-        self.customerID = customerID
-        self.merchantCategoryCode = merchantCategoryCode
+        self.availableBalance = availableBalance
+        self.reference = reference
         self.branchCode = branchCode
-        self.tags = tags
-        self.region = region
+        self.sequence = sequence
         self.approvedBy = approvedBy
+        self.effectiveAt = effectiveAt
+        self.notes = notes
+        self.requiresReview = requiresReview
+        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case notes = "notes"
-        case postedAt = "posted_at"
-        case amount = "amount"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case createdAt = "created_at"
-        case channel = "channel"
-        case interestRate = "interest_rate"
-        case isPrimary = "is_primary"
-        case customerID = "customer_i_d"
-        case merchantCategoryCode = "merchant_category_code"
+        case availableBalance = "available_balance"
+        case reference = "reference"
         case branchCode = "branch_code"
-        case tags = "tags"
-        case region = "region"
+        case sequence = "sequence"
         case approvedBy = "approved_by"
+        case effectiveAt = "effective_at"
+        case notes = "notes"
+        case requiresReview = "requires_review"
+        case accountNumber = "account_number"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "notes", "posted_at", "amount", "counterparty_i_b_a_n", "created_at", "channel", "interest_rate", "is_primary", "customer_i_d", "merchant_category_code", "branch_code", "tags", "region", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "available_balance", "reference", "branch_code", "sequence", "approved_by", "effective_at", "notes", "requires_review", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            notes.joined(separator: "|"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(amount),
-            counterpartyIBAN,
-            String(Int(createdAt.timeIntervalSince1970)),
-            channel,
-            String(interestRate),
-            (isPrimary ? "Y" : "N"),
-            customerID,
-            String(merchantCategoryCode),
+            MoneyFormatter.format(availableBalance),
+            reference,
             branchCode,
-            tags.joined(separator: "|"),
-            region,
+            String(sequence),
             (approvedBy ?? ""),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
+            (requiresReview ? "Y" : "N"),
+            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "StudentCycleTotal \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(counterpartyIBAN) · \(String(Int(createdAt.timeIntervalSince1970))) · \(channel)"
+        "StudentCycleTotal \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(reference) · \(branchCode) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "STU") -> StudentCycleTotal {
         StudentCycleTotal(
             id: "\(prefix)-\(seed)",
-            notes: ["0", "\(seed)"],
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            channel: "\(prefix)-5-\(seed)",
-            interestRate: Double(seed % 106) / 100.0,
-            isPrimary: seed % 3 == 0,
-            customerID: "\(prefix)-8-\(seed)",
-            merchantCategoryCode: Int64(seed &* 20),
-            branchCode: "\(prefix)-10-\(seed)",
-            tags: ["11", "\(seed)"],
-            region: "\(prefix)-12-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-13-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-1-\(seed)",
+            branchCode: "\(prefix)-2-\(seed)",
+            sequence: Int64(seed &* 14),
+            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            notes: ["6", "\(seed)"],
+            requiresReview: seed % 3 == 0,
+            accountNumber: "\(prefix)-8-\(seed)",
             status: StudentCycleTotalStatus.allCases[seed % StudentCycleTotalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: StudentCycleTotal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> StudentCycleTotal {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.notes = Redaction.mask(notes)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> StudentCycleTotal {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> StudentCycleTotal {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> StudentCycleTotal {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> StudentCycleTotal {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> StudentCycleTotal {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> StudentCycleTotal {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> StudentCycleTotal {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> StudentCycleTotal {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> StudentCycleTotal {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: StudentCycleTotalStatus) -> StudentCycleTotal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case reference
+        case branchCode
+        case sequence
+        case effectiveAt
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [StudentCycleTotal], by key: SortKey, ascending: Bool = true) -> [StudentCycleTotal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [StudentCycleTotal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

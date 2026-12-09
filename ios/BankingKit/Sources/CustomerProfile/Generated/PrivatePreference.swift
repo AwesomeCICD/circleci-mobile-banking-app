@@ -4,136 +4,320 @@ import Foundation
 import BankingCore
 
 public enum PrivatePreferenceStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case inReview
-    case approved
     case reversed
-    case rejected
+    case settled
+    case archived
+    case onHold
+    case expired
+    case draft
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .rejected: return true
+        case .reversed, .settled, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: PrivatePreference.
-public struct PrivatePreference: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivatePreference: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var merchantCategoryCode: Int64
-    public var closedAt: Date?
-    public var amount: Money
-    public var counterpartyIBAN: String
     public var region: String
-    public var feeAmount: Money
-    public var limitAmount: Money
+    public var amount: Money
+    public var reference: String
     public var externalID: String
+    public var merchantCategoryCode: Int64
+    public var sequence: Int64
+    public var channel: String
+    public var isReconciled: Bool
+    public var availableBalance: Money
     public var retryCount: Int64
-    public var customerID: String
-    public var postedAt: Date?
-    public var interestRate: Double
+    public var isPrimary: Bool
     public var status: PrivatePreferenceStatus
 
-    public init(id: String, isPrimary: Bool, merchantCategoryCode: Int64, closedAt: Date?, amount: Money, counterpartyIBAN: String, region: String, feeAmount: Money, limitAmount: Money, externalID: String, retryCount: Int64, customerID: String, postedAt: Date?, interestRate: Double, status: PrivatePreferenceStatus) {
+    public init(id: String, region: String, amount: Money, reference: String, externalID: String, merchantCategoryCode: Int64, sequence: Int64, channel: String, isReconciled: Bool, availableBalance: Money, retryCount: Int64, isPrimary: Bool, status: PrivatePreferenceStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.merchantCategoryCode = merchantCategoryCode
-        self.closedAt = closedAt
-        self.amount = amount
-        self.counterpartyIBAN = counterpartyIBAN
         self.region = region
-        self.feeAmount = feeAmount
-        self.limitAmount = limitAmount
+        self.amount = amount
+        self.reference = reference
         self.externalID = externalID
+        self.merchantCategoryCode = merchantCategoryCode
+        self.sequence = sequence
+        self.channel = channel
+        self.isReconciled = isReconciled
+        self.availableBalance = availableBalance
         self.retryCount = retryCount
-        self.customerID = customerID
-        self.postedAt = postedAt
-        self.interestRate = interestRate
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case merchantCategoryCode = "merchant_category_code"
-        case closedAt = "closed_at"
-        case amount = "amount"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
         case region = "region"
-        case feeAmount = "fee_amount"
-        case limitAmount = "limit_amount"
+        case amount = "amount"
+        case reference = "reference"
         case externalID = "external_i_d"
+        case merchantCategoryCode = "merchant_category_code"
+        case sequence = "sequence"
+        case channel = "channel"
+        case isReconciled = "is_reconciled"
+        case availableBalance = "available_balance"
         case retryCount = "retry_count"
-        case customerID = "customer_i_d"
-        case postedAt = "posted_at"
-        case interestRate = "interest_rate"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "merchant_category_code", "closed_at", "amount", "counterparty_i_b_a_n", "region", "fee_amount", "limit_amount", "external_i_d", "retry_count", "customer_i_d", "posted_at", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "region", "amount", "reference", "external_i_d", "merchant_category_code", "sequence", "channel", "is_reconciled", "available_balance", "retry_count", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            String(merchantCategoryCode),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(amount),
-            counterpartyIBAN,
             region,
-            MoneyFormatter.format(feeAmount),
-            MoneyFormatter.format(limitAmount),
+            MoneyFormatter.format(amount),
+            reference,
             externalID,
+            String(merchantCategoryCode),
+            String(sequence),
+            channel,
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(availableBalance),
             String(retryCount),
-            customerID,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(interestRate),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivatePreference \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(MoneyFormatter.format(amount)) · \(counterpartyIBAN) · \(region)"
+        "PrivatePreference \(id) [\(status.rawValue)] \(region) · \(MoneyFormatter.format(amount)) · \(reference) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivatePreference {
         PrivatePreference(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            merchantCategoryCode: Int64(seed &* 12),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            region: "\(prefix)-5-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-8-\(seed)",
+            region: "\(prefix)-0-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-2-\(seed)",
+            externalID: "\(prefix)-3-\(seed)",
+            merchantCategoryCode: Int64(seed &* 15),
+            sequence: Int64(seed &* 16),
+            channel: "\(prefix)-6-\(seed)",
+            isReconciled: seed % 3 == 0,
+            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
             retryCount: Int64(seed &* 20),
-            customerID: "\(prefix)-10-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
-            interestRate: Double(seed % 112) / 100.0,
+            isPrimary: seed % 3 == 0,
             status: PrivatePreferenceStatus.allCases[seed % PrivatePreferenceStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivatePreference) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivatePreference {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.reference = Redaction.mask(reference)
+        copy.externalID = Redaction.mask(externalID)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PrivatePreference {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> PrivatePreference {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> PrivatePreference {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PrivatePreference {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PrivatePreference {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PrivatePreference {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PrivatePreference {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PrivatePreference {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> PrivatePreference {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PrivatePreference {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivatePreference {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivatePreferenceStatus) -> PrivatePreference {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case amount
+        case reference
+        case externalID
+        case merchantCategoryCode
+        case sequence
+        case channel
+        case availableBalance
+        case retryCount
+    }
+
+    public static func sorted(_ records: [PrivatePreference], by key: SortKey, ascending: Bool = true) -> [PrivatePreference] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivatePreference]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

@@ -4,114 +4,304 @@ import Foundation
 import BankingCore
 
 public enum SweepEmploymentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case approved
     case onHold
+    case inReview
     case draft
+    case active
+    case queued
     case settled
     case archived
-    case active
-    case failed
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived, .failed: return true
+        case .settled, .archived: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: SweepEmploymentRecord.
-public struct SweepEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var limitAmount: Money
+    public var parentID: String?
     public var externalID: String
-    public var productCode: String
-    public var retryCount: Int64
-    public var feeAmount: Money
-    public var createdAt: Date
-    public var accountNumber: String
-    public var reference: String
+    public var isReconciled: Bool
+    public var effectiveAt: Date
+    public var currency: CurrencyCode
+    public var interestRate: Double
     public var approvedBy: String?
-    public var customerID: String
+    public var counterpartyIBAN: String
+    public var region: String
+    public var channel: String
     public var status: SweepEmploymentRecordStatus
 
-    public init(id: String, externalID: String, productCode: String, retryCount: Int64, feeAmount: Money, createdAt: Date, accountNumber: String, reference: String, approvedBy: String?, customerID: String, status: SweepEmploymentRecordStatus) {
+    public init(id: String, limitAmount: Money, parentID: String?, externalID: String, isReconciled: Bool, effectiveAt: Date, currency: CurrencyCode, interestRate: Double, approvedBy: String?, counterpartyIBAN: String, region: String, channel: String, status: SweepEmploymentRecordStatus) {
         self.id = id
+        self.limitAmount = limitAmount
+        self.parentID = parentID
         self.externalID = externalID
-        self.productCode = productCode
-        self.retryCount = retryCount
-        self.feeAmount = feeAmount
-        self.createdAt = createdAt
-        self.accountNumber = accountNumber
-        self.reference = reference
+        self.isReconciled = isReconciled
+        self.effectiveAt = effectiveAt
+        self.currency = currency
+        self.interestRate = interestRate
         self.approvedBy = approvedBy
-        self.customerID = customerID
+        self.counterpartyIBAN = counterpartyIBAN
+        self.region = region
+        self.channel = channel
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case limitAmount = "limit_amount"
+        case parentID = "parent_i_d"
         case externalID = "external_i_d"
-        case productCode = "product_code"
-        case retryCount = "retry_count"
-        case feeAmount = "fee_amount"
-        case createdAt = "created_at"
-        case accountNumber = "account_number"
-        case reference = "reference"
+        case isReconciled = "is_reconciled"
+        case effectiveAt = "effective_at"
+        case currency = "currency"
+        case interestRate = "interest_rate"
         case approvedBy = "approved_by"
-        case customerID = "customer_i_d"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case region = "region"
+        case channel = "channel"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "product_code", "retry_count", "fee_amount", "created_at", "account_number", "reference", "approved_by", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "limit_amount", "parent_i_d", "external_i_d", "is_reconciled", "effective_at", "currency", "interest_rate", "approved_by", "counterparty_i_b_a_n", "region", "channel", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            MoneyFormatter.format(limitAmount),
+            (parentID ?? ""),
             externalID,
-            productCode,
-            String(retryCount),
-            MoneyFormatter.format(feeAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            accountNumber,
-            reference,
+            (isReconciled ? "Y" : "N"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            currency.rawValue,
+            String(interestRate),
             (approvedBy ?? ""),
-            customerID,
+            counterpartyIBAN,
+            region,
+            channel,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepEmploymentRecord \(id) [\(status.rawValue)] \(externalID) · \(productCode) · \(String(retryCount)) · \(MoneyFormatter.format(feeAmount))"
+        "SweepEmploymentRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(externalID) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepEmploymentRecord {
         SweepEmploymentRecord(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            productCode: "\(prefix)-1-\(seed)",
-            retryCount: Int64(seed &* 13),
-            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            accountNumber: "\(prefix)-5-\(seed)",
-            reference: "\(prefix)-6-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            externalID: "\(prefix)-2-\(seed)",
+            isReconciled: seed % 2 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            interestRate: Double(seed % 106) / 100.0,
             approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            customerID: "\(prefix)-8-\(seed)",
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
+            region: "\(prefix)-9-\(seed)",
+            channel: "\(prefix)-10-\(seed)",
             status: SweepEmploymentRecordStatus.allCases[seed % SweepEmploymentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepEmploymentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepEmploymentRecord {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> SweepEmploymentRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> SweepEmploymentRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> SweepEmploymentRecord {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> SweepEmploymentRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> SweepEmploymentRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> SweepEmploymentRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> SweepEmploymentRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> SweepEmploymentRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> SweepEmploymentRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> SweepEmploymentRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> SweepEmploymentRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepEmploymentRecordStatus) -> SweepEmploymentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case externalID
+        case effectiveAt
+        case interestRate
+        case counterpartyIBAN
+        case region
+        case channel
+    }
+
+    public static func sorted(_ records: [SweepEmploymentRecord], by key: SortKey, ascending: Bool = true) -> [SweepEmploymentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [SweepEmploymentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

@@ -21,7 +21,7 @@ public enum JointMerchantLocationStatus: String, Codable, CaseIterable, Sendable
 }
 
 /// MerchantDirectory record: JointMerchantLocation.
-public struct JointMerchantLocation: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointMerchantLocation: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var feeAmount: Money
     public var settlementDate: Date
@@ -133,6 +133,222 @@ public struct JointMerchantLocation: Codable, Hashable, Sendable, Identifiable, 
             createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
             status: JointMerchantLocationStatus.allCases[seed % JointMerchantLocationStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointMerchantLocation) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointMerchantLocation {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.channel = Redaction.mask(channel)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> JointMerchantLocation {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> JointMerchantLocation {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> JointMerchantLocation {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> JointMerchantLocation {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> JointMerchantLocation {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> JointMerchantLocation {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> JointMerchantLocation {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> JointMerchantLocation {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> JointMerchantLocation {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointMerchantLocation {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> JointMerchantLocation {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> JointMerchantLocation {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> JointMerchantLocation {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointMerchantLocationStatus) -> JointMerchantLocation {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case settlementDate
+        case counterpartyIBAN
+        case channel
+        case branchCode
+        case limitAmount
+        case interestRate
+        case merchantCategoryCode
+        case effectiveAt
+        case region
+        case createdAt
+    }
+
+    public static func sorted(_ records: [JointMerchantLocation], by key: SortKey, ascending: Bool = true) -> [JointMerchantLocation] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointMerchantLocation]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

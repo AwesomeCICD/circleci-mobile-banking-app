@@ -5,68 +5,67 @@ import BankingCore
 import Cards
 
 public enum CrossBorderSettlementTermStatus: String, Codable, CaseIterable, Sendable {
-    case active
-    case archived
-    case queued
-    case reversed
+    case approved
     case failed
+    case draft
     case settled
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .reversed, .failed, .settled: return true
+        case .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: CrossBorderSettlementTerm.
-public struct CrossBorderSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
-    public var memo: String?
-    public var accountNumber: String
-    public var postedAt: Date?
-    public var parentID: String?
-    public var merchantCategoryCode: Int64
-    public var isReconciled: Bool
-    public var settlementDate: Date
-    public var branchCode: String
-    public var isPrimary: Bool
+    public var approvedBy: String?
     public var limitAmount: Money
+    public var memo: String?
+    public var amount: Money
+    public var riskScore: Double
+    public var currency: CurrencyCode
+    public var effectiveAt: Date
+    public var region: String
+    public var settlementDate: Date
+    public var reference: String
+    public var counterpartyIBAN: String
     public var feeAmount: Money
     public var status: CrossBorderSettlementTermStatus
 
-    public init(id: String, effectiveAt: Date, memo: String?, accountNumber: String, postedAt: Date?, parentID: String?, merchantCategoryCode: Int64, isReconciled: Bool, settlementDate: Date, branchCode: String, isPrimary: Bool, limitAmount: Money, feeAmount: Money, status: CrossBorderSettlementTermStatus) {
+    public init(id: String, approvedBy: String?, limitAmount: Money, memo: String?, amount: Money, riskScore: Double, currency: CurrencyCode, effectiveAt: Date, region: String, settlementDate: Date, reference: String, counterpartyIBAN: String, feeAmount: Money, status: CrossBorderSettlementTermStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
-        self.memo = memo
-        self.accountNumber = accountNumber
-        self.postedAt = postedAt
-        self.parentID = parentID
-        self.merchantCategoryCode = merchantCategoryCode
-        self.isReconciled = isReconciled
-        self.settlementDate = settlementDate
-        self.branchCode = branchCode
-        self.isPrimary = isPrimary
+        self.approvedBy = approvedBy
         self.limitAmount = limitAmount
+        self.memo = memo
+        self.amount = amount
+        self.riskScore = riskScore
+        self.currency = currency
+        self.effectiveAt = effectiveAt
+        self.region = region
+        self.settlementDate = settlementDate
+        self.reference = reference
+        self.counterpartyIBAN = counterpartyIBAN
         self.feeAmount = feeAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
-        case memo = "memo"
-        case accountNumber = "account_number"
-        case postedAt = "posted_at"
-        case parentID = "parent_i_d"
-        case merchantCategoryCode = "merchant_category_code"
-        case isReconciled = "is_reconciled"
-        case settlementDate = "settlement_date"
-        case branchCode = "branch_code"
-        case isPrimary = "is_primary"
+        case approvedBy = "approved_by"
         case limitAmount = "limit_amount"
+        case memo = "memo"
+        case amount = "amount"
+        case riskScore = "risk_score"
+        case currency = "currency"
+        case effectiveAt = "effective_at"
+        case region = "region"
+        case settlementDate = "settlement_date"
+        case reference = "reference"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case feeAmount = "fee_amount"
         case status = "status"
     }
@@ -74,59 +73,261 @@ public struct CrossBorderSettlementTerm: Codable, Hashable, Sendable, Identifiab
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "memo", "account_number", "posted_at", "parent_i_d", "merchant_category_code", "is_reconciled", "settlement_date", "branch_code", "is_primary", "limit_amount", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "approved_by", "limit_amount", "memo", "amount", "risk_score", "currency", "effective_at", "region", "settlement_date", "reference", "counterparty_i_b_a_n", "fee_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (memo ?? ""),
-            accountNumber,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (parentID ?? ""),
-            String(merchantCategoryCode),
-            (isReconciled ? "Y" : "N"),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            branchCode,
-            (isPrimary ? "Y" : "N"),
+            (approvedBy ?? ""),
             MoneyFormatter.format(limitAmount),
+            (memo ?? ""),
+            MoneyFormatter.format(amount),
+            String(riskScore),
+            currency.rawValue,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            region,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            reference,
+            counterpartyIBAN,
             MoneyFormatter.format(feeAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderSettlementTerm \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(accountNumber) · \(String(merchantCategoryCode)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "CrossBorderSettlementTerm \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(amount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderSettlementTerm {
         CrossBorderSettlementTerm(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            accountNumber: "\(prefix)-2-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            merchantCategoryCode: Int64(seed &* 16),
-            isReconciled: seed % 2 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            branchCode: "\(prefix)-8-\(seed)",
-            isPrimary: seed % 2 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 104) / 100.0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            region: "\(prefix)-7-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            reference: "\(prefix)-9-\(seed)",
+            counterpartyIBAN: "\(prefix)-10-\(seed)",
             feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
             status: CrossBorderSettlementTermStatus.allCases[seed % CrossBorderSettlementTermStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderSettlementTerm) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        copy.region = Redaction.mask(region)
+        copy.reference = Redaction.mask(reference)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderSettlementTermStatus) -> CrossBorderSettlementTerm {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case amount
+        case riskScore
+        case effectiveAt
+        case region
+        case settlementDate
+        case reference
+        case counterpartyIBAN
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [CrossBorderSettlementTerm], by key: SortKey, ascending: Bool = true) -> [CrossBorderSettlementTerm] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderSettlementTerm]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

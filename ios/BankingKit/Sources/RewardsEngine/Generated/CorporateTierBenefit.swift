@@ -5,133 +5,305 @@ import BankingCore
 import Payments
 
 public enum CorporateTierBenefitStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case settled
-    case active
-    case archived
-    case onHold
-    case failed
-    case inReview
     case reversed
+    case cancelled
+    case draft
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived, .failed, .reversed: return true
+        case .reversed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: CorporateTierBenefit.
-public struct CorporateTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var interestRate: Double
-    public var channel: String
-    public var customerID: String
-    public var reference: String
-    public var riskScore: Double
-    public var currency: CurrencyCode
-    public var retryCount: Int64
-    public var exchangeRate: Double
-    public var approvedBy: String?
+    public var settlementDate: Date
     public var branchCode: String
-    public var parentID: String?
+    public var riskScore: Double
+    public var interestRate: Double
+    public var isPrimary: Bool
+    public var retryCount: Int64
+    public var createdAt: Date
+    public var approvedBy: String?
+    public var effectiveAt: Date
+    public var exchangeRate: Double
+    public var currency: CurrencyCode
     public var status: CorporateTierBenefitStatus
 
-    public init(id: String, limitAmount: Money, interestRate: Double, channel: String, customerID: String, reference: String, riskScore: Double, currency: CurrencyCode, retryCount: Int64, exchangeRate: Double, approvedBy: String?, branchCode: String, parentID: String?, status: CorporateTierBenefitStatus) {
+    public init(id: String, settlementDate: Date, branchCode: String, riskScore: Double, interestRate: Double, isPrimary: Bool, retryCount: Int64, createdAt: Date, approvedBy: String?, effectiveAt: Date, exchangeRate: Double, currency: CurrencyCode, status: CorporateTierBenefitStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.interestRate = interestRate
-        self.channel = channel
-        self.customerID = customerID
-        self.reference = reference
-        self.riskScore = riskScore
-        self.currency = currency
-        self.retryCount = retryCount
-        self.exchangeRate = exchangeRate
-        self.approvedBy = approvedBy
+        self.settlementDate = settlementDate
         self.branchCode = branchCode
-        self.parentID = parentID
+        self.riskScore = riskScore
+        self.interestRate = interestRate
+        self.isPrimary = isPrimary
+        self.retryCount = retryCount
+        self.createdAt = createdAt
+        self.approvedBy = approvedBy
+        self.effectiveAt = effectiveAt
+        self.exchangeRate = exchangeRate
+        self.currency = currency
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case interestRate = "interest_rate"
-        case channel = "channel"
-        case customerID = "customer_i_d"
-        case reference = "reference"
-        case riskScore = "risk_score"
-        case currency = "currency"
-        case retryCount = "retry_count"
-        case exchangeRate = "exchange_rate"
-        case approvedBy = "approved_by"
+        case settlementDate = "settlement_date"
         case branchCode = "branch_code"
-        case parentID = "parent_i_d"
+        case riskScore = "risk_score"
+        case interestRate = "interest_rate"
+        case isPrimary = "is_primary"
+        case retryCount = "retry_count"
+        case createdAt = "created_at"
+        case approvedBy = "approved_by"
+        case effectiveAt = "effective_at"
+        case exchangeRate = "exchange_rate"
+        case currency = "currency"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "interest_rate", "channel", "customer_i_d", "reference", "risk_score", "currency", "retry_count", "exchange_rate", "approved_by", "branch_code", "parent_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "branch_code", "risk_score", "interest_rate", "is_primary", "retry_count", "created_at", "approved_by", "effective_at", "exchange_rate", "currency", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            String(interestRate),
-            channel,
-            customerID,
-            reference,
-            String(riskScore),
-            currency.rawValue,
-            String(retryCount),
-            String(exchangeRate),
-            (approvedBy ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
             branchCode,
-            (parentID ?? ""),
+            String(riskScore),
+            String(interestRate),
+            (isPrimary ? "Y" : "N"),
+            String(retryCount),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(exchangeRate),
+            currency.rawValue,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateTierBenefit \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(channel) · \(customerID) · \(reference)"
+        "CorporateTierBenefit \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(branchCode) · \(String(retryCount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateTierBenefit {
         CorporateTierBenefit(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 101) / 100.0,
-            channel: "\(prefix)-2-\(seed)",
-            customerID: "\(prefix)-3-\(seed)",
-            reference: "\(prefix)-4-\(seed)",
-            riskScore: Double(seed % 105) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            branchCode: "\(prefix)-1-\(seed)",
+            riskScore: Double(seed % 102) / 100.0,
+            interestRate: Double(seed % 103) / 100.0,
+            isPrimary: seed % 3 == 0,
+            retryCount: Int64(seed &* 16),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            exchangeRate: Double(seed % 109) / 100.0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            retryCount: Int64(seed &* 18),
-            exchangeRate: Double(seed % 108) / 100.0,
-            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            branchCode: "\(prefix)-10-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-11-\(seed)",
             status: CorporateTierBenefitStatus.allCases[seed % CorporateTierBenefitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateTierBenefit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateTierBenefit {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CorporateTierBenefit {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CorporateTierBenefit {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> CorporateTierBenefit {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CorporateTierBenefit {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CorporateTierBenefit {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CorporateTierBenefit {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CorporateTierBenefit {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CorporateTierBenefit {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CorporateTierBenefit {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CorporateTierBenefit {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CorporateTierBenefit {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateTierBenefitStatus) -> CorporateTierBenefit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case branchCode
+        case riskScore
+        case interestRate
+        case retryCount
+        case createdAt
+        case effectiveAt
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [CorporateTierBenefit], by key: SortKey, ascending: Bool = true) -> [CorporateTierBenefit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateTierBenefit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

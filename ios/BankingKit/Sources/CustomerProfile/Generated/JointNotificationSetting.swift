@@ -4,132 +4,287 @@ import Foundation
 import BankingCore
 
 public enum JointNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case failed
     case archived
-    case pending
-    case queued
-    case submitted
-    case active
     case settled
+    case failed
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .failed, .archived, .settled: return true
+        case .archived, .settled, .failed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: JointNotificationSetting.
-public struct JointNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var memo: String?
-    public var region: String
-    public var limitAmount: Money
-    public var externalID: String
-    public var parentID: String?
-    public var tags: [String]
+    public var settlementDate: Date
     public var effectiveAt: Date
-    public var merchantCategoryCode: Int64
-    public var isReconciled: Bool
-    public var retryCount: Int64
-    public var productCode: String
+    public var customerID: String
+    public var reference: String
+    public var availableBalance: Money
+    public var createdAt: Date
+    public var externalID: String
+    public var approvedBy: String?
+    public var parentID: String?
+    public var sequence: Int64
     public var status: JointNotificationSettingStatus
 
-    public init(id: String, interestRate: Double, memo: String?, region: String, limitAmount: Money, externalID: String, parentID: String?, tags: [String], effectiveAt: Date, merchantCategoryCode: Int64, isReconciled: Bool, retryCount: Int64, productCode: String, status: JointNotificationSettingStatus) {
+    public init(id: String, settlementDate: Date, effectiveAt: Date, customerID: String, reference: String, availableBalance: Money, createdAt: Date, externalID: String, approvedBy: String?, parentID: String?, sequence: Int64, status: JointNotificationSettingStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.memo = memo
-        self.region = region
-        self.limitAmount = limitAmount
-        self.externalID = externalID
-        self.parentID = parentID
-        self.tags = tags
+        self.settlementDate = settlementDate
         self.effectiveAt = effectiveAt
-        self.merchantCategoryCode = merchantCategoryCode
-        self.isReconciled = isReconciled
-        self.retryCount = retryCount
-        self.productCode = productCode
+        self.customerID = customerID
+        self.reference = reference
+        self.availableBalance = availableBalance
+        self.createdAt = createdAt
+        self.externalID = externalID
+        self.approvedBy = approvedBy
+        self.parentID = parentID
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case memo = "memo"
-        case region = "region"
-        case limitAmount = "limit_amount"
-        case externalID = "external_i_d"
-        case parentID = "parent_i_d"
-        case tags = "tags"
+        case settlementDate = "settlement_date"
         case effectiveAt = "effective_at"
-        case merchantCategoryCode = "merchant_category_code"
-        case isReconciled = "is_reconciled"
-        case retryCount = "retry_count"
-        case productCode = "product_code"
+        case customerID = "customer_i_d"
+        case reference = "reference"
+        case availableBalance = "available_balance"
+        case createdAt = "created_at"
+        case externalID = "external_i_d"
+        case approvedBy = "approved_by"
+        case parentID = "parent_i_d"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "memo", "region", "limit_amount", "external_i_d", "parent_i_d", "tags", "effective_at", "merchant_category_code", "is_reconciled", "retry_count", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "effective_at", "customer_i_d", "reference", "available_balance", "created_at", "external_i_d", "approved_by", "parent_i_d", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            (memo ?? ""),
-            region,
-            MoneyFormatter.format(limitAmount),
-            externalID,
-            (parentID ?? ""),
-            tags.joined(separator: "|"),
+            String(Int(settlementDate.timeIntervalSince1970)),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            String(merchantCategoryCode),
-            (isReconciled ? "Y" : "N"),
-            String(retryCount),
-            productCode,
+            customerID,
+            reference,
+            MoneyFormatter.format(availableBalance),
+            String(Int(createdAt.timeIntervalSince1970)),
+            externalID,
+            (approvedBy ?? ""),
+            (parentID ?? ""),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointNotificationSetting \(id) [\(status.rawValue)] \(region) · \(MoneyFormatter.format(limitAmount)) · \(externalID) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "JointNotificationSetting \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(customerID) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointNotificationSetting {
         JointNotificationSetting(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            region: "\(prefix)-2-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-4-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            tags: ["6", "\(seed)"],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            merchantCategoryCode: Int64(seed &* 19),
-            isReconciled: seed % 2 == 0,
-            retryCount: Int64(seed &* 21),
-            productCode: "\(prefix)-11-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            customerID: "\(prefix)-2-\(seed)",
+            reference: "\(prefix)-3-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            externalID: "\(prefix)-6-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            sequence: Int64(seed &* 20),
             status: JointNotificationSettingStatus.allCases[seed % JointNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointNotificationSetting {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.reference = Redaction.mask(reference)
+        copy.externalID = Redaction.mask(externalID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> JointNotificationSetting {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> JointNotificationSetting {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> JointNotificationSetting {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> JointNotificationSetting {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> JointNotificationSetting {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> JointNotificationSetting {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> JointNotificationSetting {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> JointNotificationSetting {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> JointNotificationSetting {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> JointNotificationSetting {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointNotificationSettingStatus) -> JointNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case effectiveAt
+        case customerID
+        case reference
+        case availableBalance
+        case createdAt
+        case externalID
+        case sequence
+    }
+
+    public static func sorted(_ records: [JointNotificationSetting], by key: SortKey, ascending: Bool = true) -> [JointNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

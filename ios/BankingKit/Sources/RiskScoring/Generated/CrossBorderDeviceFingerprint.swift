@@ -6,122 +6,263 @@ import Cards
 import Limits
 
 public enum CrossBorderDeviceFingerprintStatus: String, Codable, CaseIterable, Sendable {
-    case settled
     case queued
-    case pending
-    case archived
+    case rejected
+    case failed
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived: return true
+        case .rejected, .failed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: CrossBorderDeviceFingerprint.
-public struct CrossBorderDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var postedAt: Date?
-    public var accountNumber: String
-    public var retryCount: Int64
-    public var tags: [String]
-    public var currency: CurrencyCode
-    public var requiresReview: Bool
     public var channel: String
-    public var counterpartyIBAN: String
-    public var feeAmount: Money
-    public var productCode: String
-    public var interestRate: Double
+    public var currency: CurrencyCode
+    public var settlementDate: Date
+    public var region: String
+    public var amount: Money
+    public var approvedBy: String?
+    public var limitAmount: Money
+    public var closedAt: Date?
+    public var notes: [String]
     public var status: CrossBorderDeviceFingerprintStatus
 
-    public init(id: String, postedAt: Date?, accountNumber: String, retryCount: Int64, tags: [String], currency: CurrencyCode, requiresReview: Bool, channel: String, counterpartyIBAN: String, feeAmount: Money, productCode: String, interestRate: Double, status: CrossBorderDeviceFingerprintStatus) {
+    public init(id: String, channel: String, currency: CurrencyCode, settlementDate: Date, region: String, amount: Money, approvedBy: String?, limitAmount: Money, closedAt: Date?, notes: [String], status: CrossBorderDeviceFingerprintStatus) {
         self.id = id
-        self.postedAt = postedAt
-        self.accountNumber = accountNumber
-        self.retryCount = retryCount
-        self.tags = tags
-        self.currency = currency
-        self.requiresReview = requiresReview
         self.channel = channel
-        self.counterpartyIBAN = counterpartyIBAN
-        self.feeAmount = feeAmount
-        self.productCode = productCode
-        self.interestRate = interestRate
+        self.currency = currency
+        self.settlementDate = settlementDate
+        self.region = region
+        self.amount = amount
+        self.approvedBy = approvedBy
+        self.limitAmount = limitAmount
+        self.closedAt = closedAt
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case postedAt = "posted_at"
-        case accountNumber = "account_number"
-        case retryCount = "retry_count"
-        case tags = "tags"
-        case currency = "currency"
-        case requiresReview = "requires_review"
         case channel = "channel"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case feeAmount = "fee_amount"
-        case productCode = "product_code"
-        case interestRate = "interest_rate"
+        case currency = "currency"
+        case settlementDate = "settlement_date"
+        case region = "region"
+        case amount = "amount"
+        case approvedBy = "approved_by"
+        case limitAmount = "limit_amount"
+        case closedAt = "closed_at"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "posted_at", "account_number", "retry_count", "tags", "currency", "requires_review", "channel", "counterparty_i_b_a_n", "fee_amount", "product_code", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "currency", "settlement_date", "region", "amount", "approved_by", "limit_amount", "closed_at", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            accountNumber,
-            String(retryCount),
-            tags.joined(separator: "|"),
-            currency.rawValue,
-            (requiresReview ? "Y" : "N"),
             channel,
-            counterpartyIBAN,
-            MoneyFormatter.format(feeAmount),
-            productCode,
-            String(interestRate),
+            currency.rawValue,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            region,
+            MoneyFormatter.format(amount),
+            (approvedBy ?? ""),
+            MoneyFormatter.format(limitAmount),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderDeviceFingerprint \(id) [\(status.rawValue)] \(accountNumber) · \(String(retryCount)) · \(channel) · \(counterpartyIBAN)"
+        "CrossBorderDeviceFingerprint \(id) [\(status.rawValue)] \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(region) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderDeviceFingerprint {
         CrossBorderDeviceFingerprint(
             id: "\(prefix)-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            accountNumber: "\(prefix)-1-\(seed)",
-            retryCount: Int64(seed &* 13),
-            tags: ["3", "\(seed)"],
+            channel: "\(prefix)-0-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            requiresReview: seed % 4 == 0,
-            channel: "\(prefix)-6-\(seed)",
-            counterpartyIBAN: "\(prefix)-7-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-9-\(seed)",
-            interestRate: Double(seed % 110) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            region: "\(prefix)-3-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            notes: ["8", "\(seed)"],
             status: CrossBorderDeviceFingerprintStatus.allCases[seed % CrossBorderDeviceFingerprintStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderDeviceFingerprint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderDeviceFingerprint {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.region = Redaction.mask(region)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> CrossBorderDeviceFingerprint {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CrossBorderDeviceFingerprint {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CrossBorderDeviceFingerprint {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CrossBorderDeviceFingerprint {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CrossBorderDeviceFingerprint {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CrossBorderDeviceFingerprint {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CrossBorderDeviceFingerprint {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CrossBorderDeviceFingerprint {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderDeviceFingerprint {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderDeviceFingerprintStatus) -> CrossBorderDeviceFingerprint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case settlementDate
+        case region
+        case amount
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [CrossBorderDeviceFingerprint], by key: SortKey, ascending: Bool = true) -> [CrossBorderDeviceFingerprint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderDeviceFingerprint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

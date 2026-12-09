@@ -5,120 +5,360 @@ import BankingCore
 import Fees
 
 public enum JointEligibilityRuleStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case draft
-    case settled
-    case queued
+    case approved
     case active
-    case pending
-    case failed
+    case expired
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .settled, .failed: return true
+        case .expired, .settled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: JointEligibilityRule.
-public struct JointEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var retryCount: Int64
-    public var currency: CurrencyCode
-    public var reference: String
-    public var merchantCategoryCode: Int64
     public var counterpartyIBAN: String
-    public var channel: String
-    public var customerID: String
+    public var reference: String
+    public var riskScore: Double
+    public var approvedBy: String?
     public var amount: Money
-    public var feeAmount: Money
+    public var merchantCategoryCode: Int64
+    public var notes: [String]
+    public var limitAmount: Money
+    public var requiresReview: Bool
+    public var accountNumber: String
+    public var isReconciled: Bool
+    public var effectiveAt: Date
+    public var customerID: String
+    public var memo: String?
     public var status: JointEligibilityRuleStatus
 
-    public init(id: String, externalID: String, retryCount: Int64, currency: CurrencyCode, reference: String, merchantCategoryCode: Int64, counterpartyIBAN: String, channel: String, customerID: String, amount: Money, feeAmount: Money, status: JointEligibilityRuleStatus) {
+    public init(id: String, counterpartyIBAN: String, reference: String, riskScore: Double, approvedBy: String?, amount: Money, merchantCategoryCode: Int64, notes: [String], limitAmount: Money, requiresReview: Bool, accountNumber: String, isReconciled: Bool, effectiveAt: Date, customerID: String, memo: String?, status: JointEligibilityRuleStatus) {
         self.id = id
-        self.externalID = externalID
-        self.retryCount = retryCount
-        self.currency = currency
-        self.reference = reference
-        self.merchantCategoryCode = merchantCategoryCode
         self.counterpartyIBAN = counterpartyIBAN
-        self.channel = channel
-        self.customerID = customerID
+        self.reference = reference
+        self.riskScore = riskScore
+        self.approvedBy = approvedBy
         self.amount = amount
-        self.feeAmount = feeAmount
+        self.merchantCategoryCode = merchantCategoryCode
+        self.notes = notes
+        self.limitAmount = limitAmount
+        self.requiresReview = requiresReview
+        self.accountNumber = accountNumber
+        self.isReconciled = isReconciled
+        self.effectiveAt = effectiveAt
+        self.customerID = customerID
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case retryCount = "retry_count"
-        case currency = "currency"
-        case reference = "reference"
-        case merchantCategoryCode = "merchant_category_code"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case channel = "channel"
-        case customerID = "customer_i_d"
+        case reference = "reference"
+        case riskScore = "risk_score"
+        case approvedBy = "approved_by"
         case amount = "amount"
-        case feeAmount = "fee_amount"
+        case merchantCategoryCode = "merchant_category_code"
+        case notes = "notes"
+        case limitAmount = "limit_amount"
+        case requiresReview = "requires_review"
+        case accountNumber = "account_number"
+        case isReconciled = "is_reconciled"
+        case effectiveAt = "effective_at"
+        case customerID = "customer_i_d"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "retry_count", "currency", "reference", "merchant_category_code", "counterparty_i_b_a_n", "channel", "customer_i_d", "amount", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "reference", "risk_score", "approved_by", "amount", "merchant_category_code", "notes", "limit_amount", "requires_review", "account_number", "is_reconciled", "effective_at", "customer_i_d", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            String(retryCount),
-            currency.rawValue,
-            reference,
-            String(merchantCategoryCode),
             counterpartyIBAN,
-            channel,
-            customerID,
+            reference,
+            String(riskScore),
+            (approvedBy ?? ""),
             MoneyFormatter.format(amount),
-            MoneyFormatter.format(feeAmount),
+            String(merchantCategoryCode),
+            notes.joined(separator: "|"),
+            MoneyFormatter.format(limitAmount),
+            (requiresReview ? "Y" : "N"),
+            accountNumber,
+            (isReconciled ? "Y" : "N"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            customerID,
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointEligibilityRule \(id) [\(status.rawValue)] \(externalID) · \(String(retryCount)) · \(reference) · \(String(merchantCategoryCode))"
+        "JointEligibilityRule \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(reference) · \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointEligibilityRule {
         JointEligibilityRule(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            retryCount: Int64(seed &* 12),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            reference: "\(prefix)-3-\(seed)",
-            merchantCategoryCode: Int64(seed &* 15),
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            channel: "\(prefix)-6-\(seed)",
-            customerID: "\(prefix)-7-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            feeAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            reference: "\(prefix)-1-\(seed)",
+            riskScore: Double(seed % 102) / 100.0,
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 16),
+            notes: ["6", "\(seed)"],
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            requiresReview: seed % 4 == 0,
+            accountNumber: "\(prefix)-9-\(seed)",
+            isReconciled: seed % 3 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            customerID: "\(prefix)-12-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-13-\(seed)",
             status: JointEligibilityRuleStatus.allCases[seed % JointEligibilityRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointEligibilityRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointEligibilityRule {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.reference = Redaction.mask(reference)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.notes = Redaction.mask(notes)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.customerID = Redaction.mask(customerID)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> JointEligibilityRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> JointEligibilityRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> JointEligibilityRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> JointEligibilityRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> JointEligibilityRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointEligibilityRule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> JointEligibilityRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> JointEligibilityRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> JointEligibilityRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> JointEligibilityRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> JointEligibilityRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> JointEligibilityRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> JointEligibilityRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> JointEligibilityRule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointEligibilityRuleStatus) -> JointEligibilityRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case reference
+        case riskScore
+        case amount
+        case merchantCategoryCode
+        case limitAmount
+        case accountNumber
+        case effectiveAt
+        case customerID
+    }
+
+    public static func sorted(_ records: [JointEligibilityRule], by key: SortKey, ascending: Bool = true) -> [JointEligibilityRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointEligibilityRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

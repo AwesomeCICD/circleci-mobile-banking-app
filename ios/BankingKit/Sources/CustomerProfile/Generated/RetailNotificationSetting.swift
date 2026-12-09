@@ -4,127 +4,341 @@ import Foundation
 import BankingCore
 
 public enum RetailNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
-    case active
+    case expired
     case failed
-    case draft
-    case submitted
-    case archived
+    case queued
+    case pending
+    case cancelled
+    case inReview
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .archived: return true
+        case .expired, .failed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: RetailNotificationSetting.
-public struct RetailNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RetailNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var externalID: String
-    public var feeAmount: Money
-    public var counterpartyIBAN: String
-    public var createdAt: Date
+    public var region: String
+    public var customerID: String
+    public var memo: String?
+    public var notes: [String]
+    public var exchangeRate: Double
+    public var currency: CurrencyCode
     public var productCode: String
     public var isReconciled: Bool
-    public var postedAt: Date?
-    public var limitAmount: Money
+    public var sequence: Int64
     public var retryCount: Int64
-    public var isPrimary: Bool
+    public var tags: [String]
     public var effectiveAt: Date
+    public var reference: String
     public var status: RetailNotificationSettingStatus
 
-    public init(id: String, accountNumber: String, externalID: String, feeAmount: Money, counterpartyIBAN: String, createdAt: Date, productCode: String, isReconciled: Bool, postedAt: Date?, limitAmount: Money, retryCount: Int64, isPrimary: Bool, effectiveAt: Date, status: RetailNotificationSettingStatus) {
+    public init(id: String, region: String, customerID: String, memo: String?, notes: [String], exchangeRate: Double, currency: CurrencyCode, productCode: String, isReconciled: Bool, sequence: Int64, retryCount: Int64, tags: [String], effectiveAt: Date, reference: String, status: RetailNotificationSettingStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.externalID = externalID
-        self.feeAmount = feeAmount
-        self.counterpartyIBAN = counterpartyIBAN
-        self.createdAt = createdAt
+        self.region = region
+        self.customerID = customerID
+        self.memo = memo
+        self.notes = notes
+        self.exchangeRate = exchangeRate
+        self.currency = currency
         self.productCode = productCode
         self.isReconciled = isReconciled
-        self.postedAt = postedAt
-        self.limitAmount = limitAmount
+        self.sequence = sequence
         self.retryCount = retryCount
-        self.isPrimary = isPrimary
+        self.tags = tags
         self.effectiveAt = effectiveAt
+        self.reference = reference
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case externalID = "external_i_d"
-        case feeAmount = "fee_amount"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case createdAt = "created_at"
+        case region = "region"
+        case customerID = "customer_i_d"
+        case memo = "memo"
+        case notes = "notes"
+        case exchangeRate = "exchange_rate"
+        case currency = "currency"
         case productCode = "product_code"
         case isReconciled = "is_reconciled"
-        case postedAt = "posted_at"
-        case limitAmount = "limit_amount"
+        case sequence = "sequence"
         case retryCount = "retry_count"
-        case isPrimary = "is_primary"
+        case tags = "tags"
         case effectiveAt = "effective_at"
+        case reference = "reference"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "external_i_d", "fee_amount", "counterparty_i_b_a_n", "created_at", "product_code", "is_reconciled", "posted_at", "limit_amount", "retry_count", "is_primary", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "region", "customer_i_d", "memo", "notes", "exchange_rate", "currency", "product_code", "is_reconciled", "sequence", "retry_count", "tags", "effective_at", "reference", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            externalID,
-            MoneyFormatter.format(feeAmount),
-            counterpartyIBAN,
-            String(Int(createdAt.timeIntervalSince1970)),
+            region,
+            customerID,
+            (memo ?? ""),
+            notes.joined(separator: "|"),
+            String(exchangeRate),
+            currency.rawValue,
             productCode,
             (isReconciled ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(limitAmount),
+            String(sequence),
             String(retryCount),
-            (isPrimary ? "Y" : "N"),
+            tags.joined(separator: "|"),
             String(Int(effectiveAt.timeIntervalSince1970)),
+            reference,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RetailNotificationSetting \(id) [\(status.rawValue)] \(accountNumber) · \(externalID) · \(MoneyFormatter.format(feeAmount)) · \(counterpartyIBAN)"
+        "RetailNotificationSetting \(id) [\(status.rawValue)] \(region) · \(customerID) · \(productCode) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "RET") -> RetailNotificationSetting {
         RetailNotificationSetting(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            externalID: "\(prefix)-1-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            productCode: "\(prefix)-5-\(seed)",
-            isReconciled: seed % 2 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            region: "\(prefix)-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            notes: ["3", "\(seed)"],
+            exchangeRate: Double(seed % 104) / 100.0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            productCode: "\(prefix)-6-\(seed)",
+            isReconciled: seed % 3 == 0,
+            sequence: Int64(seed &* 19),
             retryCount: Int64(seed &* 20),
-            isPrimary: seed % 3 == 0,
+            tags: ["10", "\(seed)"],
             effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            reference: "\(prefix)-12-\(seed)",
             status: RetailNotificationSettingStatus.allCases[seed % RetailNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RetailNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RetailNotificationSetting {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RetailNotificationSetting {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RetailNotificationSetting {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RetailNotificationSetting {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RetailNotificationSetting {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RetailNotificationSetting {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RetailNotificationSetting {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RetailNotificationSetting {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RetailNotificationSetting {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RetailNotificationSetting {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RetailNotificationSetting {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RetailNotificationSetting {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RetailNotificationSetting {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RetailNotificationSetting {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withStatus(_ value: RetailNotificationSettingStatus) -> RetailNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case customerID
+        case exchangeRate
+        case productCode
+        case sequence
+        case retryCount
+        case effectiveAt
+        case reference
+    }
+
+    public static func sorted(_ records: [RetailNotificationSetting], by key: SortKey, ascending: Bool = true) -> [RetailNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RetailNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

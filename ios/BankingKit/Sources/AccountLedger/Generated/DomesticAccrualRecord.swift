@@ -4,125 +4,271 @@ import Foundation
 import BankingCore
 
 public enum DomesticAccrualRecordStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case rejected
     case expired
-    case inReview
-    case settled
-    case onHold
+    case reversed
     case archived
+    case onHold
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .rejected, .expired, .settled, .archived: return true
+        case .expired, .reversed, .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: DomesticAccrualRecord.
-public struct DomesticAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var closedAt: Date?
-    public var memo: String?
-    public var createdAt: Date
-    public var notes: [String]
-    public var customerID: String
-    public var accountNumber: String
-    public var tags: [String]
+    public var limitAmount: Money
     public var merchantCategoryCode: Int64
-    public var feeAmount: Money
+    public var tags: [String]
+    public var channel: String
     public var riskScore: Double
-    public var requiresReview: Bool
+    public var settlementDate: Date
+    public var memo: String?
+    public var accountNumber: String
+    public var isReconciled: Bool
     public var status: DomesticAccrualRecordStatus
 
-    public init(id: String, closedAt: Date?, memo: String?, createdAt: Date, notes: [String], customerID: String, accountNumber: String, tags: [String], merchantCategoryCode: Int64, feeAmount: Money, riskScore: Double, requiresReview: Bool, status: DomesticAccrualRecordStatus) {
+    public init(id: String, limitAmount: Money, merchantCategoryCode: Int64, tags: [String], channel: String, riskScore: Double, settlementDate: Date, memo: String?, accountNumber: String, isReconciled: Bool, status: DomesticAccrualRecordStatus) {
         self.id = id
-        self.closedAt = closedAt
-        self.memo = memo
-        self.createdAt = createdAt
-        self.notes = notes
-        self.customerID = customerID
-        self.accountNumber = accountNumber
-        self.tags = tags
+        self.limitAmount = limitAmount
         self.merchantCategoryCode = merchantCategoryCode
-        self.feeAmount = feeAmount
+        self.tags = tags
+        self.channel = channel
         self.riskScore = riskScore
-        self.requiresReview = requiresReview
+        self.settlementDate = settlementDate
+        self.memo = memo
+        self.accountNumber = accountNumber
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case closedAt = "closed_at"
-        case memo = "memo"
-        case createdAt = "created_at"
-        case notes = "notes"
-        case customerID = "customer_i_d"
-        case accountNumber = "account_number"
-        case tags = "tags"
+        case limitAmount = "limit_amount"
         case merchantCategoryCode = "merchant_category_code"
-        case feeAmount = "fee_amount"
+        case tags = "tags"
+        case channel = "channel"
         case riskScore = "risk_score"
-        case requiresReview = "requires_review"
+        case settlementDate = "settlement_date"
+        case memo = "memo"
+        case accountNumber = "account_number"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "memo", "created_at", "notes", "customer_i_d", "account_number", "tags", "merchant_category_code", "fee_amount", "risk_score", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "limit_amount", "merchant_category_code", "tags", "channel", "risk_score", "settlement_date", "memo", "account_number", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (memo ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
-            customerID,
-            accountNumber,
-            tags.joined(separator: "|"),
+            MoneyFormatter.format(limitAmount),
             String(merchantCategoryCode),
-            MoneyFormatter.format(feeAmount),
+            tags.joined(separator: "|"),
+            channel,
             String(riskScore),
-            (requiresReview ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (memo ?? ""),
+            accountNumber,
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticAccrualRecord \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID) · \(accountNumber) · \(String(merchantCategoryCode))"
+        "DomesticAccrualRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(merchantCategoryCode)) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticAccrualRecord {
         DomesticAccrualRecord(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            notes: ["3", "\(seed)"],
-            customerID: "\(prefix)-4-\(seed)",
-            accountNumber: "\(prefix)-5-\(seed)",
-            tags: ["6", "\(seed)"],
-            merchantCategoryCode: Int64(seed &* 18),
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            riskScore: Double(seed % 109) / 100.0,
-            requiresReview: seed % 3 == 0,
+            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 12),
+            tags: ["2", "\(seed)"],
+            channel: "\(prefix)-3-\(seed)",
+            riskScore: Double(seed % 104) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            accountNumber: "\(prefix)-7-\(seed)",
+            isReconciled: seed % 4 == 0,
             status: DomesticAccrualRecordStatus.allCases[seed % DomesticAccrualRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticAccrualRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticAccrualRecord {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.channel = Redaction.mask(channel)
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DomesticAccrualRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DomesticAccrualRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DomesticAccrualRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DomesticAccrualRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DomesticAccrualRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DomesticAccrualRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DomesticAccrualRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DomesticAccrualRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DomesticAccrualRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticAccrualRecordStatus) -> DomesticAccrualRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case merchantCategoryCode
+        case channel
+        case riskScore
+        case settlementDate
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [DomesticAccrualRecord], by key: SortKey, ascending: Bool = true) -> [DomesticAccrualRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticAccrualRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

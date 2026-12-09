@@ -6,149 +6,366 @@ import Cards
 import Limits
 
 public enum CrossBorderWatchlistHitStatus: String, Codable, CaseIterable, Sendable {
-    case approved
+    case archived
     case onHold
-    case draft
     case rejected
-    case inReview
-    case cancelled
-    case expired
+    case submitted
     case failed
+    case reversed
+    case active
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .cancelled, .expired, .failed: return true
+        case .archived, .rejected, .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: CrossBorderWatchlistHit.
-public struct CrossBorderWatchlistHit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderWatchlistHit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var merchantCategoryCode: Int64
-    public var externalID: String
-    public var approvedBy: String?
-    public var isReconciled: Bool
-    public var parentID: String?
-    public var postedAt: Date?
-    public var notes: [String]
+    public var availableBalance: Money
+    public var effectiveAt: Date
+    public var branchCode: String
+    public var retryCount: Int64
     public var sequence: Int64
-    public var riskScore: Double
     public var memo: String?
-    public var feeAmount: Money
-    public var settlementDate: Date
+    public var createdAt: Date
+    public var closedAt: Date?
+    public var counterpartyIBAN: String
+    public var amount: Money
+    public var notes: [String]
+    public var externalID: String
+    public var accountNumber: String
     public var requiresReview: Bool
-    public var region: String
     public var status: CrossBorderWatchlistHitStatus
 
-    public init(id: String, amount: Money, merchantCategoryCode: Int64, externalID: String, approvedBy: String?, isReconciled: Bool, parentID: String?, postedAt: Date?, notes: [String], sequence: Int64, riskScore: Double, memo: String?, feeAmount: Money, settlementDate: Date, requiresReview: Bool, region: String, status: CrossBorderWatchlistHitStatus) {
+    public init(id: String, availableBalance: Money, effectiveAt: Date, branchCode: String, retryCount: Int64, sequence: Int64, memo: String?, createdAt: Date, closedAt: Date?, counterpartyIBAN: String, amount: Money, notes: [String], externalID: String, accountNumber: String, requiresReview: Bool, status: CrossBorderWatchlistHitStatus) {
         self.id = id
-        self.amount = amount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.externalID = externalID
-        self.approvedBy = approvedBy
-        self.isReconciled = isReconciled
-        self.parentID = parentID
-        self.postedAt = postedAt
-        self.notes = notes
+        self.availableBalance = availableBalance
+        self.effectiveAt = effectiveAt
+        self.branchCode = branchCode
+        self.retryCount = retryCount
         self.sequence = sequence
-        self.riskScore = riskScore
         self.memo = memo
-        self.feeAmount = feeAmount
-        self.settlementDate = settlementDate
+        self.createdAt = createdAt
+        self.closedAt = closedAt
+        self.counterpartyIBAN = counterpartyIBAN
+        self.amount = amount
+        self.notes = notes
+        self.externalID = externalID
+        self.accountNumber = accountNumber
         self.requiresReview = requiresReview
-        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case merchantCategoryCode = "merchant_category_code"
-        case externalID = "external_i_d"
-        case approvedBy = "approved_by"
-        case isReconciled = "is_reconciled"
-        case parentID = "parent_i_d"
-        case postedAt = "posted_at"
-        case notes = "notes"
+        case availableBalance = "available_balance"
+        case effectiveAt = "effective_at"
+        case branchCode = "branch_code"
+        case retryCount = "retry_count"
         case sequence = "sequence"
-        case riskScore = "risk_score"
         case memo = "memo"
-        case feeAmount = "fee_amount"
-        case settlementDate = "settlement_date"
+        case createdAt = "created_at"
+        case closedAt = "closed_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case amount = "amount"
+        case notes = "notes"
+        case externalID = "external_i_d"
+        case accountNumber = "account_number"
         case requiresReview = "requires_review"
-        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "merchant_category_code", "external_i_d", "approved_by", "is_reconciled", "parent_i_d", "posted_at", "notes", "sequence", "risk_score", "memo", "fee_amount", "settlement_date", "requires_review", "region", "status"]
+    public static let csvHeader: [String] = ["id", "available_balance", "effective_at", "branch_code", "retry_count", "sequence", "memo", "created_at", "closed_at", "counterparty_i_b_a_n", "amount", "notes", "external_i_d", "account_number", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            String(merchantCategoryCode),
-            externalID,
-            (approvedBy ?? ""),
-            (isReconciled ? "Y" : "N"),
-            (parentID ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            notes.joined(separator: "|"),
+            MoneyFormatter.format(availableBalance),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            branchCode,
+            String(retryCount),
             String(sequence),
-            String(riskScore),
             (memo ?? ""),
-            MoneyFormatter.format(feeAmount),
-            String(Int(settlementDate.timeIntervalSince1970)),
+            String(Int(createdAt.timeIntervalSince1970)),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            counterpartyIBAN,
+            MoneyFormatter.format(amount),
+            notes.joined(separator: "|"),
+            externalID,
+            accountNumber,
             (requiresReview ? "Y" : "N"),
-            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderWatchlistHit \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode)) · \(externalID) · \(String(sequence))"
+        "CrossBorderWatchlistHit \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(branchCode) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderWatchlistHit {
         CrossBorderWatchlistHit(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 12),
-            externalID: "\(prefix)-2-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            isReconciled: seed % 3 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            notes: ["7", "\(seed)"],
-            sequence: Int64(seed &* 19),
-            riskScore: Double(seed % 109) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            branchCode: "\(prefix)-2-\(seed)",
+            retryCount: Int64(seed &* 14),
+            sequence: Int64(seed &* 15),
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            notes: ["10", "\(seed)"],
+            externalID: "\(prefix)-11-\(seed)",
+            accountNumber: "\(prefix)-12-\(seed)",
             requiresReview: seed % 3 == 0,
-            region: "\(prefix)-14-\(seed)",
             status: CrossBorderWatchlistHitStatus.allCases[seed % CrossBorderWatchlistHitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderWatchlistHit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.notes = Redaction.mask(notes)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderWatchlistHitStatus) -> CrossBorderWatchlistHit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case effectiveAt
+        case branchCode
+        case retryCount
+        case sequence
+        case createdAt
+        case counterpartyIBAN
+        case amount
+        case externalID
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [CrossBorderWatchlistHit], by key: SortKey, ascending: Bool = true) -> [CrossBorderWatchlistHit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderWatchlistHit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

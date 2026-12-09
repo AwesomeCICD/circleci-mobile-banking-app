@@ -5,126 +5,361 @@ import BankingCore
 import Payments
 
 public enum PrivateExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
+    case rejected
     case pending
-    case expired
-    case archived
-    case settled
-    case draft
-    case reversed
     case inReview
-    case cancelled
+    case queued
+    case archived
+    case active
+    case reversed
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived, .settled, .reversed, .cancelled: return true
+        case .rejected, .archived, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: PrivateExpiryNotice.
-public struct PrivateExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var interestRate: Double
+    public var amount: Money
+    public var settlementDate: Date
+    public var parentID: String?
+    public var counterpartyIBAN: String
+    public var accountNumber: String
+    public var tags: [String]
     public var memo: String?
-    public var reference: String
-    public var region: String
-    public var merchantCategoryCode: Int64
     public var approvedBy: String?
-    public var limitAmount: Money
-    public var requiresReview: Bool
-    public var currency: CurrencyCode
-    public var exchangeRate: Double
-    public var branchCode: String
-    public var customerID: String
+    public var externalID: String
+    public var retryCount: Int64
+    public var isPrimary: Bool
+    public var createdAt: Date
+    public var productCode: String
     public var status: PrivateExpiryNoticeStatus
 
-    public init(id: String, memo: String?, reference: String, region: String, merchantCategoryCode: Int64, approvedBy: String?, limitAmount: Money, requiresReview: Bool, currency: CurrencyCode, exchangeRate: Double, branchCode: String, customerID: String, status: PrivateExpiryNoticeStatus) {
+    public init(id: String, interestRate: Double, amount: Money, settlementDate: Date, parentID: String?, counterpartyIBAN: String, accountNumber: String, tags: [String], memo: String?, approvedBy: String?, externalID: String, retryCount: Int64, isPrimary: Bool, createdAt: Date, productCode: String, status: PrivateExpiryNoticeStatus) {
         self.id = id
+        self.interestRate = interestRate
+        self.amount = amount
+        self.settlementDate = settlementDate
+        self.parentID = parentID
+        self.counterpartyIBAN = counterpartyIBAN
+        self.accountNumber = accountNumber
+        self.tags = tags
         self.memo = memo
-        self.reference = reference
-        self.region = region
-        self.merchantCategoryCode = merchantCategoryCode
         self.approvedBy = approvedBy
-        self.limitAmount = limitAmount
-        self.requiresReview = requiresReview
-        self.currency = currency
-        self.exchangeRate = exchangeRate
-        self.branchCode = branchCode
-        self.customerID = customerID
+        self.externalID = externalID
+        self.retryCount = retryCount
+        self.isPrimary = isPrimary
+        self.createdAt = createdAt
+        self.productCode = productCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case interestRate = "interest_rate"
+        case amount = "amount"
+        case settlementDate = "settlement_date"
+        case parentID = "parent_i_d"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case accountNumber = "account_number"
+        case tags = "tags"
         case memo = "memo"
-        case reference = "reference"
-        case region = "region"
-        case merchantCategoryCode = "merchant_category_code"
         case approvedBy = "approved_by"
-        case limitAmount = "limit_amount"
-        case requiresReview = "requires_review"
-        case currency = "currency"
-        case exchangeRate = "exchange_rate"
-        case branchCode = "branch_code"
-        case customerID = "customer_i_d"
+        case externalID = "external_i_d"
+        case retryCount = "retry_count"
+        case isPrimary = "is_primary"
+        case createdAt = "created_at"
+        case productCode = "product_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "memo", "reference", "region", "merchant_category_code", "approved_by", "limit_amount", "requires_review", "currency", "exchange_rate", "branch_code", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "amount", "settlement_date", "parent_i_d", "counterparty_i_b_a_n", "account_number", "tags", "memo", "approved_by", "external_i_d", "retry_count", "is_primary", "created_at", "product_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(interestRate),
+            MoneyFormatter.format(amount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (parentID ?? ""),
+            counterpartyIBAN,
+            accountNumber,
+            tags.joined(separator: "|"),
             (memo ?? ""),
-            reference,
-            region,
-            String(merchantCategoryCode),
             (approvedBy ?? ""),
-            MoneyFormatter.format(limitAmount),
-            (requiresReview ? "Y" : "N"),
-            currency.rawValue,
-            String(exchangeRate),
-            branchCode,
-            customerID,
+            externalID,
+            String(retryCount),
+            (isPrimary ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            productCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateExpiryNotice \(id) [\(status.rawValue)] \(reference) · \(region) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(limitAmount))"
+        "PrivateExpiryNotice \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(counterpartyIBAN) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateExpiryNotice {
         PrivateExpiryNotice(
             id: "\(prefix)-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            reference: "\(prefix)-1-\(seed)",
-            region: "\(prefix)-2-\(seed)",
-            merchantCategoryCode: Int64(seed &* 14),
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            requiresReview: seed % 2 == 0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            exchangeRate: Double(seed % 108) / 100.0,
-            branchCode: "\(prefix)-9-\(seed)",
-            customerID: "\(prefix)-10-\(seed)",
+            interestRate: Double(seed % 100) / 100.0,
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
+            accountNumber: "\(prefix)-5-\(seed)",
+            tags: ["6", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            externalID: "\(prefix)-9-\(seed)",
+            retryCount: Int64(seed &* 21),
+            isPrimary: seed % 4 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            productCode: "\(prefix)-13-\(seed)",
             status: PrivateExpiryNoticeStatus.allCases[seed % PrivateExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateExpiryNotice {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PrivateExpiryNotice {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> PrivateExpiryNotice {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PrivateExpiryNotice {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PrivateExpiryNotice {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PrivateExpiryNotice {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PrivateExpiryNotice {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> PrivateExpiryNotice {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PrivateExpiryNotice {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PrivateExpiryNotice {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PrivateExpiryNotice {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PrivateExpiryNotice {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivateExpiryNotice {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PrivateExpiryNotice {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PrivateExpiryNotice {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateExpiryNoticeStatus) -> PrivateExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case amount
+        case settlementDate
+        case counterpartyIBAN
+        case accountNumber
+        case externalID
+        case retryCount
+        case createdAt
+        case productCode
+    }
+
+    public static func sorted(_ records: [PrivateExpiryNotice], by key: SortKey, ascending: Bool = true) -> [PrivateExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

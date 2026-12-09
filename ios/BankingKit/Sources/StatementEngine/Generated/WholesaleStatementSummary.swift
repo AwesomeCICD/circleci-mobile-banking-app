@@ -5,132 +5,364 @@ import BankingCore
 import AccountLedger
 
 public enum WholesaleStatementSummaryStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case approved
+    case rejected
     case pending
-    case expired
-    case reversed
-    case archived
+    case cancelled
     case failed
-    case queued
+    case draft
+    case submitted
+    case settled
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed, .archived, .failed: return true
+        case .rejected, .cancelled, .failed, .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: WholesaleStatementSummary.
-public struct WholesaleStatementSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesaleStatementSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var isReconciled: Bool
-    public var region: String
-    public var amount: Money
-    public var createdAt: Date
-    public var closedAt: Date?
-    public var notes: [String]
-    public var approvedBy: String?
-    public var availableBalance: Money
-    public var memo: String?
+    public var retryCount: Int64
+    public var feeAmount: Money
+    public var requiresReview: Bool
     public var counterpartyIBAN: String
-    public var productCode: String
+    public var branchCode: String
+    public var customerID: String
+    public var settlementDate: Date
+    public var postedAt: Date?
+    public var memo: String?
+    public var isPrimary: Bool
+    public var limitAmount: Money
+    public var riskScore: Double
+    public var availableBalance: Money
+    public var currency: CurrencyCode
     public var status: WholesaleStatementSummaryStatus
 
-    public init(id: String, branchCode: String, isReconciled: Bool, region: String, amount: Money, createdAt: Date, closedAt: Date?, notes: [String], approvedBy: String?, availableBalance: Money, memo: String?, counterpartyIBAN: String, productCode: String, status: WholesaleStatementSummaryStatus) {
+    public init(id: String, retryCount: Int64, feeAmount: Money, requiresReview: Bool, counterpartyIBAN: String, branchCode: String, customerID: String, settlementDate: Date, postedAt: Date?, memo: String?, isPrimary: Bool, limitAmount: Money, riskScore: Double, availableBalance: Money, currency: CurrencyCode, status: WholesaleStatementSummaryStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.isReconciled = isReconciled
-        self.region = region
-        self.amount = amount
-        self.createdAt = createdAt
-        self.closedAt = closedAt
-        self.notes = notes
-        self.approvedBy = approvedBy
-        self.availableBalance = availableBalance
-        self.memo = memo
+        self.retryCount = retryCount
+        self.feeAmount = feeAmount
+        self.requiresReview = requiresReview
         self.counterpartyIBAN = counterpartyIBAN
-        self.productCode = productCode
+        self.branchCode = branchCode
+        self.customerID = customerID
+        self.settlementDate = settlementDate
+        self.postedAt = postedAt
+        self.memo = memo
+        self.isPrimary = isPrimary
+        self.limitAmount = limitAmount
+        self.riskScore = riskScore
+        self.availableBalance = availableBalance
+        self.currency = currency
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case isReconciled = "is_reconciled"
-        case region = "region"
-        case amount = "amount"
-        case createdAt = "created_at"
-        case closedAt = "closed_at"
-        case notes = "notes"
-        case approvedBy = "approved_by"
-        case availableBalance = "available_balance"
-        case memo = "memo"
+        case retryCount = "retry_count"
+        case feeAmount = "fee_amount"
+        case requiresReview = "requires_review"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case productCode = "product_code"
+        case branchCode = "branch_code"
+        case customerID = "customer_i_d"
+        case settlementDate = "settlement_date"
+        case postedAt = "posted_at"
+        case memo = "memo"
+        case isPrimary = "is_primary"
+        case limitAmount = "limit_amount"
+        case riskScore = "risk_score"
+        case availableBalance = "available_balance"
+        case currency = "currency"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "is_reconciled", "region", "amount", "created_at", "closed_at", "notes", "approved_by", "available_balance", "memo", "counterparty_i_b_a_n", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "fee_amount", "requires_review", "counterparty_i_b_a_n", "branch_code", "customer_i_d", "settlement_date", "posted_at", "memo", "is_primary", "limit_amount", "risk_score", "available_balance", "currency", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            (isReconciled ? "Y" : "N"),
-            region,
-            MoneyFormatter.format(amount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            notes.joined(separator: "|"),
-            (approvedBy ?? ""),
-            MoneyFormatter.format(availableBalance),
-            (memo ?? ""),
+            String(retryCount),
+            MoneyFormatter.format(feeAmount),
+            (requiresReview ? "Y" : "N"),
             counterpartyIBAN,
-            productCode,
+            branchCode,
+            customerID,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (memo ?? ""),
+            (isPrimary ? "Y" : "N"),
+            MoneyFormatter.format(limitAmount),
+            String(riskScore),
+            MoneyFormatter.format(availableBalance),
+            currency.rawValue,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "WholesaleStatementSummary \(id) [\(status.rawValue)] \(branchCode) · \(region) · \(MoneyFormatter.format(amount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "WholesaleStatementSummary \(id) [\(status.rawValue)] \(String(retryCount)) · \(MoneyFormatter.format(feeAmount)) · \(counterpartyIBAN) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "WHO") -> WholesaleStatementSummary {
         WholesaleStatementSummary(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            isReconciled: seed % 3 == 0,
-            region: "\(prefix)-2-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            notes: ["6", "\(seed)"],
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            counterpartyIBAN: "\(prefix)-10-\(seed)",
-            productCode: "\(prefix)-11-\(seed)",
+            retryCount: Int64(seed &* 11),
+            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            requiresReview: seed % 4 == 0,
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            branchCode: "\(prefix)-4-\(seed)",
+            customerID: "\(prefix)-5-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            isPrimary: seed % 2 == 0,
+            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 111) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
             status: WholesaleStatementSummaryStatus.allCases[seed % WholesaleStatementSummaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesaleStatementSummary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesaleStatementSummary {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> WholesaleStatementSummary {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> WholesaleStatementSummary {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> WholesaleStatementSummary {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> WholesaleStatementSummary {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> WholesaleStatementSummary {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> WholesaleStatementSummary {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> WholesaleStatementSummary {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> WholesaleStatementSummary {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> WholesaleStatementSummary {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> WholesaleStatementSummary {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> WholesaleStatementSummary {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> WholesaleStatementSummary {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> WholesaleStatementSummary {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> WholesaleStatementSummary {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesaleStatementSummaryStatus) -> WholesaleStatementSummary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case feeAmount
+        case counterpartyIBAN
+        case branchCode
+        case customerID
+        case settlementDate
+        case limitAmount
+        case riskScore
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [WholesaleStatementSummary], by key: SortKey, ascending: Bool = true) -> [WholesaleStatementSummary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [WholesaleStatementSummary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

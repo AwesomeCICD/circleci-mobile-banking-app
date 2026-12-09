@@ -5,149 +5,373 @@ import BankingCore
 import Fees
 
 public enum BranchOverdraftPlanStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case active
+    case pending
+    case onHold
+    case settled
+    case cancelled
     case archived
-    case expired
-    case reversed
-    case approved
-    case queued
-    case rejected
+    case active
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .expired, .reversed, .rejected: return true
+        case .settled, .cancelled, .archived: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: BranchOverdraftPlan.
-public struct BranchOverdraftPlan: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BranchOverdraftPlan: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
-    public var isReconciled: Bool
-    public var merchantCategoryCode: Int64
-    public var closedAt: Date?
-    public var interestRate: Double
-    public var amount: Money
-    public var requiresReview: Bool
-    public var region: String
-    public var memo: String?
-    public var notes: [String]
-    public var parentID: String?
-    public var reference: String
-    public var approvedBy: String?
-    public var retryCount: Int64
     public var channel: String
+    public var limitAmount: Money
+    public var externalID: String
+    public var reference: String
+    public var effectiveAt: Date
+    public var parentID: String?
+    public var counterpartyIBAN: String
+    public var interestRate: Double
+    public var isReconciled: Bool
+    public var region: String
+    public var isPrimary: Bool
+    public var settlementDate: Date
+    public var memo: String?
+    public var accountNumber: String
+    public var closedAt: Date?
     public var status: BranchOverdraftPlanStatus
 
-    public init(id: String, effectiveAt: Date, isReconciled: Bool, merchantCategoryCode: Int64, closedAt: Date?, interestRate: Double, amount: Money, requiresReview: Bool, region: String, memo: String?, notes: [String], parentID: String?, reference: String, approvedBy: String?, retryCount: Int64, channel: String, status: BranchOverdraftPlanStatus) {
+    public init(id: String, channel: String, limitAmount: Money, externalID: String, reference: String, effectiveAt: Date, parentID: String?, counterpartyIBAN: String, interestRate: Double, isReconciled: Bool, region: String, isPrimary: Bool, settlementDate: Date, memo: String?, accountNumber: String, closedAt: Date?, status: BranchOverdraftPlanStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
-        self.isReconciled = isReconciled
-        self.merchantCategoryCode = merchantCategoryCode
-        self.closedAt = closedAt
-        self.interestRate = interestRate
-        self.amount = amount
-        self.requiresReview = requiresReview
-        self.region = region
-        self.memo = memo
-        self.notes = notes
-        self.parentID = parentID
-        self.reference = reference
-        self.approvedBy = approvedBy
-        self.retryCount = retryCount
         self.channel = channel
+        self.limitAmount = limitAmount
+        self.externalID = externalID
+        self.reference = reference
+        self.effectiveAt = effectiveAt
+        self.parentID = parentID
+        self.counterpartyIBAN = counterpartyIBAN
+        self.interestRate = interestRate
+        self.isReconciled = isReconciled
+        self.region = region
+        self.isPrimary = isPrimary
+        self.settlementDate = settlementDate
+        self.memo = memo
+        self.accountNumber = accountNumber
+        self.closedAt = closedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
-        case isReconciled = "is_reconciled"
-        case merchantCategoryCode = "merchant_category_code"
-        case closedAt = "closed_at"
-        case interestRate = "interest_rate"
-        case amount = "amount"
-        case requiresReview = "requires_review"
-        case region = "region"
-        case memo = "memo"
-        case notes = "notes"
-        case parentID = "parent_i_d"
-        case reference = "reference"
-        case approvedBy = "approved_by"
-        case retryCount = "retry_count"
         case channel = "channel"
+        case limitAmount = "limit_amount"
+        case externalID = "external_i_d"
+        case reference = "reference"
+        case effectiveAt = "effective_at"
+        case parentID = "parent_i_d"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case interestRate = "interest_rate"
+        case isReconciled = "is_reconciled"
+        case region = "region"
+        case isPrimary = "is_primary"
+        case settlementDate = "settlement_date"
+        case memo = "memo"
+        case accountNumber = "account_number"
+        case closedAt = "closed_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "is_reconciled", "merchant_category_code", "closed_at", "interest_rate", "amount", "requires_review", "region", "memo", "notes", "parent_i_d", "reference", "approved_by", "retry_count", "channel", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "limit_amount", "external_i_d", "reference", "effective_at", "parent_i_d", "counterparty_i_b_a_n", "interest_rate", "is_reconciled", "region", "is_primary", "settlement_date", "memo", "account_number", "closed_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
-            String(merchantCategoryCode),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(interestRate),
-            MoneyFormatter.format(amount),
-            (requiresReview ? "Y" : "N"),
-            region,
-            (memo ?? ""),
-            notes.joined(separator: "|"),
-            (parentID ?? ""),
-            reference,
-            (approvedBy ?? ""),
-            String(retryCount),
             channel,
+            MoneyFormatter.format(limitAmount),
+            externalID,
+            reference,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (parentID ?? ""),
+            counterpartyIBAN,
+            String(interestRate),
+            (isReconciled ? "Y" : "N"),
+            region,
+            (isPrimary ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (memo ?? ""),
+            accountNumber,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BranchOverdraftPlan \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(amount)) · \(region)"
+        "BranchOverdraftPlan \(id) [\(status.rawValue)] \(channel) · \(MoneyFormatter.format(limitAmount)) · \(externalID) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "BRA") -> BranchOverdraftPlan {
         BranchOverdraftPlan(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            isReconciled: seed % 3 == 0,
-            merchantCategoryCode: Int64(seed &* 13),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            interestRate: Double(seed % 104) / 100.0,
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            requiresReview: seed % 2 == 0,
-            region: "\(prefix)-7-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            notes: ["9", "\(seed)"],
-            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            reference: "\(prefix)-11-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-12-\(seed)",
-            retryCount: Int64(seed &* 24),
-            channel: "\(prefix)-14-\(seed)",
+            channel: "\(prefix)-0-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-2-\(seed)",
+            reference: "\(prefix)-3-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            counterpartyIBAN: "\(prefix)-6-\(seed)",
+            interestRate: Double(seed % 107) / 100.0,
+            isReconciled: seed % 4 == 0,
+            region: "\(prefix)-9-\(seed)",
+            isPrimary: seed % 3 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            memo: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            accountNumber: "\(prefix)-13-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 104)) : nil,
             status: BranchOverdraftPlanStatus.allCases[seed % BranchOverdraftPlanStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BranchOverdraftPlan) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BranchOverdraftPlan {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.reference = Redaction.mask(reference)
+        copy.parentID = Redaction.mask(parentID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BranchOverdraftPlan {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BranchOverdraftPlan {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BranchOverdraftPlan {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> BranchOverdraftPlan {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BranchOverdraftPlan {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BranchOverdraftPlan {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BranchOverdraftPlan {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> BranchOverdraftPlan {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> BranchOverdraftPlan {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BranchOverdraftPlan {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BranchOverdraftPlan {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BranchOverdraftPlan {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BranchOverdraftPlan {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BranchOverdraftPlan {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> BranchOverdraftPlan {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: BranchOverdraftPlanStatus) -> BranchOverdraftPlan {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case limitAmount
+        case externalID
+        case reference
+        case effectiveAt
+        case counterpartyIBAN
+        case interestRate
+        case region
+        case settlementDate
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [BranchOverdraftPlan], by key: SortKey, ascending: Bool = true) -> [BranchOverdraftPlan] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [BranchOverdraftPlan]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

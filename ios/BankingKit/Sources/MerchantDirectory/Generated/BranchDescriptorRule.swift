@@ -5,114 +5,274 @@ import BankingCore
 import Cards
 
 public enum BranchDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case draft
+    case submitted
     case archived
-    case active
-    case inReview
-    case approved
-    case settled
-    case onHold
-    case rejected
+    case expired
+    case reversed
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled, .rejected: return true
+        case .archived, .expired, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: BranchDescriptorRule.
-public struct BranchDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BranchDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
-    public var reference: String
-    public var productCode: String
-    public var accountNumber: String
-    public var parentID: String?
-    public var isReconciled: Bool
-    public var memo: String?
-    public var interestRate: Double
-    public var channel: String
+    public var isPrimary: Bool
+    public var customerID: String
+    public var sequence: Int64
+    public var retryCount: Int64
+    public var notes: [String]
+    public var requiresReview: Bool
+    public var availableBalance: Money
+    public var merchantCategoryCode: Int64
+    public var externalID: String
     public var status: BranchDescriptorRuleStatus
 
-    public init(id: String, effectiveAt: Date, reference: String, productCode: String, accountNumber: String, parentID: String?, isReconciled: Bool, memo: String?, interestRate: Double, channel: String, status: BranchDescriptorRuleStatus) {
+    public init(id: String, isPrimary: Bool, customerID: String, sequence: Int64, retryCount: Int64, notes: [String], requiresReview: Bool, availableBalance: Money, merchantCategoryCode: Int64, externalID: String, status: BranchDescriptorRuleStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
-        self.reference = reference
-        self.productCode = productCode
-        self.accountNumber = accountNumber
-        self.parentID = parentID
-        self.isReconciled = isReconciled
-        self.memo = memo
-        self.interestRate = interestRate
-        self.channel = channel
+        self.isPrimary = isPrimary
+        self.customerID = customerID
+        self.sequence = sequence
+        self.retryCount = retryCount
+        self.notes = notes
+        self.requiresReview = requiresReview
+        self.availableBalance = availableBalance
+        self.merchantCategoryCode = merchantCategoryCode
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
-        case reference = "reference"
-        case productCode = "product_code"
-        case accountNumber = "account_number"
-        case parentID = "parent_i_d"
-        case isReconciled = "is_reconciled"
-        case memo = "memo"
-        case interestRate = "interest_rate"
-        case channel = "channel"
+        case isPrimary = "is_primary"
+        case customerID = "customer_i_d"
+        case sequence = "sequence"
+        case retryCount = "retry_count"
+        case notes = "notes"
+        case requiresReview = "requires_review"
+        case availableBalance = "available_balance"
+        case merchantCategoryCode = "merchant_category_code"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "reference", "product_code", "account_number", "parent_i_d", "is_reconciled", "memo", "interest_rate", "channel", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "customer_i_d", "sequence", "retry_count", "notes", "requires_review", "available_balance", "merchant_category_code", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            reference,
-            productCode,
-            accountNumber,
-            (parentID ?? ""),
-            (isReconciled ? "Y" : "N"),
-            (memo ?? ""),
-            String(interestRate),
-            channel,
+            (isPrimary ? "Y" : "N"),
+            customerID,
+            String(sequence),
+            String(retryCount),
+            notes.joined(separator: "|"),
+            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(availableBalance),
+            String(merchantCategoryCode),
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BranchDescriptorRule \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(reference) · \(productCode) · \(accountNumber)"
+        "BranchDescriptorRule \(id) [\(status.rawValue)] \(customerID) · \(String(sequence)) · \(String(retryCount)) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "BRA") -> BranchDescriptorRule {
         BranchDescriptorRule(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            reference: "\(prefix)-1-\(seed)",
-            productCode: "\(prefix)-2-\(seed)",
-            accountNumber: "\(prefix)-3-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            isReconciled: seed % 4 == 0,
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            interestRate: Double(seed % 107) / 100.0,
-            channel: "\(prefix)-8-\(seed)",
+            isPrimary: seed % 2 == 0,
+            customerID: "\(prefix)-1-\(seed)",
+            sequence: Int64(seed &* 13),
+            retryCount: Int64(seed &* 14),
+            notes: ["4", "\(seed)"],
+            requiresReview: seed % 4 == 0,
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 18),
+            externalID: "\(prefix)-8-\(seed)",
             status: BranchDescriptorRuleStatus.allCases[seed % BranchDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BranchDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BranchDescriptorRule {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BranchDescriptorRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> BranchDescriptorRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BranchDescriptorRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BranchDescriptorRule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BranchDescriptorRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BranchDescriptorRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> BranchDescriptorRule {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BranchDescriptorRule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BranchDescriptorRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: BranchDescriptorRuleStatus) -> BranchDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case sequence
+        case retryCount
+        case availableBalance
+        case merchantCategoryCode
+        case externalID
+    }
+
+    public static func sorted(_ records: [BranchDescriptorRule], by key: SortKey, ascending: Bool = true) -> [BranchDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BranchDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

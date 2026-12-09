@@ -5,130 +5,351 @@ import BankingCore
 import Cards
 
 public enum PremierDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case queued
-    case archived
     case rejected
-    case failed
-    case cancelled
+    case expired
+    case archived
+    case queued
     case onHold
+    case submitted
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .failed, .cancelled: return true
+        case .rejected, .expired, .archived, .reversed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: PremierDescriptorRule.
-public struct PremierDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var settlementDate: Date
-    public var accountNumber: String
-    public var isPrimary: Bool
     public var notes: [String]
-    public var counterpartyIBAN: String
-    public var tags: [String]
-    public var branchCode: String
-    public var productCode: String
-    public var parentID: String?
+    public var feeAmount: Money
+    public var channel: String
+    public var postedAt: Date?
+    public var exchangeRate: Double
+    public var isReconciled: Bool
     public var customerID: String
-    public var requiresReview: Bool
+    public var createdAt: Date
+    public var isPrimary: Bool
+    public var currency: CurrencyCode
+    public var accountNumber: String
+    public var externalID: String
+    public var memo: String?
+    public var productCode: String
     public var status: PremierDescriptorRuleStatus
 
-    public init(id: String, exchangeRate: Double, settlementDate: Date, accountNumber: String, isPrimary: Bool, notes: [String], counterpartyIBAN: String, tags: [String], branchCode: String, productCode: String, parentID: String?, customerID: String, requiresReview: Bool, status: PremierDescriptorRuleStatus) {
+    public init(id: String, notes: [String], feeAmount: Money, channel: String, postedAt: Date?, exchangeRate: Double, isReconciled: Bool, customerID: String, createdAt: Date, isPrimary: Bool, currency: CurrencyCode, accountNumber: String, externalID: String, memo: String?, productCode: String, status: PremierDescriptorRuleStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.settlementDate = settlementDate
-        self.accountNumber = accountNumber
-        self.isPrimary = isPrimary
         self.notes = notes
-        self.counterpartyIBAN = counterpartyIBAN
-        self.tags = tags
-        self.branchCode = branchCode
-        self.productCode = productCode
-        self.parentID = parentID
+        self.feeAmount = feeAmount
+        self.channel = channel
+        self.postedAt = postedAt
+        self.exchangeRate = exchangeRate
+        self.isReconciled = isReconciled
         self.customerID = customerID
-        self.requiresReview = requiresReview
+        self.createdAt = createdAt
+        self.isPrimary = isPrimary
+        self.currency = currency
+        self.accountNumber = accountNumber
+        self.externalID = externalID
+        self.memo = memo
+        self.productCode = productCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case settlementDate = "settlement_date"
-        case accountNumber = "account_number"
-        case isPrimary = "is_primary"
         case notes = "notes"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case tags = "tags"
-        case branchCode = "branch_code"
-        case productCode = "product_code"
-        case parentID = "parent_i_d"
+        case feeAmount = "fee_amount"
+        case channel = "channel"
+        case postedAt = "posted_at"
+        case exchangeRate = "exchange_rate"
+        case isReconciled = "is_reconciled"
         case customerID = "customer_i_d"
-        case requiresReview = "requires_review"
+        case createdAt = "created_at"
+        case isPrimary = "is_primary"
+        case currency = "currency"
+        case accountNumber = "account_number"
+        case externalID = "external_i_d"
+        case memo = "memo"
+        case productCode = "product_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "settlement_date", "account_number", "is_primary", "notes", "counterparty_i_b_a_n", "tags", "branch_code", "product_code", "parent_i_d", "customer_i_d", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "fee_amount", "channel", "posted_at", "exchange_rate", "is_reconciled", "customer_i_d", "created_at", "is_primary", "currency", "account_number", "external_i_d", "memo", "product_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            accountNumber,
-            (isPrimary ? "Y" : "N"),
             notes.joined(separator: "|"),
-            counterpartyIBAN,
-            tags.joined(separator: "|"),
-            branchCode,
-            productCode,
-            (parentID ?? ""),
+            MoneyFormatter.format(feeAmount),
+            channel,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
+            (isReconciled ? "Y" : "N"),
             customerID,
-            (requiresReview ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (isPrimary ? "Y" : "N"),
+            currency.rawValue,
+            accountNumber,
+            externalID,
+            (memo ?? ""),
+            productCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierDescriptorRule \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(accountNumber) · \(counterpartyIBAN) · \(branchCode)"
+        "PremierDescriptorRule \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(channel) · \(customerID) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierDescriptorRule {
         PremierDescriptorRule(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            accountNumber: "\(prefix)-2-\(seed)",
-            isPrimary: seed % 2 == 0,
-            notes: ["4", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            tags: ["6", "\(seed)"],
-            branchCode: "\(prefix)-7-\(seed)",
-            productCode: "\(prefix)-8-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            customerID: "\(prefix)-10-\(seed)",
-            requiresReview: seed % 4 == 0,
+            notes: ["0", "\(seed)"],
+            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-2-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            exchangeRate: Double(seed % 104) / 100.0,
+            isReconciled: seed % 4 == 0,
+            customerID: "\(prefix)-6-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            isPrimary: seed % 4 == 0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            accountNumber: "\(prefix)-10-\(seed)",
+            externalID: "\(prefix)-11-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            productCode: "\(prefix)-13-\(seed)",
             status: PremierDescriptorRuleStatus.allCases[seed % PremierDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierDescriptorRule {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PremierDescriptorRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PremierDescriptorRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PremierDescriptorRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PremierDescriptorRule {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> PremierDescriptorRule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PremierDescriptorRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PremierDescriptorRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PremierDescriptorRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PremierDescriptorRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PremierDescriptorRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PremierDescriptorRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PremierDescriptorRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PremierDescriptorRule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PremierDescriptorRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierDescriptorRuleStatus) -> PremierDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case channel
+        case exchangeRate
+        case customerID
+        case createdAt
+        case accountNumber
+        case externalID
+        case productCode
+    }
+
+    public static func sorted(_ records: [PremierDescriptorRule], by key: SortKey, ascending: Bool = true) -> [PremierDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PremierDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

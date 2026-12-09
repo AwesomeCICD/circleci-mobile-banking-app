@@ -4,136 +4,346 @@ import Foundation
 import BankingCore
 
 public enum OvernightIdentityDocumentStatus: String, Codable, CaseIterable, Sendable {
+    case failed
     case pending
-    case archived
+    case settled
+    case reversed
+    case submitted
     case queued
-    case expired
-    case onHold
-    case cancelled
-    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .expired, .cancelled: return true
+        case .failed, .settled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: OvernightIdentityDocument.
-public struct OvernightIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var availableBalance: Money
+    public var effectiveAt: Date
+    public var memo: String?
     public var closedAt: Date?
-    public var isReconciled: Bool
-    public var tags: [String]
-    public var limitAmount: Money
-    public var createdAt: Date
-    public var exchangeRate: Double
-    public var productCode: String
     public var postedAt: Date?
+    public var requiresReview: Bool
+    public var reference: String
     public var sequence: Int64
-    public var counterpartyIBAN: String
     public var currency: CurrencyCode
+    public var tags: [String]
+    public var accountNumber: String
+    public var retryCount: Int64
+    public var approvedBy: String?
+    public var isReconciled: Bool
+    public var availableBalance: Money
     public var status: OvernightIdentityDocumentStatus
 
-    public init(id: String, accountNumber: String, availableBalance: Money, closedAt: Date?, isReconciled: Bool, tags: [String], limitAmount: Money, createdAt: Date, exchangeRate: Double, productCode: String, postedAt: Date?, sequence: Int64, counterpartyIBAN: String, currency: CurrencyCode, status: OvernightIdentityDocumentStatus) {
+    public init(id: String, effectiveAt: Date, memo: String?, closedAt: Date?, postedAt: Date?, requiresReview: Bool, reference: String, sequence: Int64, currency: CurrencyCode, tags: [String], accountNumber: String, retryCount: Int64, approvedBy: String?, isReconciled: Bool, availableBalance: Money, status: OvernightIdentityDocumentStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.availableBalance = availableBalance
+        self.effectiveAt = effectiveAt
+        self.memo = memo
         self.closedAt = closedAt
-        self.isReconciled = isReconciled
-        self.tags = tags
-        self.limitAmount = limitAmount
-        self.createdAt = createdAt
-        self.exchangeRate = exchangeRate
-        self.productCode = productCode
         self.postedAt = postedAt
+        self.requiresReview = requiresReview
+        self.reference = reference
         self.sequence = sequence
-        self.counterpartyIBAN = counterpartyIBAN
         self.currency = currency
+        self.tags = tags
+        self.accountNumber = accountNumber
+        self.retryCount = retryCount
+        self.approvedBy = approvedBy
+        self.isReconciled = isReconciled
+        self.availableBalance = availableBalance
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case availableBalance = "available_balance"
+        case effectiveAt = "effective_at"
+        case memo = "memo"
         case closedAt = "closed_at"
-        case isReconciled = "is_reconciled"
-        case tags = "tags"
-        case limitAmount = "limit_amount"
-        case createdAt = "created_at"
-        case exchangeRate = "exchange_rate"
-        case productCode = "product_code"
         case postedAt = "posted_at"
+        case requiresReview = "requires_review"
+        case reference = "reference"
         case sequence = "sequence"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
         case currency = "currency"
+        case tags = "tags"
+        case accountNumber = "account_number"
+        case retryCount = "retry_count"
+        case approvedBy = "approved_by"
+        case isReconciled = "is_reconciled"
+        case availableBalance = "available_balance"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "available_balance", "closed_at", "is_reconciled", "tags", "limit_amount", "created_at", "exchange_rate", "product_code", "posted_at", "sequence", "counterparty_i_b_a_n", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "memo", "closed_at", "posted_at", "requires_review", "reference", "sequence", "currency", "tags", "account_number", "retry_count", "approved_by", "is_reconciled", "available_balance", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            MoneyFormatter.format(availableBalance),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (memo ?? ""),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isReconciled ? "Y" : "N"),
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(limitAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(exchangeRate),
-            productCode,
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (requiresReview ? "Y" : "N"),
+            reference,
             String(sequence),
-            counterpartyIBAN,
             currency.rawValue,
+            tags.joined(separator: "|"),
+            accountNumber,
+            String(retryCount),
+            (approvedBy ?? ""),
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(availableBalance),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightIdentityDocument \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "OvernightIdentityDocument \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(reference) · \(String(sequence)) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightIdentityDocument {
         OvernightIdentityDocument(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
             closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            isReconciled: seed % 2 == 0,
-            tags: ["4", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            exchangeRate: Double(seed % 107) / 100.0,
-            productCode: "\(prefix)-8-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            sequence: Int64(seed &* 21),
-            counterpartyIBAN: "\(prefix)-11-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            requiresReview: seed % 3 == 0,
+            reference: "\(prefix)-5-\(seed)",
+            sequence: Int64(seed &* 17),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            tags: ["8", "\(seed)"],
+            accountNumber: "\(prefix)-9-\(seed)",
+            retryCount: Int64(seed &* 21),
+            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            isReconciled: seed % 2 == 0,
+            availableBalance: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
             status: OvernightIdentityDocumentStatus.allCases[seed % OvernightIdentityDocumentStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightIdentityDocument) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightIdentityDocument {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        copy.tags = Redaction.mask(tags)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> OvernightIdentityDocument {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> OvernightIdentityDocument {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> OvernightIdentityDocument {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> OvernightIdentityDocument {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> OvernightIdentityDocument {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> OvernightIdentityDocument {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> OvernightIdentityDocument {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> OvernightIdentityDocument {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> OvernightIdentityDocument {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> OvernightIdentityDocument {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> OvernightIdentityDocument {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> OvernightIdentityDocument {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightIdentityDocument {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> OvernightIdentityDocument {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightIdentityDocumentStatus) -> OvernightIdentityDocument {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case reference
+        case sequence
+        case accountNumber
+        case retryCount
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [OvernightIdentityDocument], by key: SortKey, ascending: Bool = true) -> [OvernightIdentityDocument] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightIdentityDocument]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

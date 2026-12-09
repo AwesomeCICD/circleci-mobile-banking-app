@@ -7,108 +7,372 @@ import Fees
 public enum RegionalSavingsTierStatus: String, Codable, CaseIterable, Sendable {
     case active
     case archived
-    case reversed
-    case cancelled
+    case queued
+    case inReview
+    case onHold
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .reversed, .cancelled: return true
+        case .archived: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: RegionalSavingsTier.
-public struct RegionalSavingsTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalSavingsTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var productCode: String
-    public var externalID: String
+    public var tags: [String]
+    public var retryCount: Int64
     public var customerID: String
+    public var productCode: String
+    public var limitAmount: Money
+    public var isReconciled: Bool
+    public var notes: [String]
+    public var accountNumber: String
     public var channel: String
-    public var riskScore: Double
-    public var currency: CurrencyCode
-    public var requiresReview: Bool
+    public var parentID: String?
     public var region: String
-    public var sequence: Int64
+    public var counterpartyIBAN: String
+    public var approvedBy: String?
+    public var currency: CurrencyCode
+    public var reference: String
     public var status: RegionalSavingsTierStatus
 
-    public init(id: String, productCode: String, externalID: String, customerID: String, channel: String, riskScore: Double, currency: CurrencyCode, requiresReview: Bool, region: String, sequence: Int64, status: RegionalSavingsTierStatus) {
+    public init(id: String, tags: [String], retryCount: Int64, customerID: String, productCode: String, limitAmount: Money, isReconciled: Bool, notes: [String], accountNumber: String, channel: String, parentID: String?, region: String, counterpartyIBAN: String, approvedBy: String?, currency: CurrencyCode, reference: String, status: RegionalSavingsTierStatus) {
         self.id = id
-        self.productCode = productCode
-        self.externalID = externalID
+        self.tags = tags
+        self.retryCount = retryCount
         self.customerID = customerID
+        self.productCode = productCode
+        self.limitAmount = limitAmount
+        self.isReconciled = isReconciled
+        self.notes = notes
+        self.accountNumber = accountNumber
         self.channel = channel
-        self.riskScore = riskScore
-        self.currency = currency
-        self.requiresReview = requiresReview
+        self.parentID = parentID
         self.region = region
-        self.sequence = sequence
+        self.counterpartyIBAN = counterpartyIBAN
+        self.approvedBy = approvedBy
+        self.currency = currency
+        self.reference = reference
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case productCode = "product_code"
-        case externalID = "external_i_d"
+        case tags = "tags"
+        case retryCount = "retry_count"
         case customerID = "customer_i_d"
+        case productCode = "product_code"
+        case limitAmount = "limit_amount"
+        case isReconciled = "is_reconciled"
+        case notes = "notes"
+        case accountNumber = "account_number"
         case channel = "channel"
-        case riskScore = "risk_score"
-        case currency = "currency"
-        case requiresReview = "requires_review"
+        case parentID = "parent_i_d"
         case region = "region"
-        case sequence = "sequence"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case approvedBy = "approved_by"
+        case currency = "currency"
+        case reference = "reference"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "product_code", "external_i_d", "customer_i_d", "channel", "risk_score", "currency", "requires_review", "region", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "tags", "retry_count", "customer_i_d", "product_code", "limit_amount", "is_reconciled", "notes", "account_number", "channel", "parent_i_d", "region", "counterparty_i_b_a_n", "approved_by", "currency", "reference", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            productCode,
-            externalID,
+            tags.joined(separator: "|"),
+            String(retryCount),
             customerID,
+            productCode,
+            MoneyFormatter.format(limitAmount),
+            (isReconciled ? "Y" : "N"),
+            notes.joined(separator: "|"),
+            accountNumber,
             channel,
-            String(riskScore),
-            currency.rawValue,
-            (requiresReview ? "Y" : "N"),
+            (parentID ?? ""),
             region,
-            String(sequence),
+            counterpartyIBAN,
+            (approvedBy ?? ""),
+            currency.rawValue,
+            reference,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalSavingsTier \(id) [\(status.rawValue)] \(productCode) · \(externalID) · \(customerID) · \(channel)"
+        "RegionalSavingsTier \(id) [\(status.rawValue)] \(String(retryCount)) · \(customerID) · \(productCode) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalSavingsTier {
         RegionalSavingsTier(
             id: "\(prefix)-\(seed)",
-            productCode: "\(prefix)-0-\(seed)",
-            externalID: "\(prefix)-1-\(seed)",
+            tags: ["0", "\(seed)"],
+            retryCount: Int64(seed &* 12),
             customerID: "\(prefix)-2-\(seed)",
-            channel: "\(prefix)-3-\(seed)",
-            riskScore: Double(seed % 104) / 100.0,
+            productCode: "\(prefix)-3-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            isReconciled: seed % 4 == 0,
+            notes: ["6", "\(seed)"],
+            accountNumber: "\(prefix)-7-\(seed)",
+            channel: "\(prefix)-8-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            region: "\(prefix)-10-\(seed)",
+            counterpartyIBAN: "\(prefix)-11-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-12-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            requiresReview: seed % 2 == 0,
-            region: "\(prefix)-7-\(seed)",
-            sequence: Int64(seed &* 19),
+            reference: "\(prefix)-14-\(seed)",
             status: RegionalSavingsTierStatus.allCases[seed % RegionalSavingsTierStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalSavingsTier) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalSavingsTier {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.customerID = Redaction.mask(customerID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.region = Redaction.mask(region)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RegionalSavingsTier {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RegionalSavingsTier {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RegionalSavingsTier {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RegionalSavingsTier {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RegionalSavingsTier {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RegionalSavingsTier {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RegionalSavingsTier {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RegionalSavingsTier {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RegionalSavingsTier {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RegionalSavingsTier {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RegionalSavingsTier {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RegionalSavingsTier {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RegionalSavingsTier {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RegionalSavingsTier {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RegionalSavingsTier {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalSavingsTierStatus) -> RegionalSavingsTier {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case customerID
+        case productCode
+        case limitAmount
+        case accountNumber
+        case channel
+        case region
+        case counterpartyIBAN
+        case reference
+    }
+
+    public static func sorted(_ records: [RegionalSavingsTier], by key: SortKey, ascending: Bool = true) -> [RegionalSavingsTier] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalSavingsTier]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

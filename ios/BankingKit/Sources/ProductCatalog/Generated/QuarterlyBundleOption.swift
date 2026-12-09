@@ -5,116 +5,279 @@ import BankingCore
 import Fees
 
 public enum QuarterlyBundleOptionStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case draft
-    case archived
-    case approved
+    case cancelled
     case queued
-    case active
     case pending
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .archived: return true
+        case .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: QuarterlyBundleOption.
-public struct QuarterlyBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var settlementDate: Date
-    public var isPrimary: Bool
-    public var interestRate: Double
-    public var approvedBy: String?
-    public var notes: [String]
-    public var riskScore: Double
-    public var currency: CurrencyCode
-    public var isReconciled: Bool
+    public var merchantCategoryCode: Int64
     public var closedAt: Date?
-    public var requiresReview: Bool
+    public var isPrimary: Bool
+    public var postedAt: Date?
+    public var amount: Money
+    public var region: String
+    public var branchCode: String
+    public var accountNumber: String
+    public var currency: CurrencyCode
     public var status: QuarterlyBundleOptionStatus
 
-    public init(id: String, settlementDate: Date, isPrimary: Bool, interestRate: Double, approvedBy: String?, notes: [String], riskScore: Double, currency: CurrencyCode, isReconciled: Bool, closedAt: Date?, requiresReview: Bool, status: QuarterlyBundleOptionStatus) {
+    public init(id: String, settlementDate: Date, merchantCategoryCode: Int64, closedAt: Date?, isPrimary: Bool, postedAt: Date?, amount: Money, region: String, branchCode: String, accountNumber: String, currency: CurrencyCode, status: QuarterlyBundleOptionStatus) {
         self.id = id
         self.settlementDate = settlementDate
-        self.isPrimary = isPrimary
-        self.interestRate = interestRate
-        self.approvedBy = approvedBy
-        self.notes = notes
-        self.riskScore = riskScore
-        self.currency = currency
-        self.isReconciled = isReconciled
+        self.merchantCategoryCode = merchantCategoryCode
         self.closedAt = closedAt
-        self.requiresReview = requiresReview
+        self.isPrimary = isPrimary
+        self.postedAt = postedAt
+        self.amount = amount
+        self.region = region
+        self.branchCode = branchCode
+        self.accountNumber = accountNumber
+        self.currency = currency
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
         case settlementDate = "settlement_date"
-        case isPrimary = "is_primary"
-        case interestRate = "interest_rate"
-        case approvedBy = "approved_by"
-        case notes = "notes"
-        case riskScore = "risk_score"
-        case currency = "currency"
-        case isReconciled = "is_reconciled"
+        case merchantCategoryCode = "merchant_category_code"
         case closedAt = "closed_at"
-        case requiresReview = "requires_review"
+        case isPrimary = "is_primary"
+        case postedAt = "posted_at"
+        case amount = "amount"
+        case region = "region"
+        case branchCode = "branch_code"
+        case accountNumber = "account_number"
+        case currency = "currency"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "is_primary", "interest_rate", "approved_by", "notes", "risk_score", "currency", "is_reconciled", "closed_at", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "merchant_category_code", "closed_at", "is_primary", "posted_at", "amount", "region", "branch_code", "account_number", "currency", "status"]
 
     public var csvRow: [String] {
         [
             id,
             String(Int(settlementDate.timeIntervalSince1970)),
-            (isPrimary ? "Y" : "N"),
-            String(interestRate),
-            (approvedBy ?? ""),
-            notes.joined(separator: "|"),
-            String(riskScore),
-            currency.rawValue,
-            (isReconciled ? "Y" : "N"),
+            String(merchantCategoryCode),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (requiresReview ? "Y" : "N"),
+            (isPrimary ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(amount),
+            region,
+            branchCode,
+            accountNumber,
+            currency.rawValue,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "QuarterlyBundleOption \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "QuarterlyBundleOption \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(amount)) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "QUA") -> QuarterlyBundleOption {
         QuarterlyBundleOption(
             id: "\(prefix)-\(seed)",
             settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            isPrimary: seed % 3 == 0,
-            interestRate: Double(seed % 102) / 100.0,
-            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            notes: ["4", "\(seed)"],
-            riskScore: Double(seed % 105) / 100.0,
+            merchantCategoryCode: Int64(seed &* 12),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            isPrimary: seed % 2 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            region: "\(prefix)-6-\(seed)",
+            branchCode: "\(prefix)-7-\(seed)",
+            accountNumber: "\(prefix)-8-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            isReconciled: seed % 3 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            requiresReview: seed % 2 == 0,
             status: QuarterlyBundleOptionStatus.allCases[seed % QuarterlyBundleOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyBundleOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyBundleOption {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> QuarterlyBundleOption {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> QuarterlyBundleOption {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> QuarterlyBundleOption {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> QuarterlyBundleOption {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> QuarterlyBundleOption {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> QuarterlyBundleOption {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> QuarterlyBundleOption {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> QuarterlyBundleOption {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> QuarterlyBundleOption {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> QuarterlyBundleOption {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyBundleOptionStatus) -> QuarterlyBundleOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case merchantCategoryCode
+        case amount
+        case region
+        case branchCode
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [QuarterlyBundleOption], by key: SortKey, ascending: Bool = true) -> [QuarterlyBundleOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [QuarterlyBundleOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

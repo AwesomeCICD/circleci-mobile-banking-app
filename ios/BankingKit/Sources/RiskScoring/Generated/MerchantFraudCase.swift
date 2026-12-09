@@ -6,125 +6,356 @@ import Cards
 import Limits
 
 public enum MerchantFraudCaseStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case expired
-    case pending
-    case onHold
-    case failed
+    case settled
     case approved
-    case submitted
-    case active
+    case failed
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .failed: return true
+        case .settled, .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: MerchantFraudCase.
-public struct MerchantFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct MerchantFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var parentID: String?
-    public var createdAt: Date
-    public var region: String
-    public var channel: String
-    public var settlementDate: Date
-    public var amount: Money
-    public var exchangeRate: Double
     public var accountNumber: String
+    public var isReconciled: Bool
+    public var amount: Money
+    public var tags: [String]
+    public var interestRate: Double
+    public var limitAmount: Money
     public var retryCount: Int64
+    public var feeAmount: Money
+    public var approvedBy: String?
+    public var postedAt: Date?
     public var isPrimary: Bool
+    public var currency: CurrencyCode
+    public var notes: [String]
+    public var branchCode: String
     public var status: MerchantFraudCaseStatus
 
-    public init(id: String, interestRate: Double, parentID: String?, createdAt: Date, region: String, channel: String, settlementDate: Date, amount: Money, exchangeRate: Double, accountNumber: String, retryCount: Int64, isPrimary: Bool, status: MerchantFraudCaseStatus) {
+    public init(id: String, accountNumber: String, isReconciled: Bool, amount: Money, tags: [String], interestRate: Double, limitAmount: Money, retryCount: Int64, feeAmount: Money, approvedBy: String?, postedAt: Date?, isPrimary: Bool, currency: CurrencyCode, notes: [String], branchCode: String, status: MerchantFraudCaseStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.parentID = parentID
-        self.createdAt = createdAt
-        self.region = region
-        self.channel = channel
-        self.settlementDate = settlementDate
-        self.amount = amount
-        self.exchangeRate = exchangeRate
         self.accountNumber = accountNumber
+        self.isReconciled = isReconciled
+        self.amount = amount
+        self.tags = tags
+        self.interestRate = interestRate
+        self.limitAmount = limitAmount
         self.retryCount = retryCount
+        self.feeAmount = feeAmount
+        self.approvedBy = approvedBy
+        self.postedAt = postedAt
         self.isPrimary = isPrimary
+        self.currency = currency
+        self.notes = notes
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case parentID = "parent_i_d"
-        case createdAt = "created_at"
-        case region = "region"
-        case channel = "channel"
-        case settlementDate = "settlement_date"
-        case amount = "amount"
-        case exchangeRate = "exchange_rate"
         case accountNumber = "account_number"
+        case isReconciled = "is_reconciled"
+        case amount = "amount"
+        case tags = "tags"
+        case interestRate = "interest_rate"
+        case limitAmount = "limit_amount"
         case retryCount = "retry_count"
+        case feeAmount = "fee_amount"
+        case approvedBy = "approved_by"
+        case postedAt = "posted_at"
         case isPrimary = "is_primary"
+        case currency = "currency"
+        case notes = "notes"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "parent_i_d", "created_at", "region", "channel", "settlement_date", "amount", "exchange_rate", "account_number", "retry_count", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "is_reconciled", "amount", "tags", "interest_rate", "limit_amount", "retry_count", "fee_amount", "approved_by", "posted_at", "is_primary", "currency", "notes", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            (parentID ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
-            region,
-            channel,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
-            String(exchangeRate),
             accountNumber,
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(amount),
+            tags.joined(separator: "|"),
+            String(interestRate),
+            MoneyFormatter.format(limitAmount),
             String(retryCount),
+            MoneyFormatter.format(feeAmount),
+            (approvedBy ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             (isPrimary ? "Y" : "N"),
+            currency.rawValue,
+            notes.joined(separator: "|"),
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "MerchantFraudCase \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(region) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "MerchantFraudCase \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(limitAmount)) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "MER") -> MerchantFraudCase {
         MerchantFraudCase(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            region: "\(prefix)-3-\(seed)",
-            channel: "\(prefix)-4-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 107) / 100.0,
-            accountNumber: "\(prefix)-8-\(seed)",
-            retryCount: Int64(seed &* 20),
+            accountNumber: "\(prefix)-0-\(seed)",
+            isReconciled: seed % 3 == 0,
+            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            tags: ["3", "\(seed)"],
+            interestRate: Double(seed % 104) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 17),
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
             isPrimary: seed % 3 == 0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            notes: ["12", "\(seed)"],
+            branchCode: "\(prefix)-13-\(seed)",
             status: MerchantFraudCaseStatus.allCases[seed % MerchantFraudCaseStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: MerchantFraudCase) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> MerchantFraudCase {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.notes = Redaction.mask(notes)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> MerchantFraudCase {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> MerchantFraudCase {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> MerchantFraudCase {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> MerchantFraudCase {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> MerchantFraudCase {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> MerchantFraudCase {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> MerchantFraudCase {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> MerchantFraudCase {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> MerchantFraudCase {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> MerchantFraudCase {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> MerchantFraudCase {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> MerchantFraudCase {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> MerchantFraudCase {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> MerchantFraudCase {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: MerchantFraudCaseStatus) -> MerchantFraudCase {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case amount
+        case interestRate
+        case limitAmount
+        case retryCount
+        case feeAmount
+        case branchCode
+    }
+
+    public static func sorted(_ records: [MerchantFraudCase], by key: SortKey, ascending: Bool = true) -> [MerchantFraudCase] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [MerchantFraudCase]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

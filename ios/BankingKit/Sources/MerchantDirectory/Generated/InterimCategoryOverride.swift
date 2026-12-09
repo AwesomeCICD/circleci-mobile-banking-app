@@ -5,144 +5,311 @@ import BankingCore
 import Cards
 
 public enum InterimCategoryOverrideStatus: String, Codable, CaseIterable, Sendable {
-    case failed
-    case approved
+    case onHold
+    case archived
     case reversed
-    case cancelled
-    case rejected
+    case active
+    case queued
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .reversed, .cancelled, .rejected: return true
+        case .archived, .reversed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: InterimCategoryOverride.
-public struct InterimCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InterimCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var limitAmount: Money
     public var reference: String
-    public var effectiveAt: Date
-    public var customerID: String
-    public var requiresReview: Bool
-    public var currency: CurrencyCode
-    public var accountNumber: String
-    public var settlementDate: Date
     public var availableBalance: Money
-    public var exchangeRate: Double
+    public var feeAmount: Money
+    public var counterpartyIBAN: String
+    public var externalID: String
+    public var effectiveAt: Date
+    public var requiresReview: Bool
+    public var customerID: String
     public var isReconciled: Bool
     public var region: String
-    public var productCode: String
-    public var counterpartyIBAN: String
+    public var retryCount: Int64
     public var status: InterimCategoryOverrideStatus
 
-    public init(id: String, branchCode: String, limitAmount: Money, reference: String, effectiveAt: Date, customerID: String, requiresReview: Bool, currency: CurrencyCode, accountNumber: String, settlementDate: Date, availableBalance: Money, exchangeRate: Double, isReconciled: Bool, region: String, productCode: String, counterpartyIBAN: String, status: InterimCategoryOverrideStatus) {
+    public init(id: String, reference: String, availableBalance: Money, feeAmount: Money, counterpartyIBAN: String, externalID: String, effectiveAt: Date, requiresReview: Bool, customerID: String, isReconciled: Bool, region: String, retryCount: Int64, status: InterimCategoryOverrideStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.limitAmount = limitAmount
         self.reference = reference
-        self.effectiveAt = effectiveAt
-        self.customerID = customerID
-        self.requiresReview = requiresReview
-        self.currency = currency
-        self.accountNumber = accountNumber
-        self.settlementDate = settlementDate
         self.availableBalance = availableBalance
-        self.exchangeRate = exchangeRate
+        self.feeAmount = feeAmount
+        self.counterpartyIBAN = counterpartyIBAN
+        self.externalID = externalID
+        self.effectiveAt = effectiveAt
+        self.requiresReview = requiresReview
+        self.customerID = customerID
         self.isReconciled = isReconciled
         self.region = region
-        self.productCode = productCode
-        self.counterpartyIBAN = counterpartyIBAN
+        self.retryCount = retryCount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case limitAmount = "limit_amount"
         case reference = "reference"
-        case effectiveAt = "effective_at"
-        case customerID = "customer_i_d"
-        case requiresReview = "requires_review"
-        case currency = "currency"
-        case accountNumber = "account_number"
-        case settlementDate = "settlement_date"
         case availableBalance = "available_balance"
-        case exchangeRate = "exchange_rate"
+        case feeAmount = "fee_amount"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case externalID = "external_i_d"
+        case effectiveAt = "effective_at"
+        case requiresReview = "requires_review"
+        case customerID = "customer_i_d"
         case isReconciled = "is_reconciled"
         case region = "region"
-        case productCode = "product_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case retryCount = "retry_count"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "limit_amount", "reference", "effective_at", "customer_i_d", "requires_review", "currency", "account_number", "settlement_date", "available_balance", "exchange_rate", "is_reconciled", "region", "product_code", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "reference", "available_balance", "fee_amount", "counterparty_i_b_a_n", "external_i_d", "effective_at", "requires_review", "customer_i_d", "is_reconciled", "region", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            MoneyFormatter.format(limitAmount),
             reference,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            customerID,
-            (requiresReview ? "Y" : "N"),
-            currency.rawValue,
-            accountNumber,
-            String(Int(settlementDate.timeIntervalSince1970)),
             MoneyFormatter.format(availableBalance),
-            String(exchangeRate),
+            MoneyFormatter.format(feeAmount),
+            counterpartyIBAN,
+            externalID,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
+            customerID,
             (isReconciled ? "Y" : "N"),
             region,
-            productCode,
-            counterpartyIBAN,
+            String(retryCount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InterimCategoryOverride \(id) [\(status.rawValue)] \(branchCode) · \(MoneyFormatter.format(limitAmount)) · \(reference) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "InterimCategoryOverride \(id) [\(status.rawValue)] \(reference) · \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(feeAmount)) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "INT") -> InterimCategoryOverride {
         InterimCategoryOverride(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-2-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            customerID: "\(prefix)-4-\(seed)",
-            requiresReview: seed % 4 == 0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            accountNumber: "\(prefix)-7-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 110) / 100.0,
+            reference: "\(prefix)-0-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            externalID: "\(prefix)-4-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            requiresReview: seed % 2 == 0,
+            customerID: "\(prefix)-7-\(seed)",
             isReconciled: seed % 4 == 0,
-            region: "\(prefix)-12-\(seed)",
-            productCode: "\(prefix)-13-\(seed)",
-            counterpartyIBAN: "\(prefix)-14-\(seed)",
+            region: "\(prefix)-9-\(seed)",
+            retryCount: Int64(seed &* 21),
             status: InterimCategoryOverrideStatus.allCases[seed % InterimCategoryOverrideStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InterimCategoryOverride) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InterimCategoryOverride {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.externalID = Redaction.mask(externalID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InterimCategoryOverride {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> InterimCategoryOverride {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> InterimCategoryOverride {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> InterimCategoryOverride {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InterimCategoryOverride {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InterimCategoryOverride {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> InterimCategoryOverride {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> InterimCategoryOverride {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InterimCategoryOverride {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> InterimCategoryOverride {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InterimCategoryOverride {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: InterimCategoryOverrideStatus) -> InterimCategoryOverride {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case availableBalance
+        case feeAmount
+        case counterpartyIBAN
+        case externalID
+        case effectiveAt
+        case customerID
+        case region
+        case retryCount
+    }
+
+    public static func sorted(_ records: [InterimCategoryOverride], by key: SortKey, ascending: Bool = true) -> [InterimCategoryOverride] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InterimCategoryOverride]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

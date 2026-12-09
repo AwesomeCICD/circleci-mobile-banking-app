@@ -5,128 +5,260 @@ import BankingCore
 import Fees
 
 public enum PremierFeeWaiverRuleStatus: String, Codable, CaseIterable, Sendable {
-    case active
-    case inReview
-    case rejected
+    case pending
     case failed
+    case draft
+    case submitted
+    case settled
+    case reversed
+    case approved
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed: return true
+        case .failed, .settled, .reversed, .expired: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: PremierFeeWaiverRule.
-public struct PremierFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var createdAt: Date
-    public var amount: Money
-    public var externalID: String
-    public var productCode: String
-    public var reference: String
-    public var currency: CurrencyCode
-    public var retryCount: Int64
+    public var approvedBy: String?
     public var tags: [String]
-    public var counterpartyIBAN: String
-    public var riskScore: Double
-    public var branchCode: String
     public var region: String
+    public var reference: String
+    public var limitAmount: Money
+    public var requiresReview: Bool
+    public var customerID: String
+    public var currency: CurrencyCode
+    public var isPrimary: Bool
     public var status: PremierFeeWaiverRuleStatus
 
-    public init(id: String, createdAt: Date, amount: Money, externalID: String, productCode: String, reference: String, currency: CurrencyCode, retryCount: Int64, tags: [String], counterpartyIBAN: String, riskScore: Double, branchCode: String, region: String, status: PremierFeeWaiverRuleStatus) {
+    public init(id: String, approvedBy: String?, tags: [String], region: String, reference: String, limitAmount: Money, requiresReview: Bool, customerID: String, currency: CurrencyCode, isPrimary: Bool, status: PremierFeeWaiverRuleStatus) {
         self.id = id
-        self.createdAt = createdAt
-        self.amount = amount
-        self.externalID = externalID
-        self.productCode = productCode
-        self.reference = reference
-        self.currency = currency
-        self.retryCount = retryCount
+        self.approvedBy = approvedBy
         self.tags = tags
-        self.counterpartyIBAN = counterpartyIBAN
-        self.riskScore = riskScore
-        self.branchCode = branchCode
         self.region = region
+        self.reference = reference
+        self.limitAmount = limitAmount
+        self.requiresReview = requiresReview
+        self.customerID = customerID
+        self.currency = currency
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case createdAt = "created_at"
-        case amount = "amount"
-        case externalID = "external_i_d"
-        case productCode = "product_code"
-        case reference = "reference"
-        case currency = "currency"
-        case retryCount = "retry_count"
+        case approvedBy = "approved_by"
         case tags = "tags"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case riskScore = "risk_score"
-        case branchCode = "branch_code"
         case region = "region"
+        case reference = "reference"
+        case limitAmount = "limit_amount"
+        case requiresReview = "requires_review"
+        case customerID = "customer_i_d"
+        case currency = "currency"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "created_at", "amount", "external_i_d", "product_code", "reference", "currency", "retry_count", "tags", "counterparty_i_b_a_n", "risk_score", "branch_code", "region", "status"]
+    public static let csvHeader: [String] = ["id", "approved_by", "tags", "region", "reference", "limit_amount", "requires_review", "customer_i_d", "currency", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(createdAt.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
-            externalID,
-            productCode,
-            reference,
-            currency.rawValue,
-            String(retryCount),
+            (approvedBy ?? ""),
             tags.joined(separator: "|"),
-            counterpartyIBAN,
-            String(riskScore),
-            branchCode,
             region,
+            reference,
+            MoneyFormatter.format(limitAmount),
+            (requiresReview ? "Y" : "N"),
+            customerID,
+            currency.rawValue,
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierFeeWaiverRule \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(externalID) · \(productCode)"
+        "PremierFeeWaiverRule \(id) [\(status.rawValue)] \(region) · \(reference) · \(MoneyFormatter.format(limitAmount)) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierFeeWaiverRule {
         PremierFeeWaiverRule(
             id: "\(prefix)-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-2-\(seed)",
-            productCode: "\(prefix)-3-\(seed)",
-            reference: "\(prefix)-4-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            tags: ["1", "\(seed)"],
+            region: "\(prefix)-2-\(seed)",
+            reference: "\(prefix)-3-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            requiresReview: seed % 4 == 0,
+            customerID: "\(prefix)-6-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            retryCount: Int64(seed &* 17),
-            tags: ["7", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-8-\(seed)",
-            riskScore: Double(seed % 109) / 100.0,
-            branchCode: "\(prefix)-10-\(seed)",
-            region: "\(prefix)-11-\(seed)",
+            isPrimary: seed % 4 == 0,
             status: PremierFeeWaiverRuleStatus.allCases[seed % PremierFeeWaiverRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierFeeWaiverRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierFeeWaiverRule {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.tags = Redaction.mask(tags)
+        copy.region = Redaction.mask(region)
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PremierFeeWaiverRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> PremierFeeWaiverRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PremierFeeWaiverRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> PremierFeeWaiverRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PremierFeeWaiverRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PremierFeeWaiverRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PremierFeeWaiverRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PremierFeeWaiverRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PremierFeeWaiverRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierFeeWaiverRuleStatus) -> PremierFeeWaiverRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case reference
+        case limitAmount
+        case customerID
+    }
+
+    public static func sorted(_ records: [PremierFeeWaiverRule], by key: SortKey, ascending: Bool = true) -> [PremierFeeWaiverRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PremierFeeWaiverRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

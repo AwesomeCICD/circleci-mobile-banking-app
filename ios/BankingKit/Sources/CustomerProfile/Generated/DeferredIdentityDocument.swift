@@ -4,113 +4,258 @@ import Foundation
 import BankingCore
 
 public enum DeferredIdentityDocumentStatus: String, Codable, CaseIterable, Sendable {
+    case archived
     case queued
-    case settled
     case failed
-    case cancelled
-    case pending
-    case submitted
-    case expired
+    case approved
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .failed, .cancelled, .expired: return true
+        case .archived, .failed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: DeferredIdentityDocument.
-public struct DeferredIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var merchantCategoryCode: Int64
-    public var settlementDate: Date
-    public var limitAmount: Money
-    public var branchCode: String
-    public var postedAt: Date?
     public var createdAt: Date
+    public var tags: [String]
+    public var externalID: String
+    public var productCode: String
     public var feeAmount: Money
-    public var sequence: Int64
-    public var approvedBy: String?
+    public var memo: String?
+    public var requiresReview: Bool
+    public var isPrimary: Bool
+    public var effectiveAt: Date
     public var status: DeferredIdentityDocumentStatus
 
-    public init(id: String, merchantCategoryCode: Int64, settlementDate: Date, limitAmount: Money, branchCode: String, postedAt: Date?, createdAt: Date, feeAmount: Money, sequence: Int64, approvedBy: String?, status: DeferredIdentityDocumentStatus) {
+    public init(id: String, createdAt: Date, tags: [String], externalID: String, productCode: String, feeAmount: Money, memo: String?, requiresReview: Bool, isPrimary: Bool, effectiveAt: Date, status: DeferredIdentityDocumentStatus) {
         self.id = id
-        self.merchantCategoryCode = merchantCategoryCode
-        self.settlementDate = settlementDate
-        self.limitAmount = limitAmount
-        self.branchCode = branchCode
-        self.postedAt = postedAt
         self.createdAt = createdAt
+        self.tags = tags
+        self.externalID = externalID
+        self.productCode = productCode
         self.feeAmount = feeAmount
-        self.sequence = sequence
-        self.approvedBy = approvedBy
+        self.memo = memo
+        self.requiresReview = requiresReview
+        self.isPrimary = isPrimary
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case merchantCategoryCode = "merchant_category_code"
-        case settlementDate = "settlement_date"
-        case limitAmount = "limit_amount"
-        case branchCode = "branch_code"
-        case postedAt = "posted_at"
         case createdAt = "created_at"
+        case tags = "tags"
+        case externalID = "external_i_d"
+        case productCode = "product_code"
         case feeAmount = "fee_amount"
-        case sequence = "sequence"
-        case approvedBy = "approved_by"
+        case memo = "memo"
+        case requiresReview = "requires_review"
+        case isPrimary = "is_primary"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "settlement_date", "limit_amount", "branch_code", "posted_at", "created_at", "fee_amount", "sequence", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "tags", "external_i_d", "product_code", "fee_amount", "memo", "requires_review", "is_primary", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(merchantCategoryCode),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(limitAmount),
-            branchCode,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(Int(createdAt.timeIntervalSince1970)),
+            tags.joined(separator: "|"),
+            externalID,
+            productCode,
             MoneyFormatter.format(feeAmount),
-            String(sequence),
-            (approvedBy ?? ""),
+            (memo ?? ""),
+            (requiresReview ? "Y" : "N"),
+            (isPrimary ? "Y" : "N"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredIdentityDocument \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(branchCode)"
+        "DeferredIdentityDocument \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(externalID) · \(productCode) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredIdentityDocument {
         DeferredIdentityDocument(
             id: "\(prefix)-\(seed)",
-            merchantCategoryCode: Int64(seed &* 11),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            branchCode: "\(prefix)-3-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 18),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            tags: ["1", "\(seed)"],
+            externalID: "\(prefix)-2-\(seed)",
+            productCode: "\(prefix)-3-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            requiresReview: seed % 2 == 0,
+            isPrimary: seed % 3 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             status: DeferredIdentityDocumentStatus.allCases[seed % DeferredIdentityDocumentStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredIdentityDocument) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredIdentityDocument {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DeferredIdentityDocument {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DeferredIdentityDocument {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DeferredIdentityDocument {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DeferredIdentityDocument {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DeferredIdentityDocument {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DeferredIdentityDocument {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DeferredIdentityDocument {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DeferredIdentityDocument {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredIdentityDocument {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredIdentityDocumentStatus) -> DeferredIdentityDocument {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case externalID
+        case productCode
+        case feeAmount
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [DeferredIdentityDocument], by key: SortKey, ascending: Bool = true) -> [DeferredIdentityDocument] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredIdentityDocument]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

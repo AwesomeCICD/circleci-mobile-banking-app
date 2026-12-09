@@ -21,7 +21,7 @@ public enum AnnualRiskSignalStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// RiskScoring record: AnnualRiskSignal.
-public struct AnnualRiskSignal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualRiskSignal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var limitAmount: Money
     public var closedAt: Date?
@@ -129,6 +129,207 @@ public struct AnnualRiskSignal: Codable, Hashable, Sendable, Identifiable, Valid
             isReconciled: seed % 4 == 0,
             status: AnnualRiskSignalStatus.allCases[seed % AnnualRiskSignalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualRiskSignal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualRiskSignal {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> AnnualRiskSignal {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> AnnualRiskSignal {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> AnnualRiskSignal {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> AnnualRiskSignal {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> AnnualRiskSignal {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> AnnualRiskSignal {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> AnnualRiskSignal {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> AnnualRiskSignal {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> AnnualRiskSignal {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> AnnualRiskSignal {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> AnnualRiskSignal {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> AnnualRiskSignal {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualRiskSignalStatus) -> AnnualRiskSignal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case productCode
+        case customerID
+        case region
+        case riskScore
+        case settlementDate
+        case channel
+        case amount
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [AnnualRiskSignal], by key: SortKey, ascending: Bool = true) -> [AnnualRiskSignal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualRiskSignal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

@@ -5,79 +5,60 @@ import BankingCore
 import AccountLedger
 
 public enum BatchFeeBreakdownStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case draft
-    case pending
-    case archived
-    case expired
-    case active
-    case cancelled
+    case onHold
     case inReview
+    case pending
+    case draft
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .expired, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: BatchFeeBreakdown.
-public struct BatchFeeBreakdown: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchFeeBreakdown: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var reference: String
-    public var counterpartyIBAN: String
-    public var merchantCategoryCode: Int64
-    public var externalID: String
-    public var closedAt: Date?
-    public var memo: String?
-    public var feeAmount: Money
-    public var exchangeRate: Double
     public var effectiveAt: Date
     public var isReconciled: Bool
-    public var approvedBy: String?
-    public var notes: [String]
-    public var parentID: String?
-    public var createdAt: Date
+    public var counterpartyIBAN: String
+    public var region: String
+    public var memo: String?
+    public var availableBalance: Money
+    public var externalID: String
+    public var currency: CurrencyCode
+    public var accountNumber: String
     public var amount: Money
     public var status: BatchFeeBreakdownStatus
 
-    public init(id: String, reference: String, counterpartyIBAN: String, merchantCategoryCode: Int64, externalID: String, closedAt: Date?, memo: String?, feeAmount: Money, exchangeRate: Double, effectiveAt: Date, isReconciled: Bool, approvedBy: String?, notes: [String], parentID: String?, createdAt: Date, amount: Money, status: BatchFeeBreakdownStatus) {
+    public init(id: String, effectiveAt: Date, isReconciled: Bool, counterpartyIBAN: String, region: String, memo: String?, availableBalance: Money, externalID: String, currency: CurrencyCode, accountNumber: String, amount: Money, status: BatchFeeBreakdownStatus) {
         self.id = id
-        self.reference = reference
-        self.counterpartyIBAN = counterpartyIBAN
-        self.merchantCategoryCode = merchantCategoryCode
-        self.externalID = externalID
-        self.closedAt = closedAt
-        self.memo = memo
-        self.feeAmount = feeAmount
-        self.exchangeRate = exchangeRate
         self.effectiveAt = effectiveAt
         self.isReconciled = isReconciled
-        self.approvedBy = approvedBy
-        self.notes = notes
-        self.parentID = parentID
-        self.createdAt = createdAt
+        self.counterpartyIBAN = counterpartyIBAN
+        self.region = region
+        self.memo = memo
+        self.availableBalance = availableBalance
+        self.externalID = externalID
+        self.currency = currency
+        self.accountNumber = accountNumber
         self.amount = amount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case reference = "reference"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case merchantCategoryCode = "merchant_category_code"
-        case externalID = "external_i_d"
-        case closedAt = "closed_at"
-        case memo = "memo"
-        case feeAmount = "fee_amount"
-        case exchangeRate = "exchange_rate"
         case effectiveAt = "effective_at"
         case isReconciled = "is_reconciled"
-        case approvedBy = "approved_by"
-        case notes = "notes"
-        case parentID = "parent_i_d"
-        case createdAt = "created_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case region = "region"
+        case memo = "memo"
+        case availableBalance = "available_balance"
+        case externalID = "external_i_d"
+        case currency = "currency"
+        case accountNumber = "account_number"
         case amount = "amount"
         case status = "status"
     }
@@ -85,69 +66,223 @@ public struct BatchFeeBreakdown: Codable, Hashable, Sendable, Identifiable, Vali
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "counterparty_i_b_a_n", "merchant_category_code", "external_i_d", "closed_at", "memo", "fee_amount", "exchange_rate", "effective_at", "is_reconciled", "approved_by", "notes", "parent_i_d", "created_at", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "is_reconciled", "counterparty_i_b_a_n", "region", "memo", "available_balance", "external_i_d", "currency", "account_number", "amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            reference,
-            counterpartyIBAN,
-            String(merchantCategoryCode),
-            externalID,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (memo ?? ""),
-            MoneyFormatter.format(feeAmount),
-            String(exchangeRate),
             String(Int(effectiveAt.timeIntervalSince1970)),
             (isReconciled ? "Y" : "N"),
-            (approvedBy ?? ""),
-            notes.joined(separator: "|"),
-            (parentID ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
+            counterpartyIBAN,
+            region,
+            (memo ?? ""),
+            MoneyFormatter.format(availableBalance),
+            externalID,
+            currency.rawValue,
+            accountNumber,
             MoneyFormatter.format(amount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchFeeBreakdown \(id) [\(status.rawValue)] \(reference) · \(counterpartyIBAN) · \(String(merchantCategoryCode)) · \(externalID)"
+        "BatchFeeBreakdown \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(region) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchFeeBreakdown {
         BatchFeeBreakdown(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            merchantCategoryCode: Int64(seed &* 13),
-            externalID: "\(prefix)-3-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 107) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            isReconciled: seed % 2 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            notes: ["11", "\(seed)"],
-            parentID: seed % 3 == 0 ? nil : "note-12-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
-            amount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            isReconciled: seed % 3 == 0,
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            region: "\(prefix)-3-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-6-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            accountNumber: "\(prefix)-8-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
             status: BatchFeeBreakdownStatus.allCases[seed % BatchFeeBreakdownStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchFeeBreakdown) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchFeeBreakdown {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchFeeBreakdown {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> BatchFeeBreakdown {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BatchFeeBreakdown {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BatchFeeBreakdown {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BatchFeeBreakdown {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> BatchFeeBreakdown {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BatchFeeBreakdown {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> BatchFeeBreakdown {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BatchFeeBreakdown {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BatchFeeBreakdown {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchFeeBreakdownStatus) -> BatchFeeBreakdown {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case counterpartyIBAN
+        case region
+        case availableBalance
+        case externalID
+        case accountNumber
+        case amount
+    }
+
+    public static func sorted(_ records: [BatchFeeBreakdown], by key: SortKey, ascending: Bool = true) -> [BatchFeeBreakdown] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchFeeBreakdown]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

@@ -5,133 +5,268 @@ import BankingCore
 import Payments
 
 public enum StudentPartnerOfferStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case reversed
-    case active
-    case settled
+    case onHold
     case queued
+    case failed
+    case settled
+    case draft
+    case archived
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled: return true
+        case .failed, .settled, .archived: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: StudentPartnerOffer.
-public struct StudentPartnerOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct StudentPartnerOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var merchantCategoryCode: Int64
-    public var counterpartyIBAN: String
-    public var reference: String
-    public var requiresReview: Bool
     public var limitAmount: Money
-    public var isReconciled: Bool
-    public var interestRate: Double
-    public var memo: String?
+    public var amount: Money
     public var isPrimary: Bool
-    public var effectiveAt: Date
-    public var availableBalance: Money
-    public var approvedBy: String?
+    public var settlementDate: Date
+    public var createdAt: Date
+    public var isReconciled: Bool
+    public var postedAt: Date?
+    public var retryCount: Int64
+    public var counterpartyIBAN: String
     public var status: StudentPartnerOfferStatus
 
-    public init(id: String, region: String, merchantCategoryCode: Int64, counterpartyIBAN: String, reference: String, requiresReview: Bool, limitAmount: Money, isReconciled: Bool, interestRate: Double, memo: String?, isPrimary: Bool, effectiveAt: Date, availableBalance: Money, approvedBy: String?, status: StudentPartnerOfferStatus) {
+    public init(id: String, limitAmount: Money, amount: Money, isPrimary: Bool, settlementDate: Date, createdAt: Date, isReconciled: Bool, postedAt: Date?, retryCount: Int64, counterpartyIBAN: String, status: StudentPartnerOfferStatus) {
         self.id = id
-        self.region = region
-        self.merchantCategoryCode = merchantCategoryCode
-        self.counterpartyIBAN = counterpartyIBAN
-        self.reference = reference
-        self.requiresReview = requiresReview
         self.limitAmount = limitAmount
-        self.isReconciled = isReconciled
-        self.interestRate = interestRate
-        self.memo = memo
+        self.amount = amount
         self.isPrimary = isPrimary
-        self.effectiveAt = effectiveAt
-        self.availableBalance = availableBalance
-        self.approvedBy = approvedBy
+        self.settlementDate = settlementDate
+        self.createdAt = createdAt
+        self.isReconciled = isReconciled
+        self.postedAt = postedAt
+        self.retryCount = retryCount
+        self.counterpartyIBAN = counterpartyIBAN
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case merchantCategoryCode = "merchant_category_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case reference = "reference"
-        case requiresReview = "requires_review"
         case limitAmount = "limit_amount"
-        case isReconciled = "is_reconciled"
-        case interestRate = "interest_rate"
-        case memo = "memo"
+        case amount = "amount"
         case isPrimary = "is_primary"
-        case effectiveAt = "effective_at"
-        case availableBalance = "available_balance"
-        case approvedBy = "approved_by"
+        case settlementDate = "settlement_date"
+        case createdAt = "created_at"
+        case isReconciled = "is_reconciled"
+        case postedAt = "posted_at"
+        case retryCount = "retry_count"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "merchant_category_code", "counterparty_i_b_a_n", "reference", "requires_review", "limit_amount", "is_reconciled", "interest_rate", "memo", "is_primary", "effective_at", "available_balance", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "limit_amount", "amount", "is_primary", "settlement_date", "created_at", "is_reconciled", "posted_at", "retry_count", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            String(merchantCategoryCode),
-            counterpartyIBAN,
-            reference,
-            (requiresReview ? "Y" : "N"),
             MoneyFormatter.format(limitAmount),
-            (isReconciled ? "Y" : "N"),
-            String(interestRate),
-            (memo ?? ""),
+            MoneyFormatter.format(amount),
             (isPrimary ? "Y" : "N"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
-            (approvedBy ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(retryCount),
+            counterpartyIBAN,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "StudentPartnerOffer \(id) [\(status.rawValue)] \(region) · \(String(merchantCategoryCode)) · \(counterpartyIBAN) · \(reference)"
+        "StudentPartnerOffer \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(amount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "STU") -> StudentPartnerOffer {
         StudentPartnerOffer(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            merchantCategoryCode: Int64(seed &* 12),
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            reference: "\(prefix)-3-\(seed)",
-            requiresReview: seed % 3 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            isReconciled: seed % 2 == 0,
-            interestRate: Double(seed % 107) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            isPrimary: seed % 2 == 0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            isPrimary: seed % 4 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            isReconciled: seed % 4 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            retryCount: Int64(seed &* 18),
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
             status: StudentPartnerOfferStatus.allCases[seed % StudentPartnerOfferStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: StudentPartnerOffer) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> StudentPartnerOffer {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> StudentPartnerOffer {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> StudentPartnerOffer {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> StudentPartnerOffer {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> StudentPartnerOffer {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> StudentPartnerOffer {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> StudentPartnerOffer {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> StudentPartnerOffer {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> StudentPartnerOffer {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> StudentPartnerOffer {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: StudentPartnerOfferStatus) -> StudentPartnerOffer {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case amount
+        case settlementDate
+        case createdAt
+        case retryCount
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [StudentPartnerOffer], by key: SortKey, ascending: Bool = true) -> [StudentPartnerOffer] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [StudentPartnerOffer]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

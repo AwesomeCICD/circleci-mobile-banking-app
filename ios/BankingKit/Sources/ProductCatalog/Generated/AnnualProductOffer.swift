@@ -19,7 +19,7 @@ public enum AnnualProductOfferStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// ProductCatalog record: AnnualProductOffer.
-public struct AnnualProductOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualProductOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var reference: String
     public var isPrimary: Bool
@@ -109,6 +109,153 @@ public struct AnnualProductOffer: Codable, Hashable, Sendable, Identifiable, Val
             approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: AnnualProductOfferStatus.allCases[seed % AnnualProductOfferStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualProductOffer) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualProductOffer {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.memo = Redaction.mask(memo)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withReference(_ value: String) -> AnnualProductOffer {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> AnnualProductOffer {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> AnnualProductOffer {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> AnnualProductOffer {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> AnnualProductOffer {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> AnnualProductOffer {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> AnnualProductOffer {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> AnnualProductOffer {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> AnnualProductOffer {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualProductOfferStatus) -> AnnualProductOffer {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case branchCode
+        case sequence
+        case customerID
+    }
+
+    public static func sorted(_ records: [AnnualProductOffer], by key: SortKey, ascending: Bool = true) -> [AnnualProductOffer] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualProductOffer]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

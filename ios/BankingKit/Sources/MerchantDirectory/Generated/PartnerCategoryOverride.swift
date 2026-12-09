@@ -5,147 +5,296 @@ import BankingCore
 import Cards
 
 public enum PartnerCategoryOverrideStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case pending
-    case queued
-    case inReview
-    case settled
-    case submitted
+    case cancelled
+    case expired
+    case failed
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled: return true
-        default: return false
+        case .cancelled, .expired, .failed, .rejected: return true
         }
     }
 }
 
 /// MerchantDirectory record: PartnerCategoryOverride.
-public struct PartnerCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PartnerCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var riskScore: Double
-    public var postedAt: Date?
-    public var parentID: String?
+    public var interestRate: Double
     public var sequence: Int64
-    public var effectiveAt: Date
-    public var reference: String
-    public var createdAt: Date
-    public var approvedBy: String?
-    public var closedAt: Date?
-    public var notes: [String]
-    public var externalID: String
+    public var isReconciled: Bool
+    public var settlementDate: Date
     public var feeAmount: Money
-    public var amount: Money
     public var branchCode: String
+    public var parentID: String?
+    public var isPrimary: Bool
+    public var externalID: String
+    public var currency: CurrencyCode
+    public var postedAt: Date?
     public var status: PartnerCategoryOverrideStatus
 
-    public init(id: String, isPrimary: Bool, riskScore: Double, postedAt: Date?, parentID: String?, sequence: Int64, effectiveAt: Date, reference: String, createdAt: Date, approvedBy: String?, closedAt: Date?, notes: [String], externalID: String, feeAmount: Money, amount: Money, branchCode: String, status: PartnerCategoryOverrideStatus) {
+    public init(id: String, interestRate: Double, sequence: Int64, isReconciled: Bool, settlementDate: Date, feeAmount: Money, branchCode: String, parentID: String?, isPrimary: Bool, externalID: String, currency: CurrencyCode, postedAt: Date?, status: PartnerCategoryOverrideStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.riskScore = riskScore
-        self.postedAt = postedAt
-        self.parentID = parentID
+        self.interestRate = interestRate
         self.sequence = sequence
-        self.effectiveAt = effectiveAt
-        self.reference = reference
-        self.createdAt = createdAt
-        self.approvedBy = approvedBy
-        self.closedAt = closedAt
-        self.notes = notes
-        self.externalID = externalID
+        self.isReconciled = isReconciled
+        self.settlementDate = settlementDate
         self.feeAmount = feeAmount
-        self.amount = amount
         self.branchCode = branchCode
+        self.parentID = parentID
+        self.isPrimary = isPrimary
+        self.externalID = externalID
+        self.currency = currency
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case riskScore = "risk_score"
-        case postedAt = "posted_at"
-        case parentID = "parent_i_d"
+        case interestRate = "interest_rate"
         case sequence = "sequence"
-        case effectiveAt = "effective_at"
-        case reference = "reference"
-        case createdAt = "created_at"
-        case approvedBy = "approved_by"
-        case closedAt = "closed_at"
-        case notes = "notes"
-        case externalID = "external_i_d"
+        case isReconciled = "is_reconciled"
+        case settlementDate = "settlement_date"
         case feeAmount = "fee_amount"
-        case amount = "amount"
         case branchCode = "branch_code"
+        case parentID = "parent_i_d"
+        case isPrimary = "is_primary"
+        case externalID = "external_i_d"
+        case currency = "currency"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "risk_score", "posted_at", "parent_i_d", "sequence", "effective_at", "reference", "created_at", "approved_by", "closed_at", "notes", "external_i_d", "fee_amount", "amount", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "sequence", "is_reconciled", "settlement_date", "fee_amount", "branch_code", "parent_i_d", "is_primary", "external_i_d", "currency", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            String(riskScore),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (parentID ?? ""),
+            String(interestRate),
             String(sequence),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            reference,
-            String(Int(createdAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            notes.joined(separator: "|"),
-            externalID,
+            (isReconciled ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
             MoneyFormatter.format(feeAmount),
-            MoneyFormatter.format(amount),
             branchCode,
+            (parentID ?? ""),
+            (isPrimary ? "Y" : "N"),
+            externalID,
+            currency.rawValue,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PartnerCategoryOverride \(id) [\(status.rawValue)] \(String(sequence)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(reference) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "PartnerCategoryOverride \(id) [\(status.rawValue)] \(String(sequence)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "PAR") -> PartnerCategoryOverride {
         PartnerCategoryOverride(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            riskScore: Double(seed % 101) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            sequence: Int64(seed &* 15),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            reference: "\(prefix)-6-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            notes: ["10", "\(seed)"],
-            externalID: "\(prefix)-11-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
-            branchCode: "\(prefix)-14-\(seed)",
+            interestRate: Double(seed % 100) / 100.0,
+            sequence: Int64(seed &* 12),
+            isReconciled: seed % 4 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-5-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            isPrimary: seed % 3 == 0,
+            externalID: "\(prefix)-8-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
             status: PartnerCategoryOverrideStatus.allCases[seed % PartnerCategoryOverrideStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PartnerCategoryOverride) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PartnerCategoryOverride {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PartnerCategoryOverride {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PartnerCategoryOverride {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PartnerCategoryOverride {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PartnerCategoryOverride {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PartnerCategoryOverride {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> PartnerCategoryOverride {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PartnerCategoryOverride {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PartnerCategoryOverride {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PartnerCategoryOverride {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PartnerCategoryOverride {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PartnerCategoryOverride {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: PartnerCategoryOverrideStatus) -> PartnerCategoryOverride {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case sequence
+        case settlementDate
+        case feeAmount
+        case branchCode
+        case externalID
+    }
+
+    public static func sorted(_ records: [PartnerCategoryOverride], by key: SortKey, ascending: Bool = true) -> [PartnerCategoryOverride] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PartnerCategoryOverride]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

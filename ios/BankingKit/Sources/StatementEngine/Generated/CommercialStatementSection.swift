@@ -23,7 +23,7 @@ public enum CommercialStatementSectionStatus: String, Codable, CaseIterable, Sen
 }
 
 /// StatementEngine record: CommercialStatementSection.
-public struct CommercialStatementSection: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CommercialStatementSection: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var closedAt: Date?
     public var productCode: String
@@ -124,6 +124,180 @@ public struct CommercialStatementSection: Codable, Hashable, Sendable, Identifia
             availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
             status: CommercialStatementSectionStatus.allCases[seed % CommercialStatementSectionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CommercialStatementSection) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CommercialStatementSection {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.channel = Redaction.mask(channel)
+        copy.notes = Redaction.mask(notes)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CommercialStatementSection {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CommercialStatementSection {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> CommercialStatementSection {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CommercialStatementSection {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CommercialStatementSection {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CommercialStatementSection {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CommercialStatementSection {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CommercialStatementSection {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CommercialStatementSection {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CommercialStatementSection {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CommercialStatementSection {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withStatus(_ value: CommercialStatementSectionStatus) -> CommercialStatementSection {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case channel
+        case amount
+        case customerID
+        case settlementDate
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [CommercialStatementSection], by key: SortKey, ascending: Bool = true) -> [CommercialStatementSection] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CommercialStatementSection]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

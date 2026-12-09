@@ -5,136 +5,325 @@ import BankingCore
 import Cards
 
 public enum OvernightDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case settled
+    case draft
     case queued
+    case onHold
     case failed
-    case rejected
+    case submitted
+    case reversed
     case pending
-    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .failed, .rejected, .archived: return true
+        case .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: OvernightDescriptorRule.
-public struct OvernightDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var feeAmount: Money
-    public var branchCode: String
-    public var sequence: Int64
-    public var memo: String?
-    public var customerID: String
-    public var postedAt: Date?
-    public var tags: [String]
     public var requiresReview: Bool
-    public var closedAt: Date?
-    public var amount: Money
-    public var productCode: String
-    public var availableBalance: Money
+    public var exchangeRate: Double
+    public var isReconciled: Bool
+    public var merchantCategoryCode: Int64
+    public var counterpartyIBAN: String
+    public var reference: String
+    public var tags: [String]
     public var isPrimary: Bool
+    public var productCode: String
+    public var externalID: String
+    public var channel: String
+    public var riskScore: Double
     public var status: OvernightDescriptorRuleStatus
 
-    public init(id: String, feeAmount: Money, branchCode: String, sequence: Int64, memo: String?, customerID: String, postedAt: Date?, tags: [String], requiresReview: Bool, closedAt: Date?, amount: Money, productCode: String, availableBalance: Money, isPrimary: Bool, status: OvernightDescriptorRuleStatus) {
+    public init(id: String, requiresReview: Bool, exchangeRate: Double, isReconciled: Bool, merchantCategoryCode: Int64, counterpartyIBAN: String, reference: String, tags: [String], isPrimary: Bool, productCode: String, externalID: String, channel: String, riskScore: Double, status: OvernightDescriptorRuleStatus) {
         self.id = id
-        self.feeAmount = feeAmount
-        self.branchCode = branchCode
-        self.sequence = sequence
-        self.memo = memo
-        self.customerID = customerID
-        self.postedAt = postedAt
-        self.tags = tags
         self.requiresReview = requiresReview
-        self.closedAt = closedAt
-        self.amount = amount
-        self.productCode = productCode
-        self.availableBalance = availableBalance
+        self.exchangeRate = exchangeRate
+        self.isReconciled = isReconciled
+        self.merchantCategoryCode = merchantCategoryCode
+        self.counterpartyIBAN = counterpartyIBAN
+        self.reference = reference
+        self.tags = tags
         self.isPrimary = isPrimary
+        self.productCode = productCode
+        self.externalID = externalID
+        self.channel = channel
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case feeAmount = "fee_amount"
-        case branchCode = "branch_code"
-        case sequence = "sequence"
-        case memo = "memo"
-        case customerID = "customer_i_d"
-        case postedAt = "posted_at"
-        case tags = "tags"
         case requiresReview = "requires_review"
-        case closedAt = "closed_at"
-        case amount = "amount"
-        case productCode = "product_code"
-        case availableBalance = "available_balance"
+        case exchangeRate = "exchange_rate"
+        case isReconciled = "is_reconciled"
+        case merchantCategoryCode = "merchant_category_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case reference = "reference"
+        case tags = "tags"
         case isPrimary = "is_primary"
+        case productCode = "product_code"
+        case externalID = "external_i_d"
+        case channel = "channel"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "fee_amount", "branch_code", "sequence", "memo", "customer_i_d", "posted_at", "tags", "requires_review", "closed_at", "amount", "product_code", "available_balance", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "requires_review", "exchange_rate", "is_reconciled", "merchant_category_code", "counterparty_i_b_a_n", "reference", "tags", "is_primary", "product_code", "external_i_d", "channel", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(feeAmount),
-            branchCode,
-            String(sequence),
-            (memo ?? ""),
-            customerID,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            tags.joined(separator: "|"),
             (requiresReview ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(amount),
-            productCode,
-            MoneyFormatter.format(availableBalance),
+            String(exchangeRate),
+            (isReconciled ? "Y" : "N"),
+            String(merchantCategoryCode),
+            counterpartyIBAN,
+            reference,
+            tags.joined(separator: "|"),
             (isPrimary ? "Y" : "N"),
+            productCode,
+            externalID,
+            channel,
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightDescriptorRule \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(branchCode) · \(String(sequence)) · \(customerID)"
+        "OvernightDescriptorRule \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(counterpartyIBAN) · \(reference) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightDescriptorRule {
         OvernightDescriptorRule(
             id: "\(prefix)-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            branchCode: "\(prefix)-1-\(seed)",
-            sequence: Int64(seed &* 13),
-            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            customerID: "\(prefix)-4-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            requiresReview: seed % 2 == 0,
+            exchangeRate: Double(seed % 101) / 100.0,
+            isReconciled: seed % 4 == 0,
+            merchantCategoryCode: Int64(seed &* 14),
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
+            reference: "\(prefix)-5-\(seed)",
             tags: ["6", "\(seed)"],
-            requiresReview: seed % 3 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-10-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            isPrimary: seed % 2 == 0,
+            isPrimary: seed % 3 == 0,
+            productCode: "\(prefix)-8-\(seed)",
+            externalID: "\(prefix)-9-\(seed)",
+            channel: "\(prefix)-10-\(seed)",
+            riskScore: Double(seed % 111) / 100.0,
             status: OvernightDescriptorRuleStatus.allCases[seed % OvernightDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightDescriptorRule {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.reference = Redaction.mask(reference)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> OvernightDescriptorRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> OvernightDescriptorRule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightDescriptorRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> OvernightDescriptorRule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> OvernightDescriptorRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> OvernightDescriptorRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> OvernightDescriptorRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> OvernightDescriptorRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> OvernightDescriptorRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> OvernightDescriptorRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> OvernightDescriptorRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> OvernightDescriptorRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightDescriptorRuleStatus) -> OvernightDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case merchantCategoryCode
+        case counterpartyIBAN
+        case reference
+        case productCode
+        case externalID
+        case channel
+        case riskScore
+    }
+
+    public static func sorted(_ records: [OvernightDescriptorRule], by key: SortKey, ascending: Bool = true) -> [OvernightDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

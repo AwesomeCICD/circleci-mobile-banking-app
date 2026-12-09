@@ -4,119 +4,323 @@ import Foundation
 import BankingCore
 
 public enum InstantSuspenseItemStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case submitted
-    case inReview
-    case approved
-    case settled
+    case cancelled
+    case rejected
+    case expired
     case archived
-    case queued
+    case reversed
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived: return true
+        case .cancelled, .rejected, .expired, .archived, .reversed: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: InstantSuspenseItem.
-public struct InstantSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var availableBalance: Money
-    public var closedAt: Date?
-    public var amount: Money
-    public var settlementDate: Date
-    public var externalID: String
-    public var tags: [String]
-    public var createdAt: Date
-    public var reference: String
+    public var parentID: String?
     public var retryCount: Int64
-    public var exchangeRate: Double
+    public var notes: [String]
+    public var merchantCategoryCode: Int64
+    public var approvedBy: String?
+    public var tags: [String]
+    public var interestRate: Double
+    public var memo: String?
+    public var limitAmount: Money
+    public var isPrimary: Bool
+    public var createdAt: Date
+    public var region: String
     public var status: InstantSuspenseItemStatus
 
-    public init(id: String, availableBalance: Money, closedAt: Date?, amount: Money, settlementDate: Date, externalID: String, tags: [String], createdAt: Date, reference: String, retryCount: Int64, exchangeRate: Double, status: InstantSuspenseItemStatus) {
+    public init(id: String, parentID: String?, retryCount: Int64, notes: [String], merchantCategoryCode: Int64, approvedBy: String?, tags: [String], interestRate: Double, memo: String?, limitAmount: Money, isPrimary: Bool, createdAt: Date, region: String, status: InstantSuspenseItemStatus) {
         self.id = id
-        self.availableBalance = availableBalance
-        self.closedAt = closedAt
-        self.amount = amount
-        self.settlementDate = settlementDate
-        self.externalID = externalID
-        self.tags = tags
-        self.createdAt = createdAt
-        self.reference = reference
+        self.parentID = parentID
         self.retryCount = retryCount
-        self.exchangeRate = exchangeRate
+        self.notes = notes
+        self.merchantCategoryCode = merchantCategoryCode
+        self.approvedBy = approvedBy
+        self.tags = tags
+        self.interestRate = interestRate
+        self.memo = memo
+        self.limitAmount = limitAmount
+        self.isPrimary = isPrimary
+        self.createdAt = createdAt
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case availableBalance = "available_balance"
-        case closedAt = "closed_at"
-        case amount = "amount"
-        case settlementDate = "settlement_date"
-        case externalID = "external_i_d"
-        case tags = "tags"
-        case createdAt = "created_at"
-        case reference = "reference"
+        case parentID = "parent_i_d"
         case retryCount = "retry_count"
-        case exchangeRate = "exchange_rate"
+        case notes = "notes"
+        case merchantCategoryCode = "merchant_category_code"
+        case approvedBy = "approved_by"
+        case tags = "tags"
+        case interestRate = "interest_rate"
+        case memo = "memo"
+        case limitAmount = "limit_amount"
+        case isPrimary = "is_primary"
+        case createdAt = "created_at"
+        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "available_balance", "closed_at", "amount", "settlement_date", "external_i_d", "tags", "created_at", "reference", "retry_count", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "retry_count", "notes", "merchant_category_code", "approved_by", "tags", "interest_rate", "memo", "limit_amount", "is_primary", "created_at", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(availableBalance),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(amount),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            externalID,
-            tags.joined(separator: "|"),
-            String(Int(createdAt.timeIntervalSince1970)),
-            reference,
+            (parentID ?? ""),
             String(retryCount),
-            String(exchangeRate),
+            notes.joined(separator: "|"),
+            String(merchantCategoryCode),
+            (approvedBy ?? ""),
+            tags.joined(separator: "|"),
+            String(interestRate),
+            (memo ?? ""),
+            MoneyFormatter.format(limitAmount),
+            (isPrimary ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantSuspenseItem \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(amount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(externalID)"
+        "InstantSuspenseItem \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantSuspenseItem {
         InstantSuspenseItem(
             id: "\(prefix)-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            externalID: "\(prefix)-4-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            retryCount: Int64(seed &* 12),
+            notes: ["2", "\(seed)"],
+            merchantCategoryCode: Int64(seed &* 14),
+            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
             tags: ["5", "\(seed)"],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            reference: "\(prefix)-7-\(seed)",
-            retryCount: Int64(seed &* 19),
-            exchangeRate: Double(seed % 109) / 100.0,
+            interestRate: Double(seed % 106) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            isPrimary: seed % 2 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            region: "\(prefix)-11-\(seed)",
             status: InstantSuspenseItemStatus.allCases[seed % InstantSuspenseItemStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantSuspenseItem) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantSuspenseItem {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.notes = Redaction.mask(notes)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InstantSuspenseItem {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InstantSuspenseItem {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> InstantSuspenseItem {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InstantSuspenseItem {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> InstantSuspenseItem {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> InstantSuspenseItem {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InstantSuspenseItem {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InstantSuspenseItem {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> InstantSuspenseItem {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InstantSuspenseItem {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InstantSuspenseItem {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> InstantSuspenseItem {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantSuspenseItemStatus) -> InstantSuspenseItem {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case merchantCategoryCode
+        case interestRate
+        case limitAmount
+        case createdAt
+        case region
+    }
+
+    public static func sorted(_ records: [InstantSuspenseItem], by key: SortKey, ascending: Bool = true) -> [InstantSuspenseItem] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantSuspenseItem]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

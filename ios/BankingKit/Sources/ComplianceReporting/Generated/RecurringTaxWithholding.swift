@@ -6,73 +6,58 @@ import IBAN
 import AccountLedger
 
 public enum RecurringTaxWithholdingStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case inReview
-    case active
-    case cancelled
-    case archived
-    case draft
-    case failed
     case onHold
+    case reversed
+    case pending
+    case expired
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .cancelled, .archived, .failed: return true
+        case .reversed, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: RecurringTaxWithholding.
-public struct RecurringTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var amount: Money
-    public var availableBalance: Money
-    public var exchangeRate: Double
-    public var customerID: String
+    public var region: String
+    public var closedAt: Date?
     public var merchantCategoryCode: Int64
-    public var branchCode: String
-    public var approvedBy: String?
-    public var feeAmount: Money
-    public var parentID: String?
-    public var externalID: String
+    public var currency: CurrencyCode
     public var interestRate: Double
+    public var sequence: Int64
+    public var riskScore: Double
+    public var exchangeRate: Double
     public var counterpartyIBAN: String
     public var status: RecurringTaxWithholdingStatus
 
-    public init(id: String, isPrimary: Bool, amount: Money, availableBalance: Money, exchangeRate: Double, customerID: String, merchantCategoryCode: Int64, branchCode: String, approvedBy: String?, feeAmount: Money, parentID: String?, externalID: String, interestRate: Double, counterpartyIBAN: String, status: RecurringTaxWithholdingStatus) {
+    public init(id: String, region: String, closedAt: Date?, merchantCategoryCode: Int64, currency: CurrencyCode, interestRate: Double, sequence: Int64, riskScore: Double, exchangeRate: Double, counterpartyIBAN: String, status: RecurringTaxWithholdingStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.amount = amount
-        self.availableBalance = availableBalance
-        self.exchangeRate = exchangeRate
-        self.customerID = customerID
+        self.region = region
+        self.closedAt = closedAt
         self.merchantCategoryCode = merchantCategoryCode
-        self.branchCode = branchCode
-        self.approvedBy = approvedBy
-        self.feeAmount = feeAmount
-        self.parentID = parentID
-        self.externalID = externalID
+        self.currency = currency
         self.interestRate = interestRate
+        self.sequence = sequence
+        self.riskScore = riskScore
+        self.exchangeRate = exchangeRate
         self.counterpartyIBAN = counterpartyIBAN
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case amount = "amount"
-        case availableBalance = "available_balance"
-        case exchangeRate = "exchange_rate"
-        case customerID = "customer_i_d"
+        case region = "region"
+        case closedAt = "closed_at"
         case merchantCategoryCode = "merchant_category_code"
-        case branchCode = "branch_code"
-        case approvedBy = "approved_by"
-        case feeAmount = "fee_amount"
-        case parentID = "parent_i_d"
-        case externalID = "external_i_d"
+        case currency = "currency"
         case interestRate = "interest_rate"
+        case sequence = "sequence"
+        case riskScore = "risk_score"
+        case exchangeRate = "exchange_rate"
         case counterpartyIBAN = "counterparty_i_b_a_n"
         case status = "status"
     }
@@ -80,65 +65,222 @@ public struct RecurringTaxWithholding: Codable, Hashable, Sendable, Identifiable
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "amount", "available_balance", "exchange_rate", "customer_i_d", "merchant_category_code", "branch_code", "approved_by", "fee_amount", "parent_i_d", "external_i_d", "interest_rate", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "region", "closed_at", "merchant_category_code", "currency", "interest_rate", "sequence", "risk_score", "exchange_rate", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(amount),
-            MoneyFormatter.format(availableBalance),
-            String(exchangeRate),
-            customerID,
+            region,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(merchantCategoryCode),
-            branchCode,
-            (approvedBy ?? ""),
-            MoneyFormatter.format(feeAmount),
-            (parentID ?? ""),
-            externalID,
+            currency.rawValue,
             String(interestRate),
+            String(sequence),
+            String(riskScore),
+            String(exchangeRate),
             counterpartyIBAN,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringTaxWithholding \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(availableBalance)) · \(customerID) · \(String(merchantCategoryCode))"
+        "RecurringTaxWithholding \(id) [\(status.rawValue)] \(region) · \(String(merchantCategoryCode)) · \(String(sequence)) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringTaxWithholding {
         RecurringTaxWithholding(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 103) / 100.0,
-            customerID: "\(prefix)-4-\(seed)",
-            merchantCategoryCode: Int64(seed &* 16),
-            branchCode: "\(prefix)-6-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            externalID: "\(prefix)-10-\(seed)",
-            interestRate: Double(seed % 111) / 100.0,
-            counterpartyIBAN: "\(prefix)-12-\(seed)",
+            region: "\(prefix)-0-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            merchantCategoryCode: Int64(seed &* 13),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            interestRate: Double(seed % 104) / 100.0,
+            sequence: Int64(seed &* 16),
+            riskScore: Double(seed % 106) / 100.0,
+            exchangeRate: Double(seed % 107) / 100.0,
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
             status: RecurringTaxWithholdingStatus.allCases[seed % RecurringTaxWithholdingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringTaxWithholding) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringTaxWithholding {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RecurringTaxWithholding {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RecurringTaxWithholding {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RecurringTaxWithholding {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RecurringTaxWithholding {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RecurringTaxWithholding {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RecurringTaxWithholding {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RecurringTaxWithholding {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RecurringTaxWithholding {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RecurringTaxWithholding {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringTaxWithholdingStatus) -> RecurringTaxWithholding {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case merchantCategoryCode
+        case interestRate
+        case sequence
+        case riskScore
+        case exchangeRate
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [RecurringTaxWithholding], by key: SortKey, ascending: Bool = true) -> [RecurringTaxWithholding] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringTaxWithholding]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

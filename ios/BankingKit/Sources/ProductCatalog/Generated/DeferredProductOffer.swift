@@ -22,7 +22,7 @@ public enum DeferredProductOfferStatus: String, Codable, CaseIterable, Sendable 
 }
 
 /// ProductCatalog record: DeferredProductOffer.
-public struct DeferredProductOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredProductOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var merchantCategoryCode: Int64
     public var closedAt: Date?
@@ -128,6 +128,202 @@ public struct DeferredProductOffer: Codable, Hashable, Sendable, Identifiable, V
             notes: ["11", "\(seed)"],
             status: DeferredProductOfferStatus.allCases[seed % DeferredProductOfferStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredProductOffer) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredProductOffer {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DeferredProductOffer {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DeferredProductOffer {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DeferredProductOffer {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DeferredProductOffer {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DeferredProductOffer {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredProductOffer {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DeferredProductOffer {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DeferredProductOffer {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DeferredProductOffer {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DeferredProductOffer {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DeferredProductOffer {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DeferredProductOffer {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredProductOfferStatus) -> DeferredProductOffer {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case retryCount
+        case accountNumber
+        case effectiveAt
+        case settlementDate
+        case feeAmount
+        case interestRate
+        case createdAt
+    }
+
+    public static func sorted(_ records: [DeferredProductOffer], by key: SortKey, ascending: Bool = true) -> [DeferredProductOffer] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredProductOffer]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

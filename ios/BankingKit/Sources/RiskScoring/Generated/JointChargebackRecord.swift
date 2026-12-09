@@ -7,147 +7,374 @@ import Limits
 
 public enum JointChargebackRecordStatus: String, Codable, CaseIterable, Sendable {
     case expired
-    case inReview
-    case submitted
-    case cancelled
+    case onHold
     case draft
-    case failed
-    case settled
+    case queued
+    case submitted
+    case inReview
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .cancelled, .failed, .settled: return true
+        case .expired, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: JointChargebackRecord.
-public struct JointChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var availableBalance: Money
-    public var isPrimary: Bool
-    public var externalID: String
-    public var region: String
-    public var requiresReview: Bool
-    public var settlementDate: Date
-    public var postedAt: Date?
-    public var counterpartyIBAN: String
-    public var sequence: Int64
-    public var accountNumber: String
-    public var parentID: String?
-    public var customerID: String
-    public var tags: [String]
+    public var isReconciled: Bool
     public var riskScore: Double
+    public var availableBalance: Money
+    public var closedAt: Date?
+    public var productCode: String
+    public var settlementDate: Date
+    public var memo: String?
+    public var counterpartyIBAN: String
+    public var limitAmount: Money
+    public var channel: String
+    public var currency: CurrencyCode
+    public var postedAt: Date?
+    public var retryCount: Int64
+    public var effectiveAt: Date
+    public var tags: [String]
     public var status: JointChargebackRecordStatus
 
-    public init(id: String, retryCount: Int64, availableBalance: Money, isPrimary: Bool, externalID: String, region: String, requiresReview: Bool, settlementDate: Date, postedAt: Date?, counterpartyIBAN: String, sequence: Int64, accountNumber: String, parentID: String?, customerID: String, tags: [String], riskScore: Double, status: JointChargebackRecordStatus) {
+    public init(id: String, isReconciled: Bool, riskScore: Double, availableBalance: Money, closedAt: Date?, productCode: String, settlementDate: Date, memo: String?, counterpartyIBAN: String, limitAmount: Money, channel: String, currency: CurrencyCode, postedAt: Date?, retryCount: Int64, effectiveAt: Date, tags: [String], status: JointChargebackRecordStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.availableBalance = availableBalance
-        self.isPrimary = isPrimary
-        self.externalID = externalID
-        self.region = region
-        self.requiresReview = requiresReview
-        self.settlementDate = settlementDate
-        self.postedAt = postedAt
-        self.counterpartyIBAN = counterpartyIBAN
-        self.sequence = sequence
-        self.accountNumber = accountNumber
-        self.parentID = parentID
-        self.customerID = customerID
-        self.tags = tags
+        self.isReconciled = isReconciled
         self.riskScore = riskScore
+        self.availableBalance = availableBalance
+        self.closedAt = closedAt
+        self.productCode = productCode
+        self.settlementDate = settlementDate
+        self.memo = memo
+        self.counterpartyIBAN = counterpartyIBAN
+        self.limitAmount = limitAmount
+        self.channel = channel
+        self.currency = currency
+        self.postedAt = postedAt
+        self.retryCount = retryCount
+        self.effectiveAt = effectiveAt
+        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case availableBalance = "available_balance"
-        case isPrimary = "is_primary"
-        case externalID = "external_i_d"
-        case region = "region"
-        case requiresReview = "requires_review"
-        case settlementDate = "settlement_date"
-        case postedAt = "posted_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case sequence = "sequence"
-        case accountNumber = "account_number"
-        case parentID = "parent_i_d"
-        case customerID = "customer_i_d"
-        case tags = "tags"
+        case isReconciled = "is_reconciled"
         case riskScore = "risk_score"
+        case availableBalance = "available_balance"
+        case closedAt = "closed_at"
+        case productCode = "product_code"
+        case settlementDate = "settlement_date"
+        case memo = "memo"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case limitAmount = "limit_amount"
+        case channel = "channel"
+        case currency = "currency"
+        case postedAt = "posted_at"
+        case retryCount = "retry_count"
+        case effectiveAt = "effective_at"
+        case tags = "tags"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "available_balance", "is_primary", "external_i_d", "region", "requires_review", "settlement_date", "posted_at", "counterparty_i_b_a_n", "sequence", "account_number", "parent_i_d", "customer_i_d", "tags", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "risk_score", "available_balance", "closed_at", "product_code", "settlement_date", "memo", "counterparty_i_b_a_n", "limit_amount", "channel", "currency", "posted_at", "retry_count", "effective_at", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            MoneyFormatter.format(availableBalance),
-            (isPrimary ? "Y" : "N"),
-            externalID,
-            region,
-            (requiresReview ? "Y" : "N"),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            counterpartyIBAN,
-            String(sequence),
-            accountNumber,
-            (parentID ?? ""),
-            customerID,
-            tags.joined(separator: "|"),
+            (isReconciled ? "Y" : "N"),
             String(riskScore),
+            MoneyFormatter.format(availableBalance),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            productCode,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (memo ?? ""),
+            counterpartyIBAN,
+            MoneyFormatter.format(limitAmount),
+            channel,
+            currency.rawValue,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(retryCount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointChargebackRecord \(id) [\(status.rawValue)] \(String(retryCount)) · \(MoneyFormatter.format(availableBalance)) · \(externalID) · \(region)"
+        "JointChargebackRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(productCode) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointChargebackRecord {
         JointChargebackRecord(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            isPrimary: seed % 4 == 0,
-            externalID: "\(prefix)-3-\(seed)",
-            region: "\(prefix)-4-\(seed)",
-            requiresReview: seed % 4 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            counterpartyIBAN: "\(prefix)-8-\(seed)",
-            sequence: Int64(seed &* 20),
-            accountNumber: "\(prefix)-10-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            customerID: "\(prefix)-12-\(seed)",
-            tags: ["13", "\(seed)"],
-            riskScore: Double(seed % 114) / 100.0,
+            isReconciled: seed % 2 == 0,
+            riskScore: Double(seed % 101) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            productCode: "\(prefix)-4-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            counterpartyIBAN: "\(prefix)-7-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-9-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
+            retryCount: Int64(seed &* 23),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
+            tags: ["14", "\(seed)"],
             status: JointChargebackRecordStatus.allCases[seed % JointChargebackRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointChargebackRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointChargebackRecord {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.memo = Redaction.mask(memo)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> JointChargebackRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> JointChargebackRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> JointChargebackRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> JointChargebackRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> JointChargebackRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> JointChargebackRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> JointChargebackRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> JointChargebackRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> JointChargebackRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> JointChargebackRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> JointChargebackRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> JointChargebackRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> JointChargebackRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> JointChargebackRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> JointChargebackRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointChargebackRecordStatus) -> JointChargebackRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case availableBalance
+        case productCode
+        case settlementDate
+        case counterpartyIBAN
+        case limitAmount
+        case channel
+        case retryCount
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [JointChargebackRecord], by key: SortKey, ascending: Bool = true) -> [JointChargebackRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointChargebackRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

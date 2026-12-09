@@ -6,133 +6,277 @@ import IBAN
 import AccountLedger
 
 public enum OvernightSuspiciousActivityStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case reversed
-    case failed
-    case active
     case expired
+    case settled
+    case reversed
+    case inReview
     case approved
-    case submitted
-    case draft
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed, .failed, .expired: return true
+        case .expired, .settled, .reversed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: OvernightSuspiciousActivity.
-public struct OvernightSuspiciousActivity: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightSuspiciousActivity: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var reference: String
-    public var limitAmount: Money
-    public var isReconciled: Bool
-    public var feeAmount: Money
-    public var retryCount: Int64
-    public var merchantCategoryCode: Int64
-    public var accountNumber: String
-    public var notes: [String]
-    public var closedAt: Date?
-    public var tags: [String]
-    public var channel: String
     public var approvedBy: String?
+    public var exchangeRate: Double
+    public var isReconciled: Bool
+    public var channel: String
+    public var customerID: String
+    public var currency: CurrencyCode
+    public var memo: String?
+    public var limitAmount: Money
+    public var notes: [String]
+    public var requiresReview: Bool
     public var status: OvernightSuspiciousActivityStatus
 
-    public init(id: String, reference: String, limitAmount: Money, isReconciled: Bool, feeAmount: Money, retryCount: Int64, merchantCategoryCode: Int64, accountNumber: String, notes: [String], closedAt: Date?, tags: [String], channel: String, approvedBy: String?, status: OvernightSuspiciousActivityStatus) {
+    public init(id: String, approvedBy: String?, exchangeRate: Double, isReconciled: Bool, channel: String, customerID: String, currency: CurrencyCode, memo: String?, limitAmount: Money, notes: [String], requiresReview: Bool, status: OvernightSuspiciousActivityStatus) {
         self.id = id
-        self.reference = reference
-        self.limitAmount = limitAmount
-        self.isReconciled = isReconciled
-        self.feeAmount = feeAmount
-        self.retryCount = retryCount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.accountNumber = accountNumber
-        self.notes = notes
-        self.closedAt = closedAt
-        self.tags = tags
-        self.channel = channel
         self.approvedBy = approvedBy
+        self.exchangeRate = exchangeRate
+        self.isReconciled = isReconciled
+        self.channel = channel
+        self.customerID = customerID
+        self.currency = currency
+        self.memo = memo
+        self.limitAmount = limitAmount
+        self.notes = notes
+        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case reference = "reference"
-        case limitAmount = "limit_amount"
-        case isReconciled = "is_reconciled"
-        case feeAmount = "fee_amount"
-        case retryCount = "retry_count"
-        case merchantCategoryCode = "merchant_category_code"
-        case accountNumber = "account_number"
-        case notes = "notes"
-        case closedAt = "closed_at"
-        case tags = "tags"
-        case channel = "channel"
         case approvedBy = "approved_by"
+        case exchangeRate = "exchange_rate"
+        case isReconciled = "is_reconciled"
+        case channel = "channel"
+        case customerID = "customer_i_d"
+        case currency = "currency"
+        case memo = "memo"
+        case limitAmount = "limit_amount"
+        case notes = "notes"
+        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "limit_amount", "is_reconciled", "fee_amount", "retry_count", "merchant_category_code", "account_number", "notes", "closed_at", "tags", "channel", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "approved_by", "exchange_rate", "is_reconciled", "channel", "customer_i_d", "currency", "memo", "limit_amount", "notes", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            reference,
-            MoneyFormatter.format(limitAmount),
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(feeAmount),
-            String(retryCount),
-            String(merchantCategoryCode),
-            accountNumber,
-            notes.joined(separator: "|"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            tags.joined(separator: "|"),
-            channel,
             (approvedBy ?? ""),
+            String(exchangeRate),
+            (isReconciled ? "Y" : "N"),
+            channel,
+            customerID,
+            currency.rawValue,
+            (memo ?? ""),
+            MoneyFormatter.format(limitAmount),
+            notes.joined(separator: "|"),
+            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightSuspiciousActivity \(id) [\(status.rawValue)] \(reference) · \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(feeAmount)) · \(String(retryCount))"
+        "OvernightSuspiciousActivity \(id) [\(status.rawValue)] \(channel) · \(customerID) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightSuspiciousActivity {
         OvernightSuspiciousActivity(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            exchangeRate: Double(seed % 101) / 100.0,
             isReconciled: seed % 4 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 15),
-            merchantCategoryCode: Int64(seed &* 16),
-            accountNumber: "\(prefix)-6-\(seed)",
-            notes: ["7", "\(seed)"],
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            tags: ["9", "\(seed)"],
-            channel: "\(prefix)-10-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            channel: "\(prefix)-3-\(seed)",
+            customerID: "\(prefix)-4-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            notes: ["8", "\(seed)"],
+            requiresReview: seed % 2 == 0,
             status: OvernightSuspiciousActivityStatus.allCases[seed % OvernightSuspiciousActivityStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightSuspiciousActivity) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightSuspiciousActivityStatus) -> OvernightSuspiciousActivity {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case channel
+        case customerID
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [OvernightSuspiciousActivity], by key: SortKey, ascending: Bool = true) -> [OvernightSuspiciousActivity] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightSuspiciousActivity]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

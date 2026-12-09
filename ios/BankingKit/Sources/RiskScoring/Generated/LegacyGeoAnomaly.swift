@@ -6,128 +6,355 @@ import Cards
 import Limits
 
 public enum LegacyGeoAnomalyStatus: String, Codable, CaseIterable, Sendable {
+    case archived
+    case reversed
     case cancelled
-    case onHold
-    case inReview
+    case draft
+    case failed
     case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled: return true
+        case .archived, .reversed, .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: LegacyGeoAnomaly.
-public struct LegacyGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var memo: String?
-    public var effectiveAt: Date
     public var accountNumber: String
-    public var riskScore: Double
-    public var retryCount: Int64
-    public var notes: [String]
-    public var channel: String
+    public var postedAt: Date?
+    public var amount: Money
+    public var counterpartyIBAN: String
     public var branchCode: String
+    public var tags: [String]
+    public var interestRate: Double
     public var merchantCategoryCode: Int64
-    public var closedAt: Date?
-    public var createdAt: Date
+    public var memo: String?
+    public var isReconciled: Bool
+    public var parentID: String?
+    public var effectiveAt: Date
+    public var currency: CurrencyCode
+    public var externalID: String
     public var status: LegacyGeoAnomalyStatus
 
-    public init(id: String, limitAmount: Money, memo: String?, effectiveAt: Date, accountNumber: String, riskScore: Double, retryCount: Int64, notes: [String], channel: String, branchCode: String, merchantCategoryCode: Int64, closedAt: Date?, createdAt: Date, status: LegacyGeoAnomalyStatus) {
+    public init(id: String, accountNumber: String, postedAt: Date?, amount: Money, counterpartyIBAN: String, branchCode: String, tags: [String], interestRate: Double, merchantCategoryCode: Int64, memo: String?, isReconciled: Bool, parentID: String?, effectiveAt: Date, currency: CurrencyCode, externalID: String, status: LegacyGeoAnomalyStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.memo = memo
-        self.effectiveAt = effectiveAt
         self.accountNumber = accountNumber
-        self.riskScore = riskScore
-        self.retryCount = retryCount
-        self.notes = notes
-        self.channel = channel
+        self.postedAt = postedAt
+        self.amount = amount
+        self.counterpartyIBAN = counterpartyIBAN
         self.branchCode = branchCode
+        self.tags = tags
+        self.interestRate = interestRate
         self.merchantCategoryCode = merchantCategoryCode
-        self.closedAt = closedAt
-        self.createdAt = createdAt
+        self.memo = memo
+        self.isReconciled = isReconciled
+        self.parentID = parentID
+        self.effectiveAt = effectiveAt
+        self.currency = currency
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case memo = "memo"
-        case effectiveAt = "effective_at"
         case accountNumber = "account_number"
-        case riskScore = "risk_score"
-        case retryCount = "retry_count"
-        case notes = "notes"
-        case channel = "channel"
+        case postedAt = "posted_at"
+        case amount = "amount"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case branchCode = "branch_code"
+        case tags = "tags"
+        case interestRate = "interest_rate"
         case merchantCategoryCode = "merchant_category_code"
-        case closedAt = "closed_at"
-        case createdAt = "created_at"
+        case memo = "memo"
+        case isReconciled = "is_reconciled"
+        case parentID = "parent_i_d"
+        case effectiveAt = "effective_at"
+        case currency = "currency"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "memo", "effective_at", "account_number", "risk_score", "retry_count", "notes", "channel", "branch_code", "merchant_category_code", "closed_at", "created_at", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "posted_at", "amount", "counterparty_i_b_a_n", "branch_code", "tags", "interest_rate", "merchant_category_code", "memo", "is_reconciled", "parent_i_d", "effective_at", "currency", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            (memo ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
             accountNumber,
-            String(riskScore),
-            String(retryCount),
-            notes.joined(separator: "|"),
-            channel,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(amount),
+            counterpartyIBAN,
             branchCode,
+            tags.joined(separator: "|"),
+            String(interestRate),
             String(merchantCategoryCode),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(createdAt.timeIntervalSince1970)),
+            (memo ?? ""),
+            (isReconciled ? "Y" : "N"),
+            (parentID ?? ""),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            currency.rawValue,
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacyGeoAnomaly \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(accountNumber) · \(String(retryCount))"
+        "LegacyGeoAnomaly \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(amount)) · \(counterpartyIBAN) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacyGeoAnomaly {
         LegacyGeoAnomaly(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            accountNumber: "\(prefix)-3-\(seed)",
-            riskScore: Double(seed % 104) / 100.0,
-            retryCount: Int64(seed &* 16),
-            notes: ["6", "\(seed)"],
-            channel: "\(prefix)-7-\(seed)",
-            branchCode: "\(prefix)-8-\(seed)",
-            merchantCategoryCode: Int64(seed &* 20),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            accountNumber: "\(prefix)-0-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            branchCode: "\(prefix)-4-\(seed)",
+            tags: ["5", "\(seed)"],
+            interestRate: Double(seed % 106) / 100.0,
+            merchantCategoryCode: Int64(seed &* 18),
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            isReconciled: seed % 2 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            externalID: "\(prefix)-13-\(seed)",
             status: LegacyGeoAnomalyStatus.allCases[seed % LegacyGeoAnomalyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyGeoAnomaly) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyGeoAnomaly {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyGeoAnomalyStatus) -> LegacyGeoAnomaly {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case amount
+        case counterpartyIBAN
+        case branchCode
+        case interestRate
+        case merchantCategoryCode
+        case effectiveAt
+        case externalID
+    }
+
+    public static func sorted(_ records: [LegacyGeoAnomaly], by key: SortKey, ascending: Bool = true) -> [LegacyGeoAnomaly] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyGeoAnomaly]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

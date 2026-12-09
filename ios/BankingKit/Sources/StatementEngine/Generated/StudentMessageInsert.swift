@@ -5,127 +5,281 @@ import BankingCore
 import AccountLedger
 
 public enum StudentMessageInsertStatus: String, Codable, CaseIterable, Sendable {
+    case settled
+    case pending
+    case rejected
+    case queued
     case onHold
     case approved
-    case draft
-    case expired
+    case archived
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .expired: return true
+        case .settled, .rejected, .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: StudentMessageInsert.
-public struct StudentMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct StudentMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var approvedBy: String?
-    public var closedAt: Date?
     public var productCode: String
-    public var settlementDate: Date
+    public var notes: [String]
+    public var merchantCategoryCode: Int64
     public var isReconciled: Bool
-    public var effectiveAt: Date
-    public var customerID: String
-    public var sequence: Int64
+    public var amount: Money
+    public var closedAt: Date?
+    public var settlementDate: Date
     public var parentID: String?
-    public var riskScore: Double
-    public var memo: String?
-    public var postedAt: Date?
+    public var requiresReview: Bool
+    public var externalID: String
     public var status: StudentMessageInsertStatus
 
-    public init(id: String, approvedBy: String?, closedAt: Date?, productCode: String, settlementDate: Date, isReconciled: Bool, effectiveAt: Date, customerID: String, sequence: Int64, parentID: String?, riskScore: Double, memo: String?, postedAt: Date?, status: StudentMessageInsertStatus) {
+    public init(id: String, productCode: String, notes: [String], merchantCategoryCode: Int64, isReconciled: Bool, amount: Money, closedAt: Date?, settlementDate: Date, parentID: String?, requiresReview: Bool, externalID: String, status: StudentMessageInsertStatus) {
         self.id = id
-        self.approvedBy = approvedBy
-        self.closedAt = closedAt
         self.productCode = productCode
-        self.settlementDate = settlementDate
+        self.notes = notes
+        self.merchantCategoryCode = merchantCategoryCode
         self.isReconciled = isReconciled
-        self.effectiveAt = effectiveAt
-        self.customerID = customerID
-        self.sequence = sequence
+        self.amount = amount
+        self.closedAt = closedAt
+        self.settlementDate = settlementDate
         self.parentID = parentID
-        self.riskScore = riskScore
-        self.memo = memo
-        self.postedAt = postedAt
+        self.requiresReview = requiresReview
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case approvedBy = "approved_by"
-        case closedAt = "closed_at"
         case productCode = "product_code"
-        case settlementDate = "settlement_date"
+        case notes = "notes"
+        case merchantCategoryCode = "merchant_category_code"
         case isReconciled = "is_reconciled"
-        case effectiveAt = "effective_at"
-        case customerID = "customer_i_d"
-        case sequence = "sequence"
+        case amount = "amount"
+        case closedAt = "closed_at"
+        case settlementDate = "settlement_date"
         case parentID = "parent_i_d"
-        case riskScore = "risk_score"
-        case memo = "memo"
-        case postedAt = "posted_at"
+        case requiresReview = "requires_review"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "approved_by", "closed_at", "product_code", "settlement_date", "is_reconciled", "effective_at", "customer_i_d", "sequence", "parent_i_d", "risk_score", "memo", "posted_at", "status"]
+    public static let csvHeader: [String] = ["id", "product_code", "notes", "merchant_category_code", "is_reconciled", "amount", "closed_at", "settlement_date", "parent_i_d", "requires_review", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (approvedBy ?? ""),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             productCode,
-            String(Int(settlementDate.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
+            String(merchantCategoryCode),
             (isReconciled ? "Y" : "N"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            customerID,
-            String(sequence),
+            MoneyFormatter.format(amount),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(settlementDate.timeIntervalSince1970)),
             (parentID ?? ""),
-            String(riskScore),
-            (memo ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (requiresReview ? "Y" : "N"),
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "StudentMessageInsert \(id) [\(status.rawValue)] \(productCode) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(customerID)"
+        "StudentMessageInsert \(id) [\(status.rawValue)] \(productCode) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(amount)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "STU") -> StudentMessageInsert {
         StudentMessageInsert(
             id: "\(prefix)-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            productCode: "\(prefix)-2-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            isReconciled: seed % 3 == 0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            customerID: "\(prefix)-6-\(seed)",
-            sequence: Int64(seed &* 18),
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            riskScore: Double(seed % 109) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
+            productCode: "\(prefix)-0-\(seed)",
+            notes: ["1", "\(seed)"],
+            merchantCategoryCode: Int64(seed &* 13),
+            isReconciled: seed % 2 == 0,
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            requiresReview: seed % 4 == 0,
+            externalID: "\(prefix)-9-\(seed)",
             status: StudentMessageInsertStatus.allCases[seed % StudentMessageInsertStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: StudentMessageInsert) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> StudentMessageInsert {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> StudentMessageInsert {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> StudentMessageInsert {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> StudentMessageInsert {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> StudentMessageInsert {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> StudentMessageInsert {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> StudentMessageInsert {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> StudentMessageInsert {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> StudentMessageInsert {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> StudentMessageInsert {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> StudentMessageInsert {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: StudentMessageInsertStatus) -> StudentMessageInsert {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case merchantCategoryCode
+        case amount
+        case settlementDate
+        case externalID
+    }
+
+    public static func sorted(_ records: [StudentMessageInsert], by key: SortKey, ascending: Bool = true) -> [StudentMessageInsert] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [StudentMessageInsert]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

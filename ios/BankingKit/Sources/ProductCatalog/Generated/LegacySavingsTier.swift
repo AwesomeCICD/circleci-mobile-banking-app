@@ -5,126 +5,342 @@ import BankingCore
 import Fees
 
 public enum LegacySavingsTierStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case pending
-    case failed
     case reversed
-    case settled
-    case draft
     case rejected
+    case failed
+    case submitted
     case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .failed, .reversed, .settled, .rejected: return true
+        case .reversed, .rejected, .failed: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: LegacySavingsTier.
-public struct LegacySavingsTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacySavingsTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var externalID: String
+    public var approvedBy: String?
     public var limitAmount: Money
-    public var merchantCategoryCode: Int64
-    public var retryCount: Int64
-    public var interestRate: Double
+    public var isReconciled: Bool
+    public var postedAt: Date?
     public var amount: Money
+    public var exchangeRate: Double
     public var memo: String?
-    public var isPrimary: Bool
-    public var createdAt: Date
+    public var region: String
+    public var currency: CurrencyCode
+    public var interestRate: Double
     public var riskScore: Double
+    public var productCode: String
+    public var closedAt: Date?
     public var status: LegacySavingsTierStatus
 
-    public init(id: String, tags: [String], externalID: String, limitAmount: Money, merchantCategoryCode: Int64, retryCount: Int64, interestRate: Double, amount: Money, memo: String?, isPrimary: Bool, createdAt: Date, riskScore: Double, status: LegacySavingsTierStatus) {
+    public init(id: String, approvedBy: String?, limitAmount: Money, isReconciled: Bool, postedAt: Date?, amount: Money, exchangeRate: Double, memo: String?, region: String, currency: CurrencyCode, interestRate: Double, riskScore: Double, productCode: String, closedAt: Date?, status: LegacySavingsTierStatus) {
         self.id = id
-        self.tags = tags
-        self.externalID = externalID
+        self.approvedBy = approvedBy
         self.limitAmount = limitAmount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.retryCount = retryCount
-        self.interestRate = interestRate
+        self.isReconciled = isReconciled
+        self.postedAt = postedAt
         self.amount = amount
+        self.exchangeRate = exchangeRate
         self.memo = memo
-        self.isPrimary = isPrimary
-        self.createdAt = createdAt
+        self.region = region
+        self.currency = currency
+        self.interestRate = interestRate
         self.riskScore = riskScore
+        self.productCode = productCode
+        self.closedAt = closedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case externalID = "external_i_d"
+        case approvedBy = "approved_by"
         case limitAmount = "limit_amount"
-        case merchantCategoryCode = "merchant_category_code"
-        case retryCount = "retry_count"
-        case interestRate = "interest_rate"
+        case isReconciled = "is_reconciled"
+        case postedAt = "posted_at"
         case amount = "amount"
+        case exchangeRate = "exchange_rate"
         case memo = "memo"
-        case isPrimary = "is_primary"
-        case createdAt = "created_at"
+        case region = "region"
+        case currency = "currency"
+        case interestRate = "interest_rate"
         case riskScore = "risk_score"
+        case productCode = "product_code"
+        case closedAt = "closed_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "external_i_d", "limit_amount", "merchant_category_code", "retry_count", "interest_rate", "amount", "memo", "is_primary", "created_at", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "approved_by", "limit_amount", "is_reconciled", "posted_at", "amount", "exchange_rate", "memo", "region", "currency", "interest_rate", "risk_score", "product_code", "closed_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            externalID,
+            (approvedBy ?? ""),
             MoneyFormatter.format(limitAmount),
-            String(merchantCategoryCode),
-            String(retryCount),
-            String(interestRate),
+            (isReconciled ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             MoneyFormatter.format(amount),
+            String(exchangeRate),
             (memo ?? ""),
-            (isPrimary ? "Y" : "N"),
-            String(Int(createdAt.timeIntervalSince1970)),
+            region,
+            currency.rawValue,
+            String(interestRate),
             String(riskScore),
+            productCode,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacySavingsTier \(id) [\(status.rawValue)] \(externalID) · \(MoneyFormatter.format(limitAmount)) · \(String(merchantCategoryCode)) · \(String(retryCount))"
+        "LegacySavingsTier \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(amount)) · \(region) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacySavingsTier {
         LegacySavingsTier(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            externalID: "\(prefix)-1-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 14),
-            retryCount: Int64(seed &* 15),
-            interestRate: Double(seed % 105) / 100.0,
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            isPrimary: seed % 4 == 0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            isReconciled: seed % 4 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 105) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            region: "\(prefix)-7-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            interestRate: Double(seed % 109) / 100.0,
             riskScore: Double(seed % 110) / 100.0,
+            productCode: "\(prefix)-11-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
             status: LegacySavingsTierStatus.allCases[seed % LegacySavingsTierStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacySavingsTier) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacySavingsTier {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        copy.region = Redaction.mask(region)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> LegacySavingsTier {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> LegacySavingsTier {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> LegacySavingsTier {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> LegacySavingsTier {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> LegacySavingsTier {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> LegacySavingsTier {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> LegacySavingsTier {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> LegacySavingsTier {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> LegacySavingsTier {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> LegacySavingsTier {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> LegacySavingsTier {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> LegacySavingsTier {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> LegacySavingsTier {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacySavingsTierStatus) -> LegacySavingsTier {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case amount
+        case exchangeRate
+        case region
+        case interestRate
+        case riskScore
+        case productCode
+    }
+
+    public static func sorted(_ records: [LegacySavingsTier], by key: SortKey, ascending: Bool = true) -> [LegacySavingsTier] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [LegacySavingsTier]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

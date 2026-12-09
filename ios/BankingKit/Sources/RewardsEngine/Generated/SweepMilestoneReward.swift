@@ -5,111 +5,382 @@ import BankingCore
 import Payments
 
 public enum SweepMilestoneRewardStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case archived
-    case cancelled
     case pending
+    case queued
+    case cancelled
+    case draft
+    case reversed
+    case active
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived, .cancelled: return true
+        case .cancelled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: SweepMilestoneReward.
-public struct SweepMilestoneReward: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepMilestoneReward: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var postedAt: Date?
-    public var closedAt: Date?
+    public var parentID: String?
+    public var memo: String?
     public var channel: String
-    public var notes: [String]
-    public var effectiveAt: Date
-    public var counterpartyIBAN: String
-    public var availableBalance: Money
-    public var merchantCategoryCode: Int64
+    public var settlementDate: Date
+    public var createdAt: Date
+    public var customerID: String
+    public var reference: String
+    public var feeAmount: Money
+    public var currency: CurrencyCode
+    public var branchCode: String
     public var productCode: String
+    public var externalID: String
+    public var notes: [String]
+    public var interestRate: Double
+    public var sequence: Int64
     public var status: SweepMilestoneRewardStatus
 
-    public init(id: String, postedAt: Date?, closedAt: Date?, channel: String, notes: [String], effectiveAt: Date, counterpartyIBAN: String, availableBalance: Money, merchantCategoryCode: Int64, productCode: String, status: SweepMilestoneRewardStatus) {
+    public init(id: String, parentID: String?, memo: String?, channel: String, settlementDate: Date, createdAt: Date, customerID: String, reference: String, feeAmount: Money, currency: CurrencyCode, branchCode: String, productCode: String, externalID: String, notes: [String], interestRate: Double, sequence: Int64, status: SweepMilestoneRewardStatus) {
         self.id = id
-        self.postedAt = postedAt
-        self.closedAt = closedAt
+        self.parentID = parentID
+        self.memo = memo
         self.channel = channel
-        self.notes = notes
-        self.effectiveAt = effectiveAt
-        self.counterpartyIBAN = counterpartyIBAN
-        self.availableBalance = availableBalance
-        self.merchantCategoryCode = merchantCategoryCode
+        self.settlementDate = settlementDate
+        self.createdAt = createdAt
+        self.customerID = customerID
+        self.reference = reference
+        self.feeAmount = feeAmount
+        self.currency = currency
+        self.branchCode = branchCode
         self.productCode = productCode
+        self.externalID = externalID
+        self.notes = notes
+        self.interestRate = interestRate
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case postedAt = "posted_at"
-        case closedAt = "closed_at"
+        case parentID = "parent_i_d"
+        case memo = "memo"
         case channel = "channel"
-        case notes = "notes"
-        case effectiveAt = "effective_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case availableBalance = "available_balance"
-        case merchantCategoryCode = "merchant_category_code"
+        case settlementDate = "settlement_date"
+        case createdAt = "created_at"
+        case customerID = "customer_i_d"
+        case reference = "reference"
+        case feeAmount = "fee_amount"
+        case currency = "currency"
+        case branchCode = "branch_code"
         case productCode = "product_code"
+        case externalID = "external_i_d"
+        case notes = "notes"
+        case interestRate = "interest_rate"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "posted_at", "closed_at", "channel", "notes", "effective_at", "counterparty_i_b_a_n", "available_balance", "merchant_category_code", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "memo", "channel", "settlement_date", "created_at", "customer_i_d", "reference", "fee_amount", "currency", "branch_code", "product_code", "external_i_d", "notes", "interest_rate", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (parentID ?? ""),
+            (memo ?? ""),
             channel,
-            notes.joined(separator: "|"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            counterpartyIBAN,
-            MoneyFormatter.format(availableBalance),
-            String(merchantCategoryCode),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(Int(createdAt.timeIntervalSince1970)),
+            customerID,
+            reference,
+            MoneyFormatter.format(feeAmount),
+            currency.rawValue,
+            branchCode,
             productCode,
+            externalID,
+            notes.joined(separator: "|"),
+            String(interestRate),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepMilestoneReward \(id) [\(status.rawValue)] \(channel) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(MoneyFormatter.format(availableBalance))"
+        "SweepMilestoneReward \(id) [\(status.rawValue)] \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepMilestoneReward {
         SweepMilestoneReward(
             id: "\(prefix)-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
             channel: "\(prefix)-2-\(seed)",
-            notes: ["3", "\(seed)"],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 18),
-            productCode: "\(prefix)-8-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            customerID: "\(prefix)-5-\(seed)",
+            reference: "\(prefix)-6-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            branchCode: "\(prefix)-9-\(seed)",
+            productCode: "\(prefix)-10-\(seed)",
+            externalID: "\(prefix)-11-\(seed)",
+            notes: ["12", "\(seed)"],
+            interestRate: Double(seed % 113) / 100.0,
+            sequence: Int64(seed &* 25),
             status: SweepMilestoneRewardStatus.allCases[seed % SweepMilestoneRewardStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepMilestoneReward) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepMilestoneReward {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        copy.reference = Redaction.mask(reference)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> SweepMilestoneReward {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> SweepMilestoneReward {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> SweepMilestoneReward {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> SweepMilestoneReward {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> SweepMilestoneReward {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> SweepMilestoneReward {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> SweepMilestoneReward {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> SweepMilestoneReward {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> SweepMilestoneReward {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> SweepMilestoneReward {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> SweepMilestoneReward {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> SweepMilestoneReward {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> SweepMilestoneReward {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> SweepMilestoneReward {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> SweepMilestoneReward {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepMilestoneRewardStatus) -> SweepMilestoneReward {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case settlementDate
+        case createdAt
+        case customerID
+        case reference
+        case feeAmount
+        case branchCode
+        case productCode
+        case externalID
+        case interestRate
+        case sequence
+    }
+
+    public static func sorted(_ records: [SweepMilestoneReward], by key: SortKey, ascending: Bool = true) -> [SweepMilestoneReward] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [SweepMilestoneReward]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

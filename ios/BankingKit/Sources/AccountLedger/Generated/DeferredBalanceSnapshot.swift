@@ -4,149 +4,342 @@ import Foundation
 import BankingCore
 
 public enum DeferredBalanceSnapshotStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case queued
-    case active
-    case failed
-    case submitted
-    case onHold
+    case inReview
     case rejected
+    case reversed
+    case draft
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .rejected: return true
+        case .rejected, .reversed: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: DeferredBalanceSnapshot.
-public struct DeferredBalanceSnapshot: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredBalanceSnapshot: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var counterpartyIBAN: String
-    public var availableBalance: Money
-    public var channel: String
-    public var isReconciled: Bool
-    public var feeAmount: Money
-    public var amount: Money
-    public var region: String
-    public var branchCode: String
+    public var requiresReview: Bool
     public var isPrimary: Bool
-    public var interestRate: Double
+    public var riskScore: Double
+    public var limitAmount: Money
+    public var createdAt: Date
     public var customerID: String
-    public var retryCount: Int64
-    public var parentID: String?
-    public var exchangeRate: Double
-    public var productCode: String
+    public var amount: Money
+    public var tags: [String]
+    public var reference: String
+    public var accountNumber: String
+    public var interestRate: Double
+    public var approvedBy: String?
+    public var notes: [String]
     public var status: DeferredBalanceSnapshotStatus
 
-    public init(id: String, counterpartyIBAN: String, availableBalance: Money, channel: String, isReconciled: Bool, feeAmount: Money, amount: Money, region: String, branchCode: String, isPrimary: Bool, interestRate: Double, customerID: String, retryCount: Int64, parentID: String?, exchangeRate: Double, productCode: String, status: DeferredBalanceSnapshotStatus) {
+    public init(id: String, requiresReview: Bool, isPrimary: Bool, riskScore: Double, limitAmount: Money, createdAt: Date, customerID: String, amount: Money, tags: [String], reference: String, accountNumber: String, interestRate: Double, approvedBy: String?, notes: [String], status: DeferredBalanceSnapshotStatus) {
         self.id = id
-        self.counterpartyIBAN = counterpartyIBAN
-        self.availableBalance = availableBalance
-        self.channel = channel
-        self.isReconciled = isReconciled
-        self.feeAmount = feeAmount
-        self.amount = amount
-        self.region = region
-        self.branchCode = branchCode
+        self.requiresReview = requiresReview
         self.isPrimary = isPrimary
-        self.interestRate = interestRate
+        self.riskScore = riskScore
+        self.limitAmount = limitAmount
+        self.createdAt = createdAt
         self.customerID = customerID
-        self.retryCount = retryCount
-        self.parentID = parentID
-        self.exchangeRate = exchangeRate
-        self.productCode = productCode
+        self.amount = amount
+        self.tags = tags
+        self.reference = reference
+        self.accountNumber = accountNumber
+        self.interestRate = interestRate
+        self.approvedBy = approvedBy
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case availableBalance = "available_balance"
-        case channel = "channel"
-        case isReconciled = "is_reconciled"
-        case feeAmount = "fee_amount"
-        case amount = "amount"
-        case region = "region"
-        case branchCode = "branch_code"
+        case requiresReview = "requires_review"
         case isPrimary = "is_primary"
-        case interestRate = "interest_rate"
+        case riskScore = "risk_score"
+        case limitAmount = "limit_amount"
+        case createdAt = "created_at"
         case customerID = "customer_i_d"
-        case retryCount = "retry_count"
-        case parentID = "parent_i_d"
-        case exchangeRate = "exchange_rate"
-        case productCode = "product_code"
+        case amount = "amount"
+        case tags = "tags"
+        case reference = "reference"
+        case accountNumber = "account_number"
+        case interestRate = "interest_rate"
+        case approvedBy = "approved_by"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "available_balance", "channel", "is_reconciled", "fee_amount", "amount", "region", "branch_code", "is_primary", "interest_rate", "customer_i_d", "retry_count", "parent_i_d", "exchange_rate", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "requires_review", "is_primary", "risk_score", "limit_amount", "created_at", "customer_i_d", "amount", "tags", "reference", "account_number", "interest_rate", "approved_by", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            counterpartyIBAN,
-            MoneyFormatter.format(availableBalance),
-            channel,
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(feeAmount),
-            MoneyFormatter.format(amount),
-            region,
-            branchCode,
+            (requiresReview ? "Y" : "N"),
             (isPrimary ? "Y" : "N"),
-            String(interestRate),
+            String(riskScore),
+            MoneyFormatter.format(limitAmount),
+            String(Int(createdAt.timeIntervalSince1970)),
             customerID,
-            String(retryCount),
-            (parentID ?? ""),
-            String(exchangeRate),
-            productCode,
+            MoneyFormatter.format(amount),
+            tags.joined(separator: "|"),
+            reference,
+            accountNumber,
+            String(interestRate),
+            (approvedBy ?? ""),
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredBalanceSnapshot \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(availableBalance)) · \(channel) · \(MoneyFormatter.format(feeAmount))"
+        "DeferredBalanceSnapshot \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredBalanceSnapshot {
         DeferredBalanceSnapshot(
             id: "\(prefix)-\(seed)",
-            counterpartyIBAN: "\(prefix)-0-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-2-\(seed)",
-            isReconciled: seed % 2 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            region: "\(prefix)-6-\(seed)",
-            branchCode: "\(prefix)-7-\(seed)",
-            isPrimary: seed % 4 == 0,
-            interestRate: Double(seed % 109) / 100.0,
-            customerID: "\(prefix)-10-\(seed)",
-            retryCount: Int64(seed &* 22),
-            parentID: seed % 3 == 0 ? nil : "note-12-\(seed)",
-            exchangeRate: Double(seed % 113) / 100.0,
-            productCode: "\(prefix)-14-\(seed)",
+            requiresReview: seed % 2 == 0,
+            isPrimary: seed % 3 == 0,
+            riskScore: Double(seed % 102) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            customerID: "\(prefix)-5-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            tags: ["7", "\(seed)"],
+            reference: "\(prefix)-8-\(seed)",
+            accountNumber: "\(prefix)-9-\(seed)",
+            interestRate: Double(seed % 110) / 100.0,
+            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            notes: ["12", "\(seed)"],
             status: DeferredBalanceSnapshotStatus.allCases[seed % DeferredBalanceSnapshotStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredBalanceSnapshot) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredBalanceSnapshotStatus) -> DeferredBalanceSnapshot {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case limitAmount
+        case createdAt
+        case customerID
+        case amount
+        case reference
+        case accountNumber
+        case interestRate
+    }
+
+    public static func sorted(_ records: [DeferredBalanceSnapshot], by key: SortKey, ascending: Bool = true) -> [DeferredBalanceSnapshot] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredBalanceSnapshot]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

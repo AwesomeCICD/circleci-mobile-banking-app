@@ -22,7 +22,7 @@ public enum JointPointsAccrualStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// RewardsEngine record: JointPointsAccrual.
-public struct JointPointsAccrual: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointPointsAccrual: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var accountNumber: String
     public var channel: String
@@ -136,6 +136,209 @@ public struct JointPointsAccrual: Codable, Hashable, Sendable, Identifiable, Val
             notes: ["12", "\(seed)"],
             status: JointPointsAccrualStatus.allCases[seed % JointPointsAccrualStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointPointsAccrual) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointPointsAccrual {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> JointPointsAccrual {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> JointPointsAccrual {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> JointPointsAccrual {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> JointPointsAccrual {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> JointPointsAccrual {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> JointPointsAccrual {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> JointPointsAccrual {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> JointPointsAccrual {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> JointPointsAccrual {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> JointPointsAccrual {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> JointPointsAccrual {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> JointPointsAccrual {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> JointPointsAccrual {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointPointsAccrualStatus) -> JointPointsAccrual {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case channel
+        case interestRate
+        case limitAmount
+        case externalID
+        case productCode
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [JointPointsAccrual], by key: SortKey, ascending: Bool = true) -> [JointPointsAccrual] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointPointsAccrual]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

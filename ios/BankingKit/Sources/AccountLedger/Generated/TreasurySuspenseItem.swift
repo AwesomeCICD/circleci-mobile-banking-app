@@ -4,60 +4,77 @@ import Foundation
 import BankingCore
 
 public enum TreasurySuspenseItemStatus: String, Codable, CaseIterable, Sendable {
+    case cancelled
+    case reversed
     case draft
-    case onHold
     case rejected
-    case queued
-    case archived
-    case expired
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .archived, .expired: return true
+        case .cancelled, .reversed, .rejected, .failed: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: TreasurySuspenseItem.
-public struct TreasurySuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct TreasurySuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var currency: CurrencyCode
     public var customerID: String
-    public var settlementDate: Date
     public var parentID: String?
-    public var reference: String
+    public var memo: String?
+    public var settlementDate: Date
     public var createdAt: Date
-    public var tags: [String]
+    public var merchantCategoryCode: Int64
+    public var amount: Money
+    public var branchCode: String
+    public var requiresReview: Bool
+    public var counterpartyIBAN: String
+    public var effectiveAt: Date
     public var limitAmount: Money
-    public var region: String
-    public var externalID: String
+    public var productCode: String
+    public var feeAmount: Money
     public var status: TreasurySuspenseItemStatus
 
-    public init(id: String, customerID: String, settlementDate: Date, parentID: String?, reference: String, createdAt: Date, tags: [String], limitAmount: Money, region: String, externalID: String, status: TreasurySuspenseItemStatus) {
+    public init(id: String, currency: CurrencyCode, customerID: String, parentID: String?, memo: String?, settlementDate: Date, createdAt: Date, merchantCategoryCode: Int64, amount: Money, branchCode: String, requiresReview: Bool, counterpartyIBAN: String, effectiveAt: Date, limitAmount: Money, productCode: String, feeAmount: Money, status: TreasurySuspenseItemStatus) {
         self.id = id
+        self.currency = currency
         self.customerID = customerID
-        self.settlementDate = settlementDate
         self.parentID = parentID
-        self.reference = reference
+        self.memo = memo
+        self.settlementDate = settlementDate
         self.createdAt = createdAt
-        self.tags = tags
+        self.merchantCategoryCode = merchantCategoryCode
+        self.amount = amount
+        self.branchCode = branchCode
+        self.requiresReview = requiresReview
+        self.counterpartyIBAN = counterpartyIBAN
+        self.effectiveAt = effectiveAt
         self.limitAmount = limitAmount
-        self.region = region
-        self.externalID = externalID
+        self.productCode = productCode
+        self.feeAmount = feeAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case currency = "currency"
         case customerID = "customer_i_d"
-        case settlementDate = "settlement_date"
         case parentID = "parent_i_d"
-        case reference = "reference"
+        case memo = "memo"
+        case settlementDate = "settlement_date"
         case createdAt = "created_at"
-        case tags = "tags"
+        case merchantCategoryCode = "merchant_category_code"
+        case amount = "amount"
+        case branchCode = "branch_code"
+        case requiresReview = "requires_review"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case effectiveAt = "effective_at"
         case limitAmount = "limit_amount"
-        case region = "region"
-        case externalID = "external_i_d"
+        case productCode = "product_code"
+        case feeAmount = "fee_amount"
         case status = "status"
     }
 
@@ -66,50 +83,300 @@ public struct TreasurySuspenseItem: Codable, Hashable, Sendable, Identifiable, V
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "settlement_date", "parent_i_d", "reference", "created_at", "tags", "limit_amount", "region", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "customer_i_d", "parent_i_d", "memo", "settlement_date", "created_at", "merchant_category_code", "amount", "branch_code", "requires_review", "counterparty_i_b_a_n", "effective_at", "limit_amount", "product_code", "fee_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            currency.rawValue,
             customerID,
-            String(Int(settlementDate.timeIntervalSince1970)),
             (parentID ?? ""),
-            reference,
+            (memo ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
             String(Int(createdAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
+            String(merchantCategoryCode),
+            MoneyFormatter.format(amount),
+            branchCode,
+            (requiresReview ? "Y" : "N"),
+            counterpartyIBAN,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             MoneyFormatter.format(limitAmount),
-            region,
-            externalID,
+            productCode,
+            MoneyFormatter.format(feeAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "TreasurySuspenseItem \(id) [\(status.rawValue)] \(customerID) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(reference) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "TreasurySuspenseItem \(id) [\(status.rawValue)] \(customerID) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "TRE") -> TreasurySuspenseItem {
         TreasurySuspenseItem(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            customerID: "\(prefix)-1-\(seed)",
             parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            reference: "\(prefix)-3-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            tags: ["5", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            region: "\(prefix)-7-\(seed)",
-            externalID: "\(prefix)-8-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            merchantCategoryCode: Int64(seed &* 17),
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-8-\(seed)",
+            requiresReview: seed % 2 == 0,
+            counterpartyIBAN: "\(prefix)-10-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            limitAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-13-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
             status: TreasurySuspenseItemStatus.allCases[seed % TreasurySuspenseItemStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: TreasurySuspenseItem) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> TreasurySuspenseItem {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> TreasurySuspenseItem {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> TreasurySuspenseItem {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> TreasurySuspenseItem {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> TreasurySuspenseItem {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> TreasurySuspenseItem {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> TreasurySuspenseItem {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> TreasurySuspenseItem {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> TreasurySuspenseItem {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> TreasurySuspenseItem {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> TreasurySuspenseItem {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> TreasurySuspenseItem {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> TreasurySuspenseItem {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> TreasurySuspenseItem {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> TreasurySuspenseItem {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> TreasurySuspenseItem {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: TreasurySuspenseItemStatus) -> TreasurySuspenseItem {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case settlementDate
+        case createdAt
+        case merchantCategoryCode
+        case amount
+        case branchCode
+        case counterpartyIBAN
+        case effectiveAt
+        case limitAmount
+        case productCode
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [TreasurySuspenseItem], by key: SortKey, ascending: Bool = true) -> [TreasurySuspenseItem] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [TreasurySuspenseItem]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

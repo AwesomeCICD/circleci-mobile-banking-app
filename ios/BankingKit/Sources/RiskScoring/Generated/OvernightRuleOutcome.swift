@@ -6,136 +6,316 @@ import Cards
 import Limits
 
 public enum OvernightRuleOutcomeStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case submitted
-    case archived
     case draft
     case settled
+    case onHold
+    case failed
+    case approved
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled: return true
+        case .settled, .failed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: OvernightRuleOutcome.
-public struct OvernightRuleOutcome: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightRuleOutcome: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
     public var sequence: Int64
-    public var closedAt: Date?
-    public var channel: String
-    public var counterpartyIBAN: String
+    public var limitAmount: Money
     public var riskScore: Double
-    public var amount: Money
-    public var exchangeRate: Double
-    public var requiresReview: Bool
-    public var productCode: String
+    public var interestRate: Double
     public var accountNumber: String
-    public var approvedBy: String?
-    public var reference: String
+    public var isReconciled: Bool
+    public var feeAmount: Money
+    public var effectiveAt: Date
+    public var customerID: String
+    public var settlementDate: Date
+    public var closedAt: Date?
     public var status: OvernightRuleOutcomeStatus
 
-    public init(id: String, tags: [String], sequence: Int64, closedAt: Date?, channel: String, counterpartyIBAN: String, riskScore: Double, amount: Money, exchangeRate: Double, requiresReview: Bool, productCode: String, accountNumber: String, approvedBy: String?, reference: String, status: OvernightRuleOutcomeStatus) {
+    public init(id: String, sequence: Int64, limitAmount: Money, riskScore: Double, interestRate: Double, accountNumber: String, isReconciled: Bool, feeAmount: Money, effectiveAt: Date, customerID: String, settlementDate: Date, closedAt: Date?, status: OvernightRuleOutcomeStatus) {
         self.id = id
-        self.tags = tags
         self.sequence = sequence
-        self.closedAt = closedAt
-        self.channel = channel
-        self.counterpartyIBAN = counterpartyIBAN
+        self.limitAmount = limitAmount
         self.riskScore = riskScore
-        self.amount = amount
-        self.exchangeRate = exchangeRate
-        self.requiresReview = requiresReview
-        self.productCode = productCode
+        self.interestRate = interestRate
         self.accountNumber = accountNumber
-        self.approvedBy = approvedBy
-        self.reference = reference
+        self.isReconciled = isReconciled
+        self.feeAmount = feeAmount
+        self.effectiveAt = effectiveAt
+        self.customerID = customerID
+        self.settlementDate = settlementDate
+        self.closedAt = closedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
         case sequence = "sequence"
-        case closedAt = "closed_at"
-        case channel = "channel"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case limitAmount = "limit_amount"
         case riskScore = "risk_score"
-        case amount = "amount"
-        case exchangeRate = "exchange_rate"
-        case requiresReview = "requires_review"
-        case productCode = "product_code"
+        case interestRate = "interest_rate"
         case accountNumber = "account_number"
-        case approvedBy = "approved_by"
-        case reference = "reference"
+        case isReconciled = "is_reconciled"
+        case feeAmount = "fee_amount"
+        case effectiveAt = "effective_at"
+        case customerID = "customer_i_d"
+        case settlementDate = "settlement_date"
+        case closedAt = "closed_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "sequence", "closed_at", "channel", "counterparty_i_b_a_n", "risk_score", "amount", "exchange_rate", "requires_review", "product_code", "account_number", "approved_by", "reference", "status"]
+    public static let csvHeader: [String] = ["id", "sequence", "limit_amount", "risk_score", "interest_rate", "account_number", "is_reconciled", "fee_amount", "effective_at", "customer_i_d", "settlement_date", "closed_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
             String(sequence),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            channel,
-            counterpartyIBAN,
+            MoneyFormatter.format(limitAmount),
             String(riskScore),
-            MoneyFormatter.format(amount),
-            String(exchangeRate),
-            (requiresReview ? "Y" : "N"),
-            productCode,
+            String(interestRate),
             accountNumber,
-            (approvedBy ?? ""),
-            reference,
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(feeAmount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            customerID,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightRuleOutcome \(id) [\(status.rawValue)] \(String(sequence)) · \(channel) · \(counterpartyIBAN) · \(MoneyFormatter.format(amount))"
+        "OvernightRuleOutcome \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(limitAmount)) · \(accountNumber) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightRuleOutcome {
         OvernightRuleOutcome(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            sequence: Int64(seed &* 12),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            channel: "\(prefix)-3-\(seed)",
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            riskScore: Double(seed % 105) / 100.0,
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 107) / 100.0,
-            requiresReview: seed % 4 == 0,
-            productCode: "\(prefix)-9-\(seed)",
-            accountNumber: "\(prefix)-10-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            reference: "\(prefix)-12-\(seed)",
+            sequence: Int64(seed &* 11),
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 102) / 100.0,
+            interestRate: Double(seed % 103) / 100.0,
+            accountNumber: "\(prefix)-4-\(seed)",
+            isReconciled: seed % 4 == 0,
+            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            customerID: "\(prefix)-8-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
             status: OvernightRuleOutcomeStatus.allCases[seed % OvernightRuleOutcomeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightRuleOutcome) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightRuleOutcome {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> OvernightRuleOutcome {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> OvernightRuleOutcome {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> OvernightRuleOutcome {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> OvernightRuleOutcome {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> OvernightRuleOutcome {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightRuleOutcome {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> OvernightRuleOutcome {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> OvernightRuleOutcome {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> OvernightRuleOutcome {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> OvernightRuleOutcome {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> OvernightRuleOutcome {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightRuleOutcomeStatus) -> OvernightRuleOutcome {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case limitAmount
+        case riskScore
+        case interestRate
+        case accountNumber
+        case feeAmount
+        case effectiveAt
+        case customerID
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [OvernightRuleOutcome], by key: SortKey, ascending: Bool = true) -> [OvernightRuleOutcome] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightRuleOutcome]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

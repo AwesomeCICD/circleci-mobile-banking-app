@@ -4,114 +4,290 @@ import Foundation
 import BankingCore
 
 public enum ConsumerHoldRecordStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case submitted
-    case failed
-    case active
-    case cancelled
-    case rejected
+    case approved
     case inReview
+    case pending
+    case active
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .cancelled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: ConsumerHoldRecord.
-public struct ConsumerHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var channel: String
-    public var postedAt: Date?
+    public var customerID: String
+    public var region: String
+    public var approvedBy: String?
+    public var settlementDate: Date
+    public var exchangeRate: Double
+    public var productCode: String
+    public var accountNumber: String
+    public var closedAt: Date?
     public var branchCode: String
-    public var limitAmount: Money
-    public var createdAt: Date
-    public var riskScore: Double
-    public var parentID: String?
-    public var sequence: Int64
+    public var amount: Money
     public var status: ConsumerHoldRecordStatus
 
-    public init(id: String, amount: Money, channel: String, postedAt: Date?, branchCode: String, limitAmount: Money, createdAt: Date, riskScore: Double, parentID: String?, sequence: Int64, status: ConsumerHoldRecordStatus) {
+    public init(id: String, customerID: String, region: String, approvedBy: String?, settlementDate: Date, exchangeRate: Double, productCode: String, accountNumber: String, closedAt: Date?, branchCode: String, amount: Money, status: ConsumerHoldRecordStatus) {
         self.id = id
-        self.amount = amount
-        self.channel = channel
-        self.postedAt = postedAt
+        self.customerID = customerID
+        self.region = region
+        self.approvedBy = approvedBy
+        self.settlementDate = settlementDate
+        self.exchangeRate = exchangeRate
+        self.productCode = productCode
+        self.accountNumber = accountNumber
+        self.closedAt = closedAt
         self.branchCode = branchCode
-        self.limitAmount = limitAmount
-        self.createdAt = createdAt
-        self.riskScore = riskScore
-        self.parentID = parentID
-        self.sequence = sequence
+        self.amount = amount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case channel = "channel"
-        case postedAt = "posted_at"
+        case customerID = "customer_i_d"
+        case region = "region"
+        case approvedBy = "approved_by"
+        case settlementDate = "settlement_date"
+        case exchangeRate = "exchange_rate"
+        case productCode = "product_code"
+        case accountNumber = "account_number"
+        case closedAt = "closed_at"
         case branchCode = "branch_code"
-        case limitAmount = "limit_amount"
-        case createdAt = "created_at"
-        case riskScore = "risk_score"
-        case parentID = "parent_i_d"
-        case sequence = "sequence"
+        case amount = "amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "channel", "posted_at", "branch_code", "limit_amount", "created_at", "risk_score", "parent_i_d", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "region", "approved_by", "settlement_date", "exchange_rate", "product_code", "account_number", "closed_at", "branch_code", "amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            channel,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            customerID,
+            region,
+            (approvedBy ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(exchangeRate),
+            productCode,
+            accountNumber,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             branchCode,
-            MoneyFormatter.format(limitAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(riskScore),
-            (parentID ?? ""),
-            String(sequence),
+            MoneyFormatter.format(amount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerHoldRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(channel) · \(branchCode) · \(MoneyFormatter.format(limitAmount))"
+        "ConsumerHoldRecord \(id) [\(status.rawValue)] \(customerID) · \(region) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerHoldRecord {
         ConsumerHoldRecord(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-1-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            branchCode: "\(prefix)-3-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            riskScore: Double(seed % 106) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            sequence: Int64(seed &* 19),
+            customerID: "\(prefix)-0-\(seed)",
+            region: "\(prefix)-1-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            exchangeRate: Double(seed % 104) / 100.0,
+            productCode: "\(prefix)-5-\(seed)",
+            accountNumber: "\(prefix)-6-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            branchCode: "\(prefix)-8-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
             status: ConsumerHoldRecordStatus.allCases[seed % ConsumerHoldRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerHoldRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerHoldRecord {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.productCode = Redaction.mask(productCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> ConsumerHoldRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> ConsumerHoldRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> ConsumerHoldRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ConsumerHoldRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ConsumerHoldRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> ConsumerHoldRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ConsumerHoldRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ConsumerHoldRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> ConsumerHoldRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> ConsumerHoldRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerHoldRecordStatus) -> ConsumerHoldRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case region
+        case settlementDate
+        case exchangeRate
+        case productCode
+        case accountNumber
+        case branchCode
+        case amount
+    }
+
+    public static func sorted(_ records: [ConsumerHoldRecord], by key: SortKey, ascending: Bool = true) -> [ConsumerHoldRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerHoldRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

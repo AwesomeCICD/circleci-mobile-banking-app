@@ -6,113 +6,354 @@ import Cards
 import Limits
 
 public enum RecurringWatchlistHitStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case archived
-    case draft
+    case failed
+    case settled
     case queued
     case onHold
-    case failed
-    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .failed: return true
+        case .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: RecurringWatchlistHit.
-public struct RecurringWatchlistHit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringWatchlistHit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var memo: String?
-    public var sequence: Int64
-    public var currency: CurrencyCode
-    public var limitAmount: Money
-    public var settlementDate: Date
+    public var availableBalance: Money
+    public var interestRate: Double
+    public var createdAt: Date
+    public var notes: [String]
     public var parentID: String?
-    public var region: String
-    public var closedAt: Date?
-    public var productCode: String
+    public var isReconciled: Bool
+    public var customerID: String
+    public var effectiveAt: Date
+    public var postedAt: Date?
+    public var amount: Money
+    public var settlementDate: Date
+    public var memo: String?
+    public var counterpartyIBAN: String
+    public var branchCode: String
     public var status: RecurringWatchlistHitStatus
 
-    public init(id: String, memo: String?, sequence: Int64, currency: CurrencyCode, limitAmount: Money, settlementDate: Date, parentID: String?, region: String, closedAt: Date?, productCode: String, status: RecurringWatchlistHitStatus) {
+    public init(id: String, availableBalance: Money, interestRate: Double, createdAt: Date, notes: [String], parentID: String?, isReconciled: Bool, customerID: String, effectiveAt: Date, postedAt: Date?, amount: Money, settlementDate: Date, memo: String?, counterpartyIBAN: String, branchCode: String, status: RecurringWatchlistHitStatus) {
         self.id = id
-        self.memo = memo
-        self.sequence = sequence
-        self.currency = currency
-        self.limitAmount = limitAmount
-        self.settlementDate = settlementDate
+        self.availableBalance = availableBalance
+        self.interestRate = interestRate
+        self.createdAt = createdAt
+        self.notes = notes
         self.parentID = parentID
-        self.region = region
-        self.closedAt = closedAt
-        self.productCode = productCode
+        self.isReconciled = isReconciled
+        self.customerID = customerID
+        self.effectiveAt = effectiveAt
+        self.postedAt = postedAt
+        self.amount = amount
+        self.settlementDate = settlementDate
+        self.memo = memo
+        self.counterpartyIBAN = counterpartyIBAN
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case memo = "memo"
-        case sequence = "sequence"
-        case currency = "currency"
-        case limitAmount = "limit_amount"
-        case settlementDate = "settlement_date"
+        case availableBalance = "available_balance"
+        case interestRate = "interest_rate"
+        case createdAt = "created_at"
+        case notes = "notes"
         case parentID = "parent_i_d"
-        case region = "region"
-        case closedAt = "closed_at"
-        case productCode = "product_code"
+        case isReconciled = "is_reconciled"
+        case customerID = "customer_i_d"
+        case effectiveAt = "effective_at"
+        case postedAt = "posted_at"
+        case amount = "amount"
+        case settlementDate = "settlement_date"
+        case memo = "memo"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "memo", "sequence", "currency", "limit_amount", "settlement_date", "parent_i_d", "region", "closed_at", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "available_balance", "interest_rate", "created_at", "notes", "parent_i_d", "is_reconciled", "customer_i_d", "effective_at", "posted_at", "amount", "settlement_date", "memo", "counterparty_i_b_a_n", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (memo ?? ""),
-            String(sequence),
-            currency.rawValue,
-            MoneyFormatter.format(limitAmount),
-            String(Int(settlementDate.timeIntervalSince1970)),
+            MoneyFormatter.format(availableBalance),
+            String(interestRate),
+            String(Int(createdAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
             (parentID ?? ""),
-            region,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            productCode,
+            (isReconciled ? "Y" : "N"),
+            customerID,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(amount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (memo ?? ""),
+            counterpartyIBAN,
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringWatchlistHit \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(region)"
+        "RecurringWatchlistHit \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringWatchlistHit {
         RecurringWatchlistHit(
             id: "\(prefix)-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            sequence: Int64(seed &* 12),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            region: "\(prefix)-6-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            productCode: "\(prefix)-8-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            interestRate: Double(seed % 101) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            notes: ["3", "\(seed)"],
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            isReconciled: seed % 4 == 0,
+            customerID: "\(prefix)-6-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            counterpartyIBAN: "\(prefix)-12-\(seed)",
+            branchCode: "\(prefix)-13-\(seed)",
             status: RecurringWatchlistHitStatus.allCases[seed % RecurringWatchlistHitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringWatchlistHit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringWatchlistHit {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.memo = Redaction.mask(memo)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RecurringWatchlistHit {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RecurringWatchlistHit {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RecurringWatchlistHit {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RecurringWatchlistHit {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RecurringWatchlistHit {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RecurringWatchlistHit {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RecurringWatchlistHit {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RecurringWatchlistHit {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RecurringWatchlistHit {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RecurringWatchlistHit {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RecurringWatchlistHit {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RecurringWatchlistHit {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RecurringWatchlistHit {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RecurringWatchlistHit {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringWatchlistHitStatus) -> RecurringWatchlistHit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case interestRate
+        case createdAt
+        case customerID
+        case effectiveAt
+        case amount
+        case settlementDate
+        case counterpartyIBAN
+        case branchCode
+    }
+
+    public static func sorted(_ records: [RecurringWatchlistHit], by key: SortKey, ascending: Bool = true) -> [RecurringWatchlistHit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringWatchlistHit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

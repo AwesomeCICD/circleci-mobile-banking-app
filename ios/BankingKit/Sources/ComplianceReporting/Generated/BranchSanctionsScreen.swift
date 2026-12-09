@@ -24,7 +24,7 @@ public enum BranchSanctionsScreenStatus: String, Codable, CaseIterable, Sendable
 }
 
 /// ComplianceReporting record: BranchSanctionsScreen.
-public struct BranchSanctionsScreen: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BranchSanctionsScreen: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var isReconciled: Bool
     public var reference: String
@@ -148,6 +148,242 @@ public struct BranchSanctionsScreen: Codable, Hashable, Sendable, Identifiable, 
             parentID: seed % 3 == 0 ? nil : "note-14-\(seed)",
             status: BranchSanctionsScreenStatus.allCases[seed % BranchSanctionsScreenStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BranchSanctionsScreen) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BranchSanctionsScreen {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.productCode = Redaction.mask(productCode)
+        copy.tags = Redaction.mask(tags)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> BranchSanctionsScreen {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> BranchSanctionsScreen {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> BranchSanctionsScreen {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BranchSanctionsScreen {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BranchSanctionsScreen {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> BranchSanctionsScreen {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BranchSanctionsScreen {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BranchSanctionsScreen {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BranchSanctionsScreen {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> BranchSanctionsScreen {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BranchSanctionsScreen {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BranchSanctionsScreen {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> BranchSanctionsScreen {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> BranchSanctionsScreen {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BranchSanctionsScreen {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: BranchSanctionsScreenStatus) -> BranchSanctionsScreen {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case exchangeRate
+        case settlementDate
+        case productCode
+        case counterpartyIBAN
+        case amount
+        case createdAt
+        case availableBalance
+        case region
+        case riskScore
+        case customerID
+    }
+
+    public static func sorted(_ records: [BranchSanctionsScreen], by key: SortKey, ascending: Bool = true) -> [BranchSanctionsScreen] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [BranchSanctionsScreen]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

@@ -4,133 +4,321 @@ import Foundation
 import BankingCore
 
 public enum ScheduledJournalLineStatus: String, Codable, CaseIterable, Sendable {
-    case active
-    case settled
-    case inReview
+    case expired
+    case queued
     case pending
-    case reversed
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed: return true
+        case .expired: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: ScheduledJournalLine.
-public struct ScheduledJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var currency: CurrencyCode
+    public var requiresReview: Bool
+    public var exchangeRate: Double
+    public var retryCount: Int64
+    public var customerID: String
+    public var merchantCategoryCode: Int64
+    public var externalID: String
     public var notes: [String]
     public var closedAt: Date?
-    public var effectiveAt: Date
+    public var productCode: String
     public var settlementDate: Date
-    public var merchantCategoryCode: Int64
-    public var tags: [String]
-    public var amount: Money
-    public var postedAt: Date?
-    public var feeAmount: Money
-    public var branchCode: String
-    public var isPrimary: Bool
-    public var currency: CurrencyCode
-    public var parentID: String?
+    public var counterpartyIBAN: String
     public var status: ScheduledJournalLineStatus
 
-    public init(id: String, notes: [String], closedAt: Date?, effectiveAt: Date, settlementDate: Date, merchantCategoryCode: Int64, tags: [String], amount: Money, postedAt: Date?, feeAmount: Money, branchCode: String, isPrimary: Bool, currency: CurrencyCode, parentID: String?, status: ScheduledJournalLineStatus) {
+    public init(id: String, currency: CurrencyCode, requiresReview: Bool, exchangeRate: Double, retryCount: Int64, customerID: String, merchantCategoryCode: Int64, externalID: String, notes: [String], closedAt: Date?, productCode: String, settlementDate: Date, counterpartyIBAN: String, status: ScheduledJournalLineStatus) {
         self.id = id
+        self.currency = currency
+        self.requiresReview = requiresReview
+        self.exchangeRate = exchangeRate
+        self.retryCount = retryCount
+        self.customerID = customerID
+        self.merchantCategoryCode = merchantCategoryCode
+        self.externalID = externalID
         self.notes = notes
         self.closedAt = closedAt
-        self.effectiveAt = effectiveAt
+        self.productCode = productCode
         self.settlementDate = settlementDate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.tags = tags
-        self.amount = amount
-        self.postedAt = postedAt
-        self.feeAmount = feeAmount
-        self.branchCode = branchCode
-        self.isPrimary = isPrimary
-        self.currency = currency
-        self.parentID = parentID
+        self.counterpartyIBAN = counterpartyIBAN
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case currency = "currency"
+        case requiresReview = "requires_review"
+        case exchangeRate = "exchange_rate"
+        case retryCount = "retry_count"
+        case customerID = "customer_i_d"
+        case merchantCategoryCode = "merchant_category_code"
+        case externalID = "external_i_d"
         case notes = "notes"
         case closedAt = "closed_at"
-        case effectiveAt = "effective_at"
+        case productCode = "product_code"
         case settlementDate = "settlement_date"
-        case merchantCategoryCode = "merchant_category_code"
-        case tags = "tags"
-        case amount = "amount"
-        case postedAt = "posted_at"
-        case feeAmount = "fee_amount"
-        case branchCode = "branch_code"
-        case isPrimary = "is_primary"
-        case currency = "currency"
-        case parentID = "parent_i_d"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "notes", "closed_at", "effective_at", "settlement_date", "merchant_category_code", "tags", "amount", "posted_at", "fee_amount", "branch_code", "is_primary", "currency", "parent_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "requires_review", "exchange_rate", "retry_count", "customer_i_d", "merchant_category_code", "external_i_d", "notes", "closed_at", "product_code", "settlement_date", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            currency.rawValue,
+            (requiresReview ? "Y" : "N"),
+            String(exchangeRate),
+            String(retryCount),
+            customerID,
+            String(merchantCategoryCode),
+            externalID,
             notes.joined(separator: "|"),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            productCode,
             String(Int(settlementDate.timeIntervalSince1970)),
-            String(merchantCategoryCode),
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(amount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(feeAmount),
-            branchCode,
-            (isPrimary ? "Y" : "N"),
-            currency.rawValue,
-            (parentID ?? ""),
+            counterpartyIBAN,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledJournalLine \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(amount))"
+        "ScheduledJournalLine \(id) [\(status.rawValue)] \(String(retryCount)) · \(customerID) · \(String(merchantCategoryCode)) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledJournalLine {
         ScheduledJournalLine(
             id: "\(prefix)-\(seed)",
-            notes: ["0", "\(seed)"],
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            merchantCategoryCode: Int64(seed &* 15),
-            tags: ["5", "\(seed)"],
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            branchCode: "\(prefix)-9-\(seed)",
-            isPrimary: seed % 3 == 0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            parentID: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            requiresReview: seed % 3 == 0,
+            exchangeRate: Double(seed % 102) / 100.0,
+            retryCount: Int64(seed &* 14),
+            customerID: "\(prefix)-4-\(seed)",
+            merchantCategoryCode: Int64(seed &* 16),
+            externalID: "\(prefix)-6-\(seed)",
+            notes: ["7", "\(seed)"],
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            productCode: "\(prefix)-9-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            counterpartyIBAN: "\(prefix)-11-\(seed)",
             status: ScheduledJournalLineStatus.allCases[seed % ScheduledJournalLineStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledJournalLine) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledJournalLine {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> ScheduledJournalLine {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ScheduledJournalLine {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ScheduledJournalLine {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> ScheduledJournalLine {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> ScheduledJournalLine {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> ScheduledJournalLine {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ScheduledJournalLine {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ScheduledJournalLine {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ScheduledJournalLine {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> ScheduledJournalLine {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ScheduledJournalLine {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledJournalLine {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledJournalLineStatus) -> ScheduledJournalLine {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case retryCount
+        case customerID
+        case merchantCategoryCode
+        case externalID
+        case productCode
+        case settlementDate
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [ScheduledJournalLine], by key: SortKey, ascending: Bool = true) -> [ScheduledJournalLine] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledJournalLine]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

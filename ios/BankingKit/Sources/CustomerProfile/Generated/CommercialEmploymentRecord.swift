@@ -4,117 +4,267 @@ import Foundation
 import BankingCore
 
 public enum CommercialEmploymentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case archived
-    case inReview
     case submitted
+    case reversed
+    case rejected
+    case approved
+    case active
+    case onHold
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived: return true
+        case .reversed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: CommercialEmploymentRecord.
-public struct CommercialEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CommercialEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
-    public var retryCount: Int64
+    public var requiresReview: Bool
     public var amount: Money
+    public var reference: String
     public var tags: [String]
-    public var closedAt: Date?
-    public var approvedBy: String?
+    public var accountNumber: String
+    public var memo: String?
+    public var currency: CurrencyCode
     public var limitAmount: Money
-    public var region: String
-    public var availableBalance: Money
-    public var counterpartyIBAN: String
+    public var customerID: String
     public var status: CommercialEmploymentRecordStatus
 
-    public init(id: String, effectiveAt: Date, retryCount: Int64, amount: Money, tags: [String], closedAt: Date?, approvedBy: String?, limitAmount: Money, region: String, availableBalance: Money, counterpartyIBAN: String, status: CommercialEmploymentRecordStatus) {
+    public init(id: String, requiresReview: Bool, amount: Money, reference: String, tags: [String], accountNumber: String, memo: String?, currency: CurrencyCode, limitAmount: Money, customerID: String, status: CommercialEmploymentRecordStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
-        self.retryCount = retryCount
+        self.requiresReview = requiresReview
         self.amount = amount
+        self.reference = reference
         self.tags = tags
-        self.closedAt = closedAt
-        self.approvedBy = approvedBy
+        self.accountNumber = accountNumber
+        self.memo = memo
+        self.currency = currency
         self.limitAmount = limitAmount
-        self.region = region
-        self.availableBalance = availableBalance
-        self.counterpartyIBAN = counterpartyIBAN
+        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
-        case retryCount = "retry_count"
+        case requiresReview = "requires_review"
         case amount = "amount"
+        case reference = "reference"
         case tags = "tags"
-        case closedAt = "closed_at"
-        case approvedBy = "approved_by"
+        case accountNumber = "account_number"
+        case memo = "memo"
+        case currency = "currency"
         case limitAmount = "limit_amount"
-        case region = "region"
-        case availableBalance = "available_balance"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "retry_count", "amount", "tags", "closed_at", "approved_by", "limit_amount", "region", "available_balance", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "requires_review", "amount", "reference", "tags", "account_number", "memo", "currency", "limit_amount", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(retryCount),
+            (requiresReview ? "Y" : "N"),
             MoneyFormatter.format(amount),
+            reference,
             tags.joined(separator: "|"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (approvedBy ?? ""),
+            accountNumber,
+            (memo ?? ""),
+            currency.rawValue,
             MoneyFormatter.format(limitAmount),
-            region,
-            MoneyFormatter.format(availableBalance),
-            counterpartyIBAN,
+            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CommercialEmploymentRecord \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(retryCount)) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(limitAmount))"
+        "CommercialEmploymentRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(reference) · \(accountNumber) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "COM") -> CommercialEmploymentRecord {
         CommercialEmploymentRecord(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            retryCount: Int64(seed &* 12),
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            requiresReview: seed % 2 == 0,
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-2-\(seed)",
             tags: ["3", "\(seed)"],
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            region: "\(prefix)-7-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-9-\(seed)",
+            accountNumber: "\(prefix)-4-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-8-\(seed)",
             status: CommercialEmploymentRecordStatus.allCases[seed % CommercialEmploymentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CommercialEmploymentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CommercialEmploymentRecord {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.tags = Redaction.mask(tags)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.memo = Redaction.mask(memo)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CommercialEmploymentRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CommercialEmploymentRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CommercialEmploymentRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CommercialEmploymentRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CommercialEmploymentRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CommercialEmploymentRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CommercialEmploymentRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CommercialEmploymentRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CommercialEmploymentRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: CommercialEmploymentRecordStatus) -> CommercialEmploymentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case reference
+        case accountNumber
+        case limitAmount
+        case customerID
+    }
+
+    public static func sorted(_ records: [CommercialEmploymentRecord], by key: SortKey, ascending: Bool = true) -> [CommercialEmploymentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CommercialEmploymentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

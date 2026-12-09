@@ -6,114 +6,376 @@ import Cards
 import Limits
 
 public enum LegacyChargebackRecordStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case cancelled
+    case archived
     case draft
+    case approved
+    case onHold
     case failed
-    case submitted
-    case settled
-    case reversed
-    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .failed, .settled, .reversed: return true
+        case .archived, .failed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: LegacyChargebackRecord.
-public struct LegacyChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var requiresReview: Bool
-    public var amount: Money
-    public var region: String
-    public var currency: CurrencyCode
-    public var reference: String
+    public var isReconciled: Bool
+    public var interestRate: Double
+    public var effectiveAt: Date
+    public var parentID: String?
+    public var availableBalance: Money
+    public var exchangeRate: Double
+    public var settlementDate: Date
+    public var channel: String
+    public var productCode: String
     public var sequence: Int64
-    public var notes: [String]
-    public var customerID: String
+    public var requiresReview: Bool
     public var externalID: String
+    public var accountNumber: String
+    public var currency: CurrencyCode
+    public var memo: String?
     public var status: LegacyChargebackRecordStatus
 
-    public init(id: String, requiresReview: Bool, amount: Money, region: String, currency: CurrencyCode, reference: String, sequence: Int64, notes: [String], customerID: String, externalID: String, status: LegacyChargebackRecordStatus) {
+    public init(id: String, isReconciled: Bool, interestRate: Double, effectiveAt: Date, parentID: String?, availableBalance: Money, exchangeRate: Double, settlementDate: Date, channel: String, productCode: String, sequence: Int64, requiresReview: Bool, externalID: String, accountNumber: String, currency: CurrencyCode, memo: String?, status: LegacyChargebackRecordStatus) {
         self.id = id
-        self.requiresReview = requiresReview
-        self.amount = amount
-        self.region = region
-        self.currency = currency
-        self.reference = reference
+        self.isReconciled = isReconciled
+        self.interestRate = interestRate
+        self.effectiveAt = effectiveAt
+        self.parentID = parentID
+        self.availableBalance = availableBalance
+        self.exchangeRate = exchangeRate
+        self.settlementDate = settlementDate
+        self.channel = channel
+        self.productCode = productCode
         self.sequence = sequence
-        self.notes = notes
-        self.customerID = customerID
+        self.requiresReview = requiresReview
         self.externalID = externalID
+        self.accountNumber = accountNumber
+        self.currency = currency
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case requiresReview = "requires_review"
-        case amount = "amount"
-        case region = "region"
-        case currency = "currency"
-        case reference = "reference"
+        case isReconciled = "is_reconciled"
+        case interestRate = "interest_rate"
+        case effectiveAt = "effective_at"
+        case parentID = "parent_i_d"
+        case availableBalance = "available_balance"
+        case exchangeRate = "exchange_rate"
+        case settlementDate = "settlement_date"
+        case channel = "channel"
+        case productCode = "product_code"
         case sequence = "sequence"
-        case notes = "notes"
-        case customerID = "customer_i_d"
+        case requiresReview = "requires_review"
         case externalID = "external_i_d"
+        case accountNumber = "account_number"
+        case currency = "currency"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "requires_review", "amount", "region", "currency", "reference", "sequence", "notes", "customer_i_d", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "interest_rate", "effective_at", "parent_i_d", "available_balance", "exchange_rate", "settlement_date", "channel", "product_code", "sequence", "requires_review", "external_i_d", "account_number", "currency", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (requiresReview ? "Y" : "N"),
-            MoneyFormatter.format(amount),
-            region,
-            currency.rawValue,
-            reference,
+            (isReconciled ? "Y" : "N"),
+            String(interestRate),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (parentID ?? ""),
+            MoneyFormatter.format(availableBalance),
+            String(exchangeRate),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            channel,
+            productCode,
             String(sequence),
-            notes.joined(separator: "|"),
-            customerID,
+            (requiresReview ? "Y" : "N"),
             externalID,
+            accountNumber,
+            currency.rawValue,
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacyChargebackRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(region) · \(reference) · \(String(sequence))"
+        "LegacyChargebackRecord \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacyChargebackRecord {
         LegacyChargebackRecord(
             id: "\(prefix)-\(seed)",
-            requiresReview: seed % 2 == 0,
-            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            region: "\(prefix)-2-\(seed)",
+            isReconciled: seed % 2 == 0,
+            interestRate: Double(seed % 101) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 105) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            channel: "\(prefix)-7-\(seed)",
+            productCode: "\(prefix)-8-\(seed)",
+            sequence: Int64(seed &* 20),
+            requiresReview: seed % 3 == 0,
+            externalID: "\(prefix)-11-\(seed)",
+            accountNumber: "\(prefix)-12-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            reference: "\(prefix)-4-\(seed)",
-            sequence: Int64(seed &* 16),
-            notes: ["6", "\(seed)"],
-            customerID: "\(prefix)-7-\(seed)",
-            externalID: "\(prefix)-8-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-14-\(seed)",
             status: LegacyChargebackRecordStatus.allCases[seed % LegacyChargebackRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyChargebackRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyChargebackRecord {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.channel = Redaction.mask(channel)
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> LegacyChargebackRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> LegacyChargebackRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> LegacyChargebackRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> LegacyChargebackRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> LegacyChargebackRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> LegacyChargebackRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> LegacyChargebackRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> LegacyChargebackRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> LegacyChargebackRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> LegacyChargebackRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> LegacyChargebackRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> LegacyChargebackRecord {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> LegacyChargebackRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> LegacyChargebackRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> LegacyChargebackRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyChargebackRecordStatus) -> LegacyChargebackRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case effectiveAt
+        case availableBalance
+        case exchangeRate
+        case settlementDate
+        case channel
+        case productCode
+        case sequence
+        case externalID
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [LegacyChargebackRecord], by key: SortKey, ascending: Bool = true) -> [LegacyChargebackRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyChargebackRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

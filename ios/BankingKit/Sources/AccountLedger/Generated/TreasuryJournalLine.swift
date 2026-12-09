@@ -4,126 +4,342 @@ import Foundation
 import BankingCore
 
 public enum TreasuryJournalLineStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case reversed
-    case queued
-    case expired
+    case settled
+    case pending
+    case onHold
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .expired: return true
+        case .settled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: TreasuryJournalLine.
-public struct TreasuryJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct TreasuryJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var interestRate: Double
-    public var branchCode: String
-    public var settlementDate: Date
-    public var counterpartyIBAN: String
-    public var externalID: String
-    public var requiresReview: Bool
-    public var postedAt: Date?
-    public var createdAt: Date
-    public var isPrimary: Bool
-    public var region: String
     public var amount: Money
+    public var effectiveAt: Date
+    public var createdAt: Date
+    public var memo: String?
+    public var sequence: Int64
+    public var retryCount: Int64
+    public var accountNumber: String
+    public var customerID: String
+    public var isPrimary: Bool
+    public var parentID: String?
+    public var externalID: String
+    public var region: String
+    public var settlementDate: Date
     public var status: TreasuryJournalLineStatus
 
-    public init(id: String, accountNumber: String, interestRate: Double, branchCode: String, settlementDate: Date, counterpartyIBAN: String, externalID: String, requiresReview: Bool, postedAt: Date?, createdAt: Date, isPrimary: Bool, region: String, amount: Money, status: TreasuryJournalLineStatus) {
+    public init(id: String, amount: Money, effectiveAt: Date, createdAt: Date, memo: String?, sequence: Int64, retryCount: Int64, accountNumber: String, customerID: String, isPrimary: Bool, parentID: String?, externalID: String, region: String, settlementDate: Date, status: TreasuryJournalLineStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.interestRate = interestRate
-        self.branchCode = branchCode
-        self.settlementDate = settlementDate
-        self.counterpartyIBAN = counterpartyIBAN
-        self.externalID = externalID
-        self.requiresReview = requiresReview
-        self.postedAt = postedAt
-        self.createdAt = createdAt
-        self.isPrimary = isPrimary
-        self.region = region
         self.amount = amount
+        self.effectiveAt = effectiveAt
+        self.createdAt = createdAt
+        self.memo = memo
+        self.sequence = sequence
+        self.retryCount = retryCount
+        self.accountNumber = accountNumber
+        self.customerID = customerID
+        self.isPrimary = isPrimary
+        self.parentID = parentID
+        self.externalID = externalID
+        self.region = region
+        self.settlementDate = settlementDate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case interestRate = "interest_rate"
-        case branchCode = "branch_code"
-        case settlementDate = "settlement_date"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case externalID = "external_i_d"
-        case requiresReview = "requires_review"
-        case postedAt = "posted_at"
-        case createdAt = "created_at"
-        case isPrimary = "is_primary"
-        case region = "region"
         case amount = "amount"
+        case effectiveAt = "effective_at"
+        case createdAt = "created_at"
+        case memo = "memo"
+        case sequence = "sequence"
+        case retryCount = "retry_count"
+        case accountNumber = "account_number"
+        case customerID = "customer_i_d"
+        case isPrimary = "is_primary"
+        case parentID = "parent_i_d"
+        case externalID = "external_i_d"
+        case region = "region"
+        case settlementDate = "settlement_date"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "interest_rate", "branch_code", "settlement_date", "counterparty_i_b_a_n", "external_i_d", "requires_review", "posted_at", "created_at", "is_primary", "region", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "effective_at", "created_at", "memo", "sequence", "retry_count", "account_number", "customer_i_d", "is_primary", "parent_i_d", "external_i_d", "region", "settlement_date", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            String(interestRate),
-            branchCode,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            counterpartyIBAN,
-            externalID,
-            (requiresReview ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(createdAt.timeIntervalSince1970)),
-            (isPrimary ? "Y" : "N"),
-            region,
             MoneyFormatter.format(amount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (memo ?? ""),
+            String(sequence),
+            String(retryCount),
+            accountNumber,
+            customerID,
+            (isPrimary ? "Y" : "N"),
+            (parentID ?? ""),
+            externalID,
+            region,
+            String(Int(settlementDate.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "TreasuryJournalLine \(id) [\(status.rawValue)] \(accountNumber) · \(branchCode) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(counterpartyIBAN)"
+        "TreasuryJournalLine \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "TRE") -> TreasuryJournalLine {
         TreasuryJournalLine(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            interestRate: Double(seed % 101) / 100.0,
-            branchCode: "\(prefix)-2-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            externalID: "\(prefix)-5-\(seed)",
-            requiresReview: seed % 2 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            isPrimary: seed % 2 == 0,
-            region: "\(prefix)-10-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            sequence: Int64(seed &* 15),
+            retryCount: Int64(seed &* 16),
+            accountNumber: "\(prefix)-6-\(seed)",
+            customerID: "\(prefix)-7-\(seed)",
+            isPrimary: seed % 4 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            externalID: "\(prefix)-10-\(seed)",
+            region: "\(prefix)-11-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
             status: TreasuryJournalLineStatus.allCases[seed % TreasuryJournalLineStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: TreasuryJournalLine) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> TreasuryJournalLine {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> TreasuryJournalLine {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> TreasuryJournalLine {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> TreasuryJournalLine {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> TreasuryJournalLine {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> TreasuryJournalLine {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> TreasuryJournalLine {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> TreasuryJournalLine {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> TreasuryJournalLine {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> TreasuryJournalLine {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> TreasuryJournalLine {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> TreasuryJournalLine {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> TreasuryJournalLine {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> TreasuryJournalLine {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withStatus(_ value: TreasuryJournalLineStatus) -> TreasuryJournalLine {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case effectiveAt
+        case createdAt
+        case sequence
+        case retryCount
+        case accountNumber
+        case customerID
+        case externalID
+        case region
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [TreasuryJournalLine], by key: SortKey, ascending: Bool = true) -> [TreasuryJournalLine] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [TreasuryJournalLine]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

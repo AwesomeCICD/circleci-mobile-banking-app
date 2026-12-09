@@ -5,128 +5,352 @@ import BankingCore
 import Fees
 
 public enum RecurringOverdraftPlanStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case queued
-    case failed
+    case submitted
     case draft
+    case inReview
+    case cancelled
+    case approved
+    case reversed
     case expired
-    case onHold
-    case active
-    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .failed, .expired, .archived: return true
+        case .cancelled, .reversed, .expired: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: RecurringOverdraftPlan.
-public struct RecurringOverdraftPlan: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringOverdraftPlan: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var reference: String
-    public var branchCode: String
-    public var parentID: String?
-    public var productCode: String
-    public var closedAt: Date?
-    public var externalID: String
-    public var tags: [String]
+    public var region: String
+    public var customerID: String
+    public var sequence: Int64
     public var counterpartyIBAN: String
-    public var exchangeRate: Double
-    public var merchantCategoryCode: Int64
+    public var amount: Money
+    public var retryCount: Int64
+    public var availableBalance: Money
+    public var channel: String
+    public var effectiveAt: Date
+    public var notes: [String]
+    public var closedAt: Date?
+    public var postedAt: Date?
+    public var productCode: String
     public var status: RecurringOverdraftPlanStatus
 
-    public init(id: String, limitAmount: Money, reference: String, branchCode: String, parentID: String?, productCode: String, closedAt: Date?, externalID: String, tags: [String], counterpartyIBAN: String, exchangeRate: Double, merchantCategoryCode: Int64, status: RecurringOverdraftPlanStatus) {
+    public init(id: String, region: String, customerID: String, sequence: Int64, counterpartyIBAN: String, amount: Money, retryCount: Int64, availableBalance: Money, channel: String, effectiveAt: Date, notes: [String], closedAt: Date?, postedAt: Date?, productCode: String, status: RecurringOverdraftPlanStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.reference = reference
-        self.branchCode = branchCode
-        self.parentID = parentID
-        self.productCode = productCode
-        self.closedAt = closedAt
-        self.externalID = externalID
-        self.tags = tags
+        self.region = region
+        self.customerID = customerID
+        self.sequence = sequence
         self.counterpartyIBAN = counterpartyIBAN
-        self.exchangeRate = exchangeRate
-        self.merchantCategoryCode = merchantCategoryCode
+        self.amount = amount
+        self.retryCount = retryCount
+        self.availableBalance = availableBalance
+        self.channel = channel
+        self.effectiveAt = effectiveAt
+        self.notes = notes
+        self.closedAt = closedAt
+        self.postedAt = postedAt
+        self.productCode = productCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case reference = "reference"
-        case branchCode = "branch_code"
-        case parentID = "parent_i_d"
-        case productCode = "product_code"
-        case closedAt = "closed_at"
-        case externalID = "external_i_d"
-        case tags = "tags"
+        case region = "region"
+        case customerID = "customer_i_d"
+        case sequence = "sequence"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case exchangeRate = "exchange_rate"
-        case merchantCategoryCode = "merchant_category_code"
+        case amount = "amount"
+        case retryCount = "retry_count"
+        case availableBalance = "available_balance"
+        case channel = "channel"
+        case effectiveAt = "effective_at"
+        case notes = "notes"
+        case closedAt = "closed_at"
+        case postedAt = "posted_at"
+        case productCode = "product_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "reference", "branch_code", "parent_i_d", "product_code", "closed_at", "external_i_d", "tags", "counterparty_i_b_a_n", "exchange_rate", "merchant_category_code", "status"]
+    public static let csvHeader: [String] = ["id", "region", "customer_i_d", "sequence", "counterparty_i_b_a_n", "amount", "retry_count", "available_balance", "channel", "effective_at", "notes", "closed_at", "posted_at", "product_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            reference,
-            branchCode,
-            (parentID ?? ""),
-            productCode,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            externalID,
-            tags.joined(separator: "|"),
+            region,
+            customerID,
+            String(sequence),
             counterpartyIBAN,
-            String(exchangeRate),
-            String(merchantCategoryCode),
+            MoneyFormatter.format(amount),
+            String(retryCount),
+            MoneyFormatter.format(availableBalance),
+            channel,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            productCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringOverdraftPlan \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(reference) · \(branchCode) · \(productCode)"
+        "RecurringOverdraftPlan \(id) [\(status.rawValue)] \(region) · \(customerID) · \(String(sequence)) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringOverdraftPlan {
         RecurringOverdraftPlan(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-1-\(seed)",
-            branchCode: "\(prefix)-2-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            productCode: "\(prefix)-4-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            externalID: "\(prefix)-6-\(seed)",
-            tags: ["7", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-8-\(seed)",
-            exchangeRate: Double(seed % 109) / 100.0,
-            merchantCategoryCode: Int64(seed &* 21),
+            region: "\(prefix)-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            sequence: Int64(seed &* 13),
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 16),
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-7-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            notes: ["9", "\(seed)"],
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
+            productCode: "\(prefix)-12-\(seed)",
             status: RecurringOverdraftPlanStatus.allCases[seed % RecurringOverdraftPlanStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringOverdraftPlan) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringOverdraftPlan {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.channel = Redaction.mask(channel)
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringOverdraftPlanStatus) -> RecurringOverdraftPlan {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case customerID
+        case sequence
+        case counterpartyIBAN
+        case amount
+        case retryCount
+        case availableBalance
+        case channel
+        case effectiveAt
+        case productCode
+    }
+
+    public static func sorted(_ records: [RecurringOverdraftPlan], by key: SortKey, ascending: Bool = true) -> [RecurringOverdraftPlan] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringOverdraftPlan]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

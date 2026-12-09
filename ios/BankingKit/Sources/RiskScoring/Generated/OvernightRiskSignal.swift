@@ -24,7 +24,7 @@ public enum OvernightRiskSignalStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// RiskScoring record: OvernightRiskSignal.
-public struct OvernightRiskSignal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightRiskSignal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var isPrimary: Bool
     public var feeAmount: Money
@@ -123,6 +123,179 @@ public struct OvernightRiskSignal: Codable, Hashable, Sendable, Identifiable, Va
             closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
             status: OvernightRiskSignalStatus.allCases[seed % OvernightRiskSignalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightRiskSignal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightRiskSignal {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> OvernightRiskSignal {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> OvernightRiskSignal {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> OvernightRiskSignal {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> OvernightRiskSignal {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> OvernightRiskSignal {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> OvernightRiskSignal {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> OvernightRiskSignal {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> OvernightRiskSignal {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> OvernightRiskSignal {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightRiskSignal {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> OvernightRiskSignal {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightRiskSignalStatus) -> OvernightRiskSignal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case customerID
+        case riskScore
+        case createdAt
+        case region
+        case branchCode
+    }
+
+    public static func sorted(_ records: [OvernightRiskSignal], by key: SortKey, ascending: Bool = true) -> [OvernightRiskSignal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightRiskSignal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

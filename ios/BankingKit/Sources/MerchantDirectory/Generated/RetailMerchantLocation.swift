@@ -22,7 +22,7 @@ public enum RetailMerchantLocationStatus: String, Codable, CaseIterable, Sendabl
 }
 
 /// MerchantDirectory record: RetailMerchantLocation.
-public struct RetailMerchantLocation: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RetailMerchantLocation: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var effectiveAt: Date
     public var limitAmount: Money
@@ -130,6 +130,191 @@ public struct RetailMerchantLocation: Codable, Hashable, Sendable, Identifiable,
             parentID: seed % 3 == 0 ? nil : "note-11-\(seed)",
             status: RetailMerchantLocationStatus.allCases[seed % RetailMerchantLocationStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RetailMerchantLocation) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RetailMerchantLocation {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.reference = Redaction.mask(reference)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RetailMerchantLocation {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RetailMerchantLocation {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RetailMerchantLocation {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RetailMerchantLocation {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RetailMerchantLocation {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RetailMerchantLocation {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RetailMerchantLocation {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RetailMerchantLocation {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RetailMerchantLocation {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RetailMerchantLocation {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RetailMerchantLocation {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RetailMerchantLocation {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: RetailMerchantLocationStatus) -> RetailMerchantLocation {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case limitAmount
+        case reference
+        case sequence
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [RetailMerchantLocation], by key: SortKey, ascending: Bool = true) -> [RetailMerchantLocation] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RetailMerchantLocation]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

@@ -5,115 +5,305 @@ import BankingCore
 import Cards
 
 public enum BranchAcquirerRouteStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case pending
-    case archived
+    case settled
+    case cancelled
     case failed
-    case active
-    case submitted
-    case draft
-    case reversed
+    case queued
+    case archived
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .failed, .reversed: return true
+        case .settled, .cancelled, .failed, .archived: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: BranchAcquirerRoute.
-public struct BranchAcquirerRoute: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BranchAcquirerRoute: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var riskScore: Double
-    public var customerID: String
-    public var approvedBy: String?
-    public var interestRate: Double
-    public var availableBalance: Money
+    public var parentID: String?
+    public var merchantCategoryCode: Int64
+    public var productCode: String
+    public var closedAt: Date?
     public var tags: [String]
-    public var effectiveAt: Date
-    public var reference: String
+    public var externalID: String
+    public var branchCode: String
+    public var customerID: String
+    public var region: String
+    public var availableBalance: Money
+    public var isReconciled: Bool
     public var status: BranchAcquirerRouteStatus
 
-    public init(id: String, limitAmount: Money, riskScore: Double, customerID: String, approvedBy: String?, interestRate: Double, availableBalance: Money, tags: [String], effectiveAt: Date, reference: String, status: BranchAcquirerRouteStatus) {
+    public init(id: String, parentID: String?, merchantCategoryCode: Int64, productCode: String, closedAt: Date?, tags: [String], externalID: String, branchCode: String, customerID: String, region: String, availableBalance: Money, isReconciled: Bool, status: BranchAcquirerRouteStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.riskScore = riskScore
-        self.customerID = customerID
-        self.approvedBy = approvedBy
-        self.interestRate = interestRate
-        self.availableBalance = availableBalance
+        self.parentID = parentID
+        self.merchantCategoryCode = merchantCategoryCode
+        self.productCode = productCode
+        self.closedAt = closedAt
         self.tags = tags
-        self.effectiveAt = effectiveAt
-        self.reference = reference
+        self.externalID = externalID
+        self.branchCode = branchCode
+        self.customerID = customerID
+        self.region = region
+        self.availableBalance = availableBalance
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case riskScore = "risk_score"
-        case customerID = "customer_i_d"
-        case approvedBy = "approved_by"
-        case interestRate = "interest_rate"
-        case availableBalance = "available_balance"
+        case parentID = "parent_i_d"
+        case merchantCategoryCode = "merchant_category_code"
+        case productCode = "product_code"
+        case closedAt = "closed_at"
         case tags = "tags"
-        case effectiveAt = "effective_at"
-        case reference = "reference"
+        case externalID = "external_i_d"
+        case branchCode = "branch_code"
+        case customerID = "customer_i_d"
+        case region = "region"
+        case availableBalance = "available_balance"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "risk_score", "customer_i_d", "approved_by", "interest_rate", "available_balance", "tags", "effective_at", "reference", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "merchant_category_code", "product_code", "closed_at", "tags", "external_i_d", "branch_code", "customer_i_d", "region", "available_balance", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            String(riskScore),
-            customerID,
-            (approvedBy ?? ""),
-            String(interestRate),
-            MoneyFormatter.format(availableBalance),
+            (parentID ?? ""),
+            String(merchantCategoryCode),
+            productCode,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             tags.joined(separator: "|"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            reference,
+            externalID,
+            branchCode,
+            customerID,
+            region,
+            MoneyFormatter.format(availableBalance),
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BranchAcquirerRoute \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(customerID) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "BranchAcquirerRoute \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(productCode) · \(externalID) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "BRA") -> BranchAcquirerRoute {
         BranchAcquirerRoute(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            riskScore: Double(seed % 101) / 100.0,
-            customerID: "\(prefix)-2-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            interestRate: Double(seed % 104) / 100.0,
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            tags: ["6", "\(seed)"],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            reference: "\(prefix)-8-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            merchantCategoryCode: Int64(seed &* 12),
+            productCode: "\(prefix)-2-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            tags: ["4", "\(seed)"],
+            externalID: "\(prefix)-5-\(seed)",
+            branchCode: "\(prefix)-6-\(seed)",
+            customerID: "\(prefix)-7-\(seed)",
+            region: "\(prefix)-8-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            isReconciled: seed % 3 == 0,
             status: BranchAcquirerRouteStatus.allCases[seed % BranchAcquirerRouteStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BranchAcquirerRoute) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BranchAcquirerRoute {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BranchAcquirerRoute {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BranchAcquirerRoute {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BranchAcquirerRoute {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> BranchAcquirerRoute {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> BranchAcquirerRoute {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BranchAcquirerRoute {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> BranchAcquirerRoute {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> BranchAcquirerRoute {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BranchAcquirerRoute {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> BranchAcquirerRoute {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> BranchAcquirerRoute {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: BranchAcquirerRouteStatus) -> BranchAcquirerRoute {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case productCode
+        case externalID
+        case branchCode
+        case customerID
+        case region
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [BranchAcquirerRoute], by key: SortKey, ascending: Bool = true) -> [BranchAcquirerRoute] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BranchAcquirerRoute]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

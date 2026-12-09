@@ -4,118 +4,355 @@ import Foundation
 import BankingCore
 
 public enum BranchNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
-    case queued
+    case expired
+    case submitted
     case settled
-    case reversed
-    case inReview
     case archived
+    case pending
+    case rejected
+    case inReview
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed, .archived: return true
+        case .expired, .settled, .archived, .rejected, .failed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: BranchNotificationSetting.
-public struct BranchNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BranchNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var sequence: Int64
     public var externalID: String
-    public var interestRate: Double
-    public var postedAt: Date?
-    public var closedAt: Date?
-    public var exchangeRate: Double
-    public var counterpartyIBAN: String
-    public var parentID: String?
+    public var memo: String?
     public var feeAmount: Money
-    public var currency: CurrencyCode
+    public var availableBalance: Money
+    public var amount: Money
+    public var effectiveAt: Date
+    public var productCode: String
+    public var closedAt: Date?
+    public var createdAt: Date
     public var limitAmount: Money
+    public var notes: [String]
+    public var branchCode: String
     public var status: BranchNotificationSettingStatus
 
-    public init(id: String, externalID: String, interestRate: Double, postedAt: Date?, closedAt: Date?, exchangeRate: Double, counterpartyIBAN: String, parentID: String?, feeAmount: Money, currency: CurrencyCode, limitAmount: Money, status: BranchNotificationSettingStatus) {
+    public init(id: String, sequence: Int64, externalID: String, memo: String?, feeAmount: Money, availableBalance: Money, amount: Money, effectiveAt: Date, productCode: String, closedAt: Date?, createdAt: Date, limitAmount: Money, notes: [String], branchCode: String, status: BranchNotificationSettingStatus) {
         self.id = id
+        self.sequence = sequence
         self.externalID = externalID
-        self.interestRate = interestRate
-        self.postedAt = postedAt
-        self.closedAt = closedAt
-        self.exchangeRate = exchangeRate
-        self.counterpartyIBAN = counterpartyIBAN
-        self.parentID = parentID
+        self.memo = memo
         self.feeAmount = feeAmount
-        self.currency = currency
+        self.availableBalance = availableBalance
+        self.amount = amount
+        self.effectiveAt = effectiveAt
+        self.productCode = productCode
+        self.closedAt = closedAt
+        self.createdAt = createdAt
         self.limitAmount = limitAmount
+        self.notes = notes
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case sequence = "sequence"
         case externalID = "external_i_d"
-        case interestRate = "interest_rate"
-        case postedAt = "posted_at"
-        case closedAt = "closed_at"
-        case exchangeRate = "exchange_rate"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case parentID = "parent_i_d"
+        case memo = "memo"
         case feeAmount = "fee_amount"
-        case currency = "currency"
+        case availableBalance = "available_balance"
+        case amount = "amount"
+        case effectiveAt = "effective_at"
+        case productCode = "product_code"
+        case closedAt = "closed_at"
+        case createdAt = "created_at"
         case limitAmount = "limit_amount"
+        case notes = "notes"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "interest_rate", "posted_at", "closed_at", "exchange_rate", "counterparty_i_b_a_n", "parent_i_d", "fee_amount", "currency", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "sequence", "external_i_d", "memo", "fee_amount", "available_balance", "amount", "effective_at", "product_code", "closed_at", "created_at", "limit_amount", "notes", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(sequence),
             externalID,
-            String(interestRate),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(exchangeRate),
-            counterpartyIBAN,
-            (parentID ?? ""),
+            (memo ?? ""),
             MoneyFormatter.format(feeAmount),
-            currency.rawValue,
+            MoneyFormatter.format(availableBalance),
+            MoneyFormatter.format(amount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            productCode,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(createdAt.timeIntervalSince1970)),
             MoneyFormatter.format(limitAmount),
+            notes.joined(separator: "|"),
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BranchNotificationSetting \(id) [\(status.rawValue)] \(externalID) · \(counterpartyIBAN) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(limitAmount))"
+        "BranchNotificationSetting \(id) [\(status.rawValue)] \(String(sequence)) · \(externalID) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "BRA") -> BranchNotificationSetting {
         BranchNotificationSetting(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            interestRate: Double(seed % 101) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            exchangeRate: Double(seed % 104) / 100.0,
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 11),
+            externalID: "\(prefix)-1-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            productCode: "\(prefix)-7-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            notes: ["11", "\(seed)"],
+            branchCode: "\(prefix)-12-\(seed)",
             status: BranchNotificationSettingStatus.allCases[seed % BranchNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BranchNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BranchNotificationSetting {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BranchNotificationSetting {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BranchNotificationSetting {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BranchNotificationSetting {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BranchNotificationSetting {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> BranchNotificationSetting {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BranchNotificationSetting {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BranchNotificationSetting {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BranchNotificationSetting {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> BranchNotificationSetting {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BranchNotificationSetting {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BranchNotificationSetting {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BranchNotificationSetting {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> BranchNotificationSetting {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: BranchNotificationSettingStatus) -> BranchNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case externalID
+        case feeAmount
+        case availableBalance
+        case amount
+        case effectiveAt
+        case productCode
+        case createdAt
+        case limitAmount
+        case branchCode
+    }
+
+    public static func sorted(_ records: [BranchNotificationSetting], by key: SortKey, ascending: Bool = true) -> [BranchNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BranchNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

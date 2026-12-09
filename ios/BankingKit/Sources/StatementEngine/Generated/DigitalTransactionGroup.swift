@@ -5,124 +5,305 @@ import BankingCore
 import AccountLedger
 
 public enum DigitalTransactionGroupStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case archived
-    case cancelled
-    case inReview
-    case approved
     case settled
+    case failed
+    case submitted
+    case inReview
+    case reversed
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled, .settled: return true
+        case .settled, .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: DigitalTransactionGroup.
-public struct DigitalTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var accountNumber: String
+    public var closedAt: Date?
+    public var notes: [String]
     public var externalID: String
-    public var postedAt: Date?
-    public var isReconciled: Bool
-    public var availableBalance: Money
-    public var sequence: Int64
-    public var isPrimary: Bool
     public var parentID: String?
-    public var feeAmount: Money
-    public var amount: Money
+    public var tags: [String]
+    public var interestRate: Double
+    public var productCode: String
+    public var retryCount: Int64
+    public var effectiveAt: Date
+    public var accountNumber: String
+    public var reference: String
     public var status: DigitalTransactionGroupStatus
 
-    public init(id: String, exchangeRate: Double, accountNumber: String, externalID: String, postedAt: Date?, isReconciled: Bool, availableBalance: Money, sequence: Int64, isPrimary: Bool, parentID: String?, feeAmount: Money, amount: Money, status: DigitalTransactionGroupStatus) {
+    public init(id: String, closedAt: Date?, notes: [String], externalID: String, parentID: String?, tags: [String], interestRate: Double, productCode: String, retryCount: Int64, effectiveAt: Date, accountNumber: String, reference: String, status: DigitalTransactionGroupStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.accountNumber = accountNumber
+        self.closedAt = closedAt
+        self.notes = notes
         self.externalID = externalID
-        self.postedAt = postedAt
-        self.isReconciled = isReconciled
-        self.availableBalance = availableBalance
-        self.sequence = sequence
-        self.isPrimary = isPrimary
         self.parentID = parentID
-        self.feeAmount = feeAmount
-        self.amount = amount
+        self.tags = tags
+        self.interestRate = interestRate
+        self.productCode = productCode
+        self.retryCount = retryCount
+        self.effectiveAt = effectiveAt
+        self.accountNumber = accountNumber
+        self.reference = reference
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case accountNumber = "account_number"
+        case closedAt = "closed_at"
+        case notes = "notes"
         case externalID = "external_i_d"
-        case postedAt = "posted_at"
-        case isReconciled = "is_reconciled"
-        case availableBalance = "available_balance"
-        case sequence = "sequence"
-        case isPrimary = "is_primary"
         case parentID = "parent_i_d"
-        case feeAmount = "fee_amount"
-        case amount = "amount"
+        case tags = "tags"
+        case interestRate = "interest_rate"
+        case productCode = "product_code"
+        case retryCount = "retry_count"
+        case effectiveAt = "effective_at"
+        case accountNumber = "account_number"
+        case reference = "reference"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "account_number", "external_i_d", "posted_at", "is_reconciled", "available_balance", "sequence", "is_primary", "parent_i_d", "fee_amount", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "notes", "external_i_d", "parent_i_d", "tags", "interest_rate", "product_code", "retry_count", "effective_at", "account_number", "reference", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            accountNumber,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            notes.joined(separator: "|"),
             externalID,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(availableBalance),
-            String(sequence),
-            (isPrimary ? "Y" : "N"),
             (parentID ?? ""),
-            MoneyFormatter.format(feeAmount),
-            MoneyFormatter.format(amount),
+            tags.joined(separator: "|"),
+            String(interestRate),
+            productCode,
+            String(retryCount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            accountNumber,
+            reference,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalTransactionGroup \(id) [\(status.rawValue)] \(accountNumber) · \(externalID) · \(MoneyFormatter.format(availableBalance)) · \(String(sequence))"
+        "DigitalTransactionGroup \(id) [\(status.rawValue)] \(externalID) · \(productCode) · \(String(retryCount)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalTransactionGroup {
         DigitalTransactionGroup(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            accountNumber: "\(prefix)-1-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            notes: ["1", "\(seed)"],
             externalID: "\(prefix)-2-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            isReconciled: seed % 3 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 17),
-            isPrimary: seed % 3 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            tags: ["4", "\(seed)"],
+            interestRate: Double(seed % 105) / 100.0,
+            productCode: "\(prefix)-6-\(seed)",
+            retryCount: Int64(seed &* 18),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            accountNumber: "\(prefix)-9-\(seed)",
+            reference: "\(prefix)-10-\(seed)",
             status: DigitalTransactionGroupStatus.allCases[seed % DigitalTransactionGroupStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalTransactionGroup) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalTransactionGroup {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.externalID = Redaction.mask(externalID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DigitalTransactionGroup {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DigitalTransactionGroup {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DigitalTransactionGroup {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DigitalTransactionGroup {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DigitalTransactionGroup {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DigitalTransactionGroup {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DigitalTransactionGroup {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DigitalTransactionGroup {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DigitalTransactionGroup {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DigitalTransactionGroup {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DigitalTransactionGroup {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalTransactionGroupStatus) -> DigitalTransactionGroup {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case interestRate
+        case productCode
+        case retryCount
+        case effectiveAt
+        case accountNumber
+        case reference
+    }
+
+    public static func sorted(_ records: [DigitalTransactionGroup], by key: SortKey, ascending: Bool = true) -> [DigitalTransactionGroup] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalTransactionGroup]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

@@ -22,7 +22,7 @@ public enum BatchRiskSignalStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// RiskScoring record: BatchRiskSignal.
-public struct BatchRiskSignal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchRiskSignal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var availableBalance: Money
     public var merchantCategoryCode: Int64
@@ -135,6 +135,217 @@ public struct BatchRiskSignal: Codable, Hashable, Sendable, Identifiable, Valida
             accountNumber: "\(prefix)-12-\(seed)",
             status: BatchRiskSignalStatus.allCases[seed % BatchRiskSignalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchRiskSignal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchRiskSignal {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.notes = Redaction.mask(notes)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> BatchRiskSignal {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchRiskSignal {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BatchRiskSignal {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BatchRiskSignal {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BatchRiskSignal {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchRiskSignal {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BatchRiskSignal {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> BatchRiskSignal {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BatchRiskSignal {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BatchRiskSignal {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BatchRiskSignal {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> BatchRiskSignal {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BatchRiskSignal {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchRiskSignalStatus) -> BatchRiskSignal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case merchantCategoryCode
+        case productCode
+        case sequence
+        case externalID
+        case riskScore
+        case createdAt
+        case customerID
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [BatchRiskSignal], by key: SortKey, ascending: Bool = true) -> [BatchRiskSignal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [BatchRiskSignal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

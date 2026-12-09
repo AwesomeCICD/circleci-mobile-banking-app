@@ -19,7 +19,7 @@ public enum CrossBorderMerchantLocationStatus: String, Codable, CaseIterable, Se
 }
 
 /// MerchantDirectory record: CrossBorderMerchantLocation.
-public struct CrossBorderMerchantLocation: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderMerchantLocation: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var approvedBy: String?
     public var productCode: String
@@ -126,6 +126,182 @@ public struct CrossBorderMerchantLocation: Codable, Hashable, Sendable, Identifi
             memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
             status: CrossBorderMerchantLocationStatus.allCases[seed % CrossBorderMerchantLocationStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderMerchantLocation) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderMerchantLocationStatus) -> CrossBorderMerchantLocation {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case merchantCategoryCode
+        case externalID
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [CrossBorderMerchantLocation], by key: SortKey, ascending: Bool = true) -> [CrossBorderMerchantLocation] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderMerchantLocation]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

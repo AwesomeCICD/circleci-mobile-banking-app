@@ -4,127 +4,268 @@ import Foundation
 import BankingCore
 
 public enum SweepHouseholdMemberStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case rejected
-    case active
     case failed
+    case submitted
+    case pending
+    case settled
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed: return true
+        case .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: SweepHouseholdMember.
-public struct SweepHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var closedAt: Date?
-    public var riskScore: Double
-    public var isPrimary: Bool
-    public var createdAt: Date
-    public var memo: String?
-    public var channel: String
+    public var retryCount: Int64
+    public var requiresReview: Bool
     public var productCode: String
-    public var approvedBy: String?
-    public var feeAmount: Money
+    public var currency: CurrencyCode
+    public var exchangeRate: Double
     public var settlementDate: Date
-    public var notes: [String]
-    public var parentID: String?
+    public var closedAt: Date?
+    public var amount: Money
+    public var accountNumber: String
     public var status: SweepHouseholdMemberStatus
 
-    public init(id: String, closedAt: Date?, riskScore: Double, isPrimary: Bool, createdAt: Date, memo: String?, channel: String, productCode: String, approvedBy: String?, feeAmount: Money, settlementDate: Date, notes: [String], parentID: String?, status: SweepHouseholdMemberStatus) {
+    public init(id: String, retryCount: Int64, requiresReview: Bool, productCode: String, currency: CurrencyCode, exchangeRate: Double, settlementDate: Date, closedAt: Date?, amount: Money, accountNumber: String, status: SweepHouseholdMemberStatus) {
         self.id = id
-        self.closedAt = closedAt
-        self.riskScore = riskScore
-        self.isPrimary = isPrimary
-        self.createdAt = createdAt
-        self.memo = memo
-        self.channel = channel
+        self.retryCount = retryCount
+        self.requiresReview = requiresReview
         self.productCode = productCode
-        self.approvedBy = approvedBy
-        self.feeAmount = feeAmount
+        self.currency = currency
+        self.exchangeRate = exchangeRate
         self.settlementDate = settlementDate
-        self.notes = notes
-        self.parentID = parentID
+        self.closedAt = closedAt
+        self.amount = amount
+        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case closedAt = "closed_at"
-        case riskScore = "risk_score"
-        case isPrimary = "is_primary"
-        case createdAt = "created_at"
-        case memo = "memo"
-        case channel = "channel"
+        case retryCount = "retry_count"
+        case requiresReview = "requires_review"
         case productCode = "product_code"
-        case approvedBy = "approved_by"
-        case feeAmount = "fee_amount"
+        case currency = "currency"
+        case exchangeRate = "exchange_rate"
         case settlementDate = "settlement_date"
-        case notes = "notes"
-        case parentID = "parent_i_d"
+        case closedAt = "closed_at"
+        case amount = "amount"
+        case accountNumber = "account_number"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "risk_score", "is_primary", "created_at", "memo", "channel", "product_code", "approved_by", "fee_amount", "settlement_date", "notes", "parent_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "requires_review", "product_code", "currency", "exchange_rate", "settlement_date", "closed_at", "amount", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(riskScore),
-            (isPrimary ? "Y" : "N"),
-            String(Int(createdAt.timeIntervalSince1970)),
-            (memo ?? ""),
-            channel,
+            String(retryCount),
+            (requiresReview ? "Y" : "N"),
             productCode,
-            (approvedBy ?? ""),
-            MoneyFormatter.format(feeAmount),
+            currency.rawValue,
+            String(exchangeRate),
             String(Int(settlementDate.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
-            (parentID ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(amount),
+            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepHouseholdMember \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(channel) · \(productCode) · \(MoneyFormatter.format(feeAmount))"
+        "SweepHouseholdMember \(id) [\(status.rawValue)] \(String(retryCount)) · \(productCode) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepHouseholdMember {
         SweepHouseholdMember(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            riskScore: Double(seed % 101) / 100.0,
-            isPrimary: seed % 4 == 0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            channel: "\(prefix)-5-\(seed)",
-            productCode: "\(prefix)-6-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            notes: ["10", "\(seed)"],
-            parentID: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            retryCount: Int64(seed &* 11),
+            requiresReview: seed % 3 == 0,
+            productCode: "\(prefix)-2-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            exchangeRate: Double(seed % 104) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-8-\(seed)",
             status: SweepHouseholdMemberStatus.allCases[seed % SweepHouseholdMemberStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepHouseholdMember) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepHouseholdMember {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> SweepHouseholdMember {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> SweepHouseholdMember {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> SweepHouseholdMember {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> SweepHouseholdMember {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> SweepHouseholdMember {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> SweepHouseholdMember {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> SweepHouseholdMember {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> SweepHouseholdMember {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> SweepHouseholdMember {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepHouseholdMemberStatus) -> SweepHouseholdMember {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case productCode
+        case exchangeRate
+        case settlementDate
+        case amount
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [SweepHouseholdMember], by key: SortKey, ascending: Bool = true) -> [SweepHouseholdMember] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [SweepHouseholdMember]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

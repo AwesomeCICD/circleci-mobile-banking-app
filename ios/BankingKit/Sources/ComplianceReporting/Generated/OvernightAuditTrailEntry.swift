@@ -6,121 +6,370 @@ import IBAN
 import AccountLedger
 
 public enum OvernightAuditTrailEntryStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case reversed
     case active
-    case submitted
-    case expired
     case approved
-    case draft
-    case rejected
+    case submitted
+    case pending
+    case queued
+    case archived
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .expired, .rejected: return true
+        case .archived, .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: OvernightAuditTrailEntry.
-public struct OvernightAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var interestRate: Double
     public var customerID: String
-    public var sequence: Int64
-    public var counterpartyIBAN: String
+    public var approvedBy: String?
+    public var requiresReview: Bool
     public var reference: String
-    public var parentID: String?
+    public var closedAt: Date?
+    public var limitAmount: Money
     public var currency: CurrencyCode
+    public var productCode: String
+    public var retryCount: Int64
+    public var tags: [String]
     public var memo: String?
-    public var accountNumber: String
+    public var isReconciled: Bool
+    public var region: String
+    public var sequence: Int64
+    public var createdAt: Date
     public var status: OvernightAuditTrailEntryStatus
 
-    public init(id: String, externalID: String, interestRate: Double, customerID: String, sequence: Int64, counterpartyIBAN: String, reference: String, parentID: String?, currency: CurrencyCode, memo: String?, accountNumber: String, status: OvernightAuditTrailEntryStatus) {
+    public init(id: String, customerID: String, approvedBy: String?, requiresReview: Bool, reference: String, closedAt: Date?, limitAmount: Money, currency: CurrencyCode, productCode: String, retryCount: Int64, tags: [String], memo: String?, isReconciled: Bool, region: String, sequence: Int64, createdAt: Date, status: OvernightAuditTrailEntryStatus) {
         self.id = id
-        self.externalID = externalID
-        self.interestRate = interestRate
         self.customerID = customerID
-        self.sequence = sequence
-        self.counterpartyIBAN = counterpartyIBAN
+        self.approvedBy = approvedBy
+        self.requiresReview = requiresReview
         self.reference = reference
-        self.parentID = parentID
+        self.closedAt = closedAt
+        self.limitAmount = limitAmount
         self.currency = currency
+        self.productCode = productCode
+        self.retryCount = retryCount
+        self.tags = tags
         self.memo = memo
-        self.accountNumber = accountNumber
+        self.isReconciled = isReconciled
+        self.region = region
+        self.sequence = sequence
+        self.createdAt = createdAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case interestRate = "interest_rate"
         case customerID = "customer_i_d"
-        case sequence = "sequence"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case approvedBy = "approved_by"
+        case requiresReview = "requires_review"
         case reference = "reference"
-        case parentID = "parent_i_d"
+        case closedAt = "closed_at"
+        case limitAmount = "limit_amount"
         case currency = "currency"
+        case productCode = "product_code"
+        case retryCount = "retry_count"
+        case tags = "tags"
         case memo = "memo"
-        case accountNumber = "account_number"
+        case isReconciled = "is_reconciled"
+        case region = "region"
+        case sequence = "sequence"
+        case createdAt = "created_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "interest_rate", "customer_i_d", "sequence", "counterparty_i_b_a_n", "reference", "parent_i_d", "currency", "memo", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "approved_by", "requires_review", "reference", "closed_at", "limit_amount", "currency", "product_code", "retry_count", "tags", "memo", "is_reconciled", "region", "sequence", "created_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            String(interestRate),
             customerID,
-            String(sequence),
-            counterpartyIBAN,
+            (approvedBy ?? ""),
+            (requiresReview ? "Y" : "N"),
             reference,
-            (parentID ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(limitAmount),
             currency.rawValue,
+            productCode,
+            String(retryCount),
+            tags.joined(separator: "|"),
             (memo ?? ""),
-            accountNumber,
+            (isReconciled ? "Y" : "N"),
+            region,
+            String(sequence),
+            String(Int(createdAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightAuditTrailEntry \(id) [\(status.rawValue)] \(externalID) · \(customerID) · \(String(sequence)) · \(counterpartyIBAN)"
+        "OvernightAuditTrailEntry \(id) [\(status.rawValue)] \(customerID) · \(reference) · \(MoneyFormatter.format(limitAmount)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightAuditTrailEntry {
         OvernightAuditTrailEntry(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            interestRate: Double(seed % 101) / 100.0,
-            customerID: "\(prefix)-2-\(seed)",
-            sequence: Int64(seed &* 14),
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            reference: "\(prefix)-5-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            customerID: "\(prefix)-0-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            requiresReview: seed % 4 == 0,
+            reference: "\(prefix)-3-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            accountNumber: "\(prefix)-9-\(seed)",
+            productCode: "\(prefix)-7-\(seed)",
+            retryCount: Int64(seed &* 19),
+            tags: ["9", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            isReconciled: seed % 4 == 0,
+            region: "\(prefix)-12-\(seed)",
+            sequence: Int64(seed &* 24),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 74)),
             status: OvernightAuditTrailEntryStatus.allCases[seed % OvernightAuditTrailEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightAuditTrailEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.reference = Redaction.mask(reference)
+        copy.productCode = Redaction.mask(productCode)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightAuditTrailEntryStatus) -> OvernightAuditTrailEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case reference
+        case limitAmount
+        case productCode
+        case retryCount
+        case region
+        case sequence
+        case createdAt
+    }
+
+    public static func sorted(_ records: [OvernightAuditTrailEntry], by key: SortKey, ascending: Bool = true) -> [OvernightAuditTrailEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightAuditTrailEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

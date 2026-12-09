@@ -19,7 +19,7 @@ public enum StudentLedgerEntryStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// AccountLedger record: StudentLedgerEntry.
-public struct StudentLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct StudentLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var counterpartyIBAN: String
     public var channel: String
@@ -144,6 +144,242 @@ public struct StudentLedgerEntry: Codable, Hashable, Sendable, Identifiable, Val
             exchangeRate: Double(seed % 114) / 100.0,
             status: StudentLedgerEntryStatus.allCases[seed % StudentLedgerEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: StudentLedgerEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> StudentLedgerEntry {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> StudentLedgerEntry {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> StudentLedgerEntry {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> StudentLedgerEntry {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> StudentLedgerEntry {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> StudentLedgerEntry {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> StudentLedgerEntry {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> StudentLedgerEntry {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> StudentLedgerEntry {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> StudentLedgerEntry {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> StudentLedgerEntry {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> StudentLedgerEntry {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> StudentLedgerEntry {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> StudentLedgerEntry {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> StudentLedgerEntry {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> StudentLedgerEntry {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: StudentLedgerEntryStatus) -> StudentLedgerEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case channel
+        case customerID
+        case amount
+        case retryCount
+        case merchantCategoryCode
+        case externalID
+        case effectiveAt
+        case feeAmount
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [StudentLedgerEntry], by key: SortKey, ascending: Bool = true) -> [StudentLedgerEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [StudentLedgerEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

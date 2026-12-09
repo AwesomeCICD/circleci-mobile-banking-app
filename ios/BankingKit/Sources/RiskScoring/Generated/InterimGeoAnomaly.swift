@@ -6,70 +6,65 @@ import Cards
 import Limits
 
 public enum InterimGeoAnomalyStatus: String, Codable, CaseIterable, Sendable {
-    case failed
-    case queued
-    case pending
-    case draft
-    case expired
-    case submitted
     case active
+    case inReview
+    case settled
+    case failed
+    case approved
+    case draft
+    case rejected
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .expired: return true
+        case .settled, .failed, .rejected, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: InterimGeoAnomaly.
-public struct InterimGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InterimGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var currency: CurrencyCode
     public var region: String
-    public var feeAmount: Money
-    public var postedAt: Date?
-    public var tags: [String]
-    public var isReconciled: Bool
-    public var channel: String
-    public var approvedBy: String?
-    public var limitAmount: Money
+    public var reference: String
+    public var retryCount: Int64
     public var settlementDate: Date
-    public var sequence: Int64
+    public var availableBalance: Money
     public var merchantCategoryCode: Int64
-    public var amount: Money
+    public var exchangeRate: Double
+    public var sequence: Int64
+    public var notes: [String]
     public var status: InterimGeoAnomalyStatus
 
-    public init(id: String, region: String, feeAmount: Money, postedAt: Date?, tags: [String], isReconciled: Bool, channel: String, approvedBy: String?, limitAmount: Money, settlementDate: Date, sequence: Int64, merchantCategoryCode: Int64, amount: Money, status: InterimGeoAnomalyStatus) {
+    public init(id: String, currency: CurrencyCode, region: String, reference: String, retryCount: Int64, settlementDate: Date, availableBalance: Money, merchantCategoryCode: Int64, exchangeRate: Double, sequence: Int64, notes: [String], status: InterimGeoAnomalyStatus) {
         self.id = id
+        self.currency = currency
         self.region = region
-        self.feeAmount = feeAmount
-        self.postedAt = postedAt
-        self.tags = tags
-        self.isReconciled = isReconciled
-        self.channel = channel
-        self.approvedBy = approvedBy
-        self.limitAmount = limitAmount
+        self.reference = reference
+        self.retryCount = retryCount
         self.settlementDate = settlementDate
-        self.sequence = sequence
+        self.availableBalance = availableBalance
         self.merchantCategoryCode = merchantCategoryCode
-        self.amount = amount
+        self.exchangeRate = exchangeRate
+        self.sequence = sequence
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case currency = "currency"
         case region = "region"
-        case feeAmount = "fee_amount"
-        case postedAt = "posted_at"
-        case tags = "tags"
-        case isReconciled = "is_reconciled"
-        case channel = "channel"
-        case approvedBy = "approved_by"
-        case limitAmount = "limit_amount"
+        case reference = "reference"
+        case retryCount = "retry_count"
         case settlementDate = "settlement_date"
-        case sequence = "sequence"
+        case availableBalance = "available_balance"
         case merchantCategoryCode = "merchant_category_code"
-        case amount = "amount"
+        case exchangeRate = "exchange_rate"
+        case sequence = "sequence"
+        case notes = "notes"
         case status = "status"
     }
 
@@ -77,60 +72,236 @@ public struct InterimGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Vali
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "fee_amount", "posted_at", "tags", "is_reconciled", "channel", "approved_by", "limit_amount", "settlement_date", "sequence", "merchant_category_code", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "region", "reference", "retry_count", "settlement_date", "available_balance", "merchant_category_code", "exchange_rate", "sequence", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            currency.rawValue,
             region,
-            MoneyFormatter.format(feeAmount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            tags.joined(separator: "|"),
-            (isReconciled ? "Y" : "N"),
-            channel,
-            (approvedBy ?? ""),
-            MoneyFormatter.format(limitAmount),
+            reference,
+            String(retryCount),
             String(Int(settlementDate.timeIntervalSince1970)),
-            String(sequence),
+            MoneyFormatter.format(availableBalance),
             String(merchantCategoryCode),
-            MoneyFormatter.format(amount),
+            String(exchangeRate),
+            String(sequence),
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InterimGeoAnomaly \(id) [\(status.rawValue)] \(region) · \(MoneyFormatter.format(feeAmount)) · \(channel) · \(MoneyFormatter.format(limitAmount))"
+        "InterimGeoAnomaly \(id) [\(status.rawValue)] \(region) · \(reference) · \(String(retryCount)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "INT") -> InterimGeoAnomaly {
         InterimGeoAnomaly(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            tags: ["3", "\(seed)"],
-            isReconciled: seed % 3 == 0,
-            channel: "\(prefix)-5-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            sequence: Int64(seed &* 20),
-            merchantCategoryCode: Int64(seed &* 21),
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            region: "\(prefix)-1-\(seed)",
+            reference: "\(prefix)-2-\(seed)",
+            retryCount: Int64(seed &* 14),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 17),
+            exchangeRate: Double(seed % 107) / 100.0,
+            sequence: Int64(seed &* 19),
+            notes: ["9", "\(seed)"],
             status: InterimGeoAnomalyStatus.allCases[seed % InterimGeoAnomalyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InterimGeoAnomaly) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InterimGeoAnomaly {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.reference = Redaction.mask(reference)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InterimGeoAnomaly {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> InterimGeoAnomaly {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InterimGeoAnomaly {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InterimGeoAnomaly {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InterimGeoAnomaly {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> InterimGeoAnomaly {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InterimGeoAnomaly {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InterimGeoAnomaly {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> InterimGeoAnomaly {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> InterimGeoAnomaly {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: InterimGeoAnomalyStatus) -> InterimGeoAnomaly {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case reference
+        case retryCount
+        case settlementDate
+        case availableBalance
+        case merchantCategoryCode
+        case exchangeRate
+        case sequence
+    }
+
+    public static func sorted(_ records: [InterimGeoAnomaly], by key: SortKey, ascending: Bool = true) -> [InterimGeoAnomaly] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InterimGeoAnomaly]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

@@ -5,124 +5,314 @@ import BankingCore
 import AccountLedger
 
 public enum DeferredStatementSummaryStatus: String, Codable, CaseIterable, Sendable {
-    case pending
+    case draft
     case approved
+    case archived
+    case settled
     case submitted
-    case rejected
-    case onHold
-    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected: return true
+        case .archived, .settled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: DeferredStatementSummary.
-public struct DeferredStatementSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredStatementSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var feeAmount: Money
-    public var availableBalance: Money
-    public var counterpartyIBAN: String
-    public var isPrimary: Bool
-    public var settlementDate: Date
-    public var amount: Money
-    public var retryCount: Int64
-    public var memo: String?
+    public var merchantCategoryCode: Int64
     public var limitAmount: Money
+    public var settlementDate: Date
+    public var accountNumber: String
+    public var productCode: String
+    public var retryCount: Int64
+    public var postedAt: Date?
+    public var counterpartyIBAN: String
     public var exchangeRate: Double
-    public var branchCode: String
+    public var effectiveAt: Date
+    public var notes: [String]
     public var status: DeferredStatementSummaryStatus
 
-    public init(id: String, feeAmount: Money, availableBalance: Money, counterpartyIBAN: String, isPrimary: Bool, settlementDate: Date, amount: Money, retryCount: Int64, memo: String?, limitAmount: Money, exchangeRate: Double, branchCode: String, status: DeferredStatementSummaryStatus) {
+    public init(id: String, merchantCategoryCode: Int64, limitAmount: Money, settlementDate: Date, accountNumber: String, productCode: String, retryCount: Int64, postedAt: Date?, counterpartyIBAN: String, exchangeRate: Double, effectiveAt: Date, notes: [String], status: DeferredStatementSummaryStatus) {
         self.id = id
-        self.feeAmount = feeAmount
-        self.availableBalance = availableBalance
-        self.counterpartyIBAN = counterpartyIBAN
-        self.isPrimary = isPrimary
-        self.settlementDate = settlementDate
-        self.amount = amount
-        self.retryCount = retryCount
-        self.memo = memo
+        self.merchantCategoryCode = merchantCategoryCode
         self.limitAmount = limitAmount
+        self.settlementDate = settlementDate
+        self.accountNumber = accountNumber
+        self.productCode = productCode
+        self.retryCount = retryCount
+        self.postedAt = postedAt
+        self.counterpartyIBAN = counterpartyIBAN
         self.exchangeRate = exchangeRate
-        self.branchCode = branchCode
+        self.effectiveAt = effectiveAt
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case feeAmount = "fee_amount"
-        case availableBalance = "available_balance"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case isPrimary = "is_primary"
-        case settlementDate = "settlement_date"
-        case amount = "amount"
-        case retryCount = "retry_count"
-        case memo = "memo"
+        case merchantCategoryCode = "merchant_category_code"
         case limitAmount = "limit_amount"
+        case settlementDate = "settlement_date"
+        case accountNumber = "account_number"
+        case productCode = "product_code"
+        case retryCount = "retry_count"
+        case postedAt = "posted_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case exchangeRate = "exchange_rate"
-        case branchCode = "branch_code"
+        case effectiveAt = "effective_at"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "fee_amount", "available_balance", "counterparty_i_b_a_n", "is_primary", "settlement_date", "amount", "retry_count", "memo", "limit_amount", "exchange_rate", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "merchant_category_code", "limit_amount", "settlement_date", "account_number", "product_code", "retry_count", "posted_at", "counterparty_i_b_a_n", "exchange_rate", "effective_at", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(feeAmount),
-            MoneyFormatter.format(availableBalance),
-            counterpartyIBAN,
-            (isPrimary ? "Y" : "N"),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
-            String(retryCount),
-            (memo ?? ""),
+            String(merchantCategoryCode),
             MoneyFormatter.format(limitAmount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            accountNumber,
+            productCode,
+            String(retryCount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            counterpartyIBAN,
             String(exchangeRate),
-            branchCode,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredStatementSummary \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(availableBalance)) · \(counterpartyIBAN) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "DeferredStatementSummary \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredStatementSummary {
         DeferredStatementSummary(
             id: "\(prefix)-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            isPrimary: seed % 2 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 17),
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 109) / 100.0,
-            branchCode: "\(prefix)-10-\(seed)",
+            merchantCategoryCode: Int64(seed &* 11),
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            accountNumber: "\(prefix)-3-\(seed)",
+            productCode: "\(prefix)-4-\(seed)",
+            retryCount: Int64(seed &* 16),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            counterpartyIBAN: "\(prefix)-7-\(seed)",
+            exchangeRate: Double(seed % 108) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            notes: ["10", "\(seed)"],
             status: DeferredStatementSummaryStatus.allCases[seed % DeferredStatementSummaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredStatementSummary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredStatementSummary {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.productCode = Redaction.mask(productCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DeferredStatementSummary {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DeferredStatementSummary {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DeferredStatementSummary {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DeferredStatementSummary {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DeferredStatementSummary {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DeferredStatementSummary {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DeferredStatementSummary {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DeferredStatementSummary {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DeferredStatementSummary {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredStatementSummary {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DeferredStatementSummary {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredStatementSummaryStatus) -> DeferredStatementSummary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case limitAmount
+        case settlementDate
+        case accountNumber
+        case productCode
+        case retryCount
+        case counterpartyIBAN
+        case exchangeRate
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [DeferredStatementSummary], by key: SortKey, ascending: Bool = true) -> [DeferredStatementSummary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredStatementSummary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

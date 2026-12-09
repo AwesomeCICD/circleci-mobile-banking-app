@@ -4,113 +4,326 @@ import Foundation
 import BankingCore
 
 public enum BatchHouseholdMemberStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case approved
-    case settled
+    case reversed
+    case cancelled
     case onHold
-    case inReview
-    case rejected
+    case failed
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .settled, .rejected: return true
+        case .reversed, .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: BatchHouseholdMember.
-public struct BatchHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var customerID: String
-    public var approvedBy: String?
     public var limitAmount: Money
+    public var isReconciled: Bool
+    public var effectiveAt: Date
+    public var region: String
     public var requiresReview: Bool
-    public var reference: String
-    public var closedAt: Date?
-    public var availableBalance: Money
-    public var externalID: String
-    public var memo: String?
+    public var retryCount: Int64
+    public var channel: String
+    public var approvedBy: String?
+    public var merchantCategoryCode: Int64
+    public var notes: [String]
+    public var feeAmount: Money
+    public var productCode: String
     public var status: BatchHouseholdMemberStatus
 
-    public init(id: String, customerID: String, approvedBy: String?, limitAmount: Money, requiresReview: Bool, reference: String, closedAt: Date?, availableBalance: Money, externalID: String, memo: String?, status: BatchHouseholdMemberStatus) {
+    public init(id: String, limitAmount: Money, isReconciled: Bool, effectiveAt: Date, region: String, requiresReview: Bool, retryCount: Int64, channel: String, approvedBy: String?, merchantCategoryCode: Int64, notes: [String], feeAmount: Money, productCode: String, status: BatchHouseholdMemberStatus) {
         self.id = id
-        self.customerID = customerID
-        self.approvedBy = approvedBy
         self.limitAmount = limitAmount
+        self.isReconciled = isReconciled
+        self.effectiveAt = effectiveAt
+        self.region = region
         self.requiresReview = requiresReview
-        self.reference = reference
-        self.closedAt = closedAt
-        self.availableBalance = availableBalance
-        self.externalID = externalID
-        self.memo = memo
+        self.retryCount = retryCount
+        self.channel = channel
+        self.approvedBy = approvedBy
+        self.merchantCategoryCode = merchantCategoryCode
+        self.notes = notes
+        self.feeAmount = feeAmount
+        self.productCode = productCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case customerID = "customer_i_d"
-        case approvedBy = "approved_by"
         case limitAmount = "limit_amount"
+        case isReconciled = "is_reconciled"
+        case effectiveAt = "effective_at"
+        case region = "region"
         case requiresReview = "requires_review"
-        case reference = "reference"
-        case closedAt = "closed_at"
-        case availableBalance = "available_balance"
-        case externalID = "external_i_d"
-        case memo = "memo"
+        case retryCount = "retry_count"
+        case channel = "channel"
+        case approvedBy = "approved_by"
+        case merchantCategoryCode = "merchant_category_code"
+        case notes = "notes"
+        case feeAmount = "fee_amount"
+        case productCode = "product_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "approved_by", "limit_amount", "requires_review", "reference", "closed_at", "available_balance", "external_i_d", "memo", "status"]
+    public static let csvHeader: [String] = ["id", "limit_amount", "is_reconciled", "effective_at", "region", "requires_review", "retry_count", "channel", "approved_by", "merchant_category_code", "notes", "fee_amount", "product_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            customerID,
-            (approvedBy ?? ""),
             MoneyFormatter.format(limitAmount),
+            (isReconciled ? "Y" : "N"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            region,
             (requiresReview ? "Y" : "N"),
-            reference,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(availableBalance),
-            externalID,
-            (memo ?? ""),
+            String(retryCount),
+            channel,
+            (approvedBy ?? ""),
+            String(merchantCategoryCode),
+            notes.joined(separator: "|"),
+            MoneyFormatter.format(feeAmount),
+            productCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchHouseholdMember \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(limitAmount)) · \(reference) · \(MoneyFormatter.format(availableBalance))"
+        "BatchHouseholdMember \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchHouseholdMember {
         BatchHouseholdMember(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            requiresReview: seed % 2 == 0,
-            reference: "\(prefix)-4-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-7-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            isReconciled: seed % 3 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            region: "\(prefix)-3-\(seed)",
+            requiresReview: seed % 3 == 0,
+            retryCount: Int64(seed &* 16),
+            channel: "\(prefix)-6-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            merchantCategoryCode: Int64(seed &* 19),
+            notes: ["9", "\(seed)"],
+            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-11-\(seed)",
             status: BatchHouseholdMemberStatus.allCases[seed % BatchHouseholdMemberStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchHouseholdMember) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchHouseholdMember {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BatchHouseholdMember {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> BatchHouseholdMember {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchHouseholdMember {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BatchHouseholdMember {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchHouseholdMember {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BatchHouseholdMember {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BatchHouseholdMember {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> BatchHouseholdMember {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchHouseholdMember {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BatchHouseholdMember {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BatchHouseholdMember {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BatchHouseholdMember {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchHouseholdMemberStatus) -> BatchHouseholdMember {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case effectiveAt
+        case region
+        case retryCount
+        case channel
+        case merchantCategoryCode
+        case feeAmount
+        case productCode
+    }
+
+    public static func sorted(_ records: [BatchHouseholdMember], by key: SortKey, ascending: Bool = true) -> [BatchHouseholdMember] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchHouseholdMember]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

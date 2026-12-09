@@ -5,117 +5,274 @@ import BankingCore
 import AccountLedger
 
 public enum StudentInterestSummaryStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case queued
-    case cancelled
+    case submitted
+    case onHold
     case active
+    case archived
+    case settled
+    case pending
+    case draft
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled: return true
+        case .archived, .settled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: StudentInterestSummary.
-public struct StudentInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct StudentInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var notes: [String]
-    public var counterpartyIBAN: String
-    public var feeAmount: Money
+    public var postedAt: Date?
+    public var retryCount: Int64
+    public var tags: [String]
     public var sequence: Int64
-    public var accountNumber: String
-    public var channel: String
-    public var amount: Money
+    public var counterpartyIBAN: String
+    public var memo: String?
     public var availableBalance: Money
-    public var settlementDate: Date
-    public var reference: String
+    public var accountNumber: String
+    public var notes: [String]
     public var status: StudentInterestSummaryStatus
 
-    public init(id: String, notes: [String], counterpartyIBAN: String, feeAmount: Money, sequence: Int64, accountNumber: String, channel: String, amount: Money, availableBalance: Money, settlementDate: Date, reference: String, status: StudentInterestSummaryStatus) {
+    public init(id: String, postedAt: Date?, retryCount: Int64, tags: [String], sequence: Int64, counterpartyIBAN: String, memo: String?, availableBalance: Money, accountNumber: String, notes: [String], status: StudentInterestSummaryStatus) {
         self.id = id
-        self.notes = notes
-        self.counterpartyIBAN = counterpartyIBAN
-        self.feeAmount = feeAmount
+        self.postedAt = postedAt
+        self.retryCount = retryCount
+        self.tags = tags
         self.sequence = sequence
-        self.accountNumber = accountNumber
-        self.channel = channel
-        self.amount = amount
+        self.counterpartyIBAN = counterpartyIBAN
+        self.memo = memo
         self.availableBalance = availableBalance
-        self.settlementDate = settlementDate
-        self.reference = reference
+        self.accountNumber = accountNumber
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case notes = "notes"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case feeAmount = "fee_amount"
+        case postedAt = "posted_at"
+        case retryCount = "retry_count"
+        case tags = "tags"
         case sequence = "sequence"
-        case accountNumber = "account_number"
-        case channel = "channel"
-        case amount = "amount"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case memo = "memo"
         case availableBalance = "available_balance"
-        case settlementDate = "settlement_date"
-        case reference = "reference"
+        case accountNumber = "account_number"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "notes", "counterparty_i_b_a_n", "fee_amount", "sequence", "account_number", "channel", "amount", "available_balance", "settlement_date", "reference", "status"]
+    public static let csvHeader: [String] = ["id", "posted_at", "retry_count", "tags", "sequence", "counterparty_i_b_a_n", "memo", "available_balance", "account_number", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            notes.joined(separator: "|"),
-            counterpartyIBAN,
-            MoneyFormatter.format(feeAmount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(retryCount),
+            tags.joined(separator: "|"),
             String(sequence),
-            accountNumber,
-            channel,
-            MoneyFormatter.format(amount),
+            counterpartyIBAN,
+            (memo ?? ""),
             MoneyFormatter.format(availableBalance),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            reference,
+            accountNumber,
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "StudentInterestSummary \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(feeAmount)) · \(String(sequence)) · \(accountNumber)"
+        "StudentInterestSummary \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(sequence)) · \(counterpartyIBAN) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "STU") -> StudentInterestSummary {
         StudentInterestSummary(
             id: "\(prefix)-\(seed)",
-            notes: ["0", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            retryCount: Int64(seed &* 12),
+            tags: ["2", "\(seed)"],
             sequence: Int64(seed &* 14),
-            accountNumber: "\(prefix)-4-\(seed)",
-            channel: "\(prefix)-5-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            reference: "\(prefix)-9-\(seed)",
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-7-\(seed)",
+            notes: ["8", "\(seed)"],
             status: StudentInterestSummaryStatus.allCases[seed % StudentInterestSummaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: StudentInterestSummary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> StudentInterestSummary {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> StudentInterestSummary {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> StudentInterestSummary {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> StudentInterestSummary {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> StudentInterestSummary {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> StudentInterestSummary {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> StudentInterestSummary {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> StudentInterestSummary {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> StudentInterestSummary {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> StudentInterestSummary {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: StudentInterestSummaryStatus) -> StudentInterestSummary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case sequence
+        case counterpartyIBAN
+        case availableBalance
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [StudentInterestSummary], by key: SortKey, ascending: Bool = true) -> [StudentInterestSummary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [StudentInterestSummary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

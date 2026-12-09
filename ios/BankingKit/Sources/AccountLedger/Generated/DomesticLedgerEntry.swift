@@ -18,7 +18,7 @@ public enum DomesticLedgerEntryStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// AccountLedger record: DomesticLedgerEntry.
-public struct DomesticLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var channel: String
     public var effectiveAt: Date
@@ -115,6 +115,189 @@ public struct DomesticLedgerEntry: Codable, Hashable, Sendable, Identifiable, Va
             feeAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
             status: DomesticLedgerEntryStatus.allCases[seed % DomesticLedgerEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticLedgerEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticLedgerEntry {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.reference = Redaction.mask(reference)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DomesticLedgerEntry {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DomesticLedgerEntry {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DomesticLedgerEntry {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DomesticLedgerEntry {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DomesticLedgerEntry {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DomesticLedgerEntry {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DomesticLedgerEntry {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DomesticLedgerEntry {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DomesticLedgerEntry {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DomesticLedgerEntry {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticLedgerEntryStatus) -> DomesticLedgerEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case effectiveAt
+        case reference
+        case interestRate
+        case branchCode
+        case availableBalance
+        case exchangeRate
+        case productCode
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [DomesticLedgerEntry], by key: SortKey, ascending: Bool = true) -> [DomesticLedgerEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticLedgerEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

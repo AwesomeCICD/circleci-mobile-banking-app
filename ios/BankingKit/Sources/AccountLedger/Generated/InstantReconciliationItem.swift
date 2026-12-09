@@ -4,126 +4,315 @@ import Foundation
 import BankingCore
 
 public enum InstantReconciliationItemStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case reversed
-    case failed
-    case queued
+    case archived
+    case draft
+    case submitted
+    case active
+    case approved
+    case settled
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed, .failed: return true
+        case .archived, .settled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: InstantReconciliationItem.
-public struct InstantReconciliationItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantReconciliationItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var requiresReview: Bool
-    public var riskScore: Double
-    public var productCode: String
     public var retryCount: Int64
-    public var reference: String
-    public var settlementDate: Date
     public var parentID: String?
-    public var externalID: String
-    public var isReconciled: Bool
-    public var createdAt: Date
+    public var tags: [String]
+    public var region: String
+    public var memo: String?
+    public var currency: CurrencyCode
     public var approvedBy: String?
+    public var reference: String
+    public var createdAt: Date
+    public var merchantCategoryCode: Int64
+    public var closedAt: Date?
+    public var effectiveAt: Date
     public var status: InstantReconciliationItemStatus
 
-    public init(id: String, exchangeRate: Double, requiresReview: Bool, riskScore: Double, productCode: String, retryCount: Int64, reference: String, settlementDate: Date, parentID: String?, externalID: String, isReconciled: Bool, createdAt: Date, approvedBy: String?, status: InstantReconciliationItemStatus) {
+    public init(id: String, retryCount: Int64, parentID: String?, tags: [String], region: String, memo: String?, currency: CurrencyCode, approvedBy: String?, reference: String, createdAt: Date, merchantCategoryCode: Int64, closedAt: Date?, effectiveAt: Date, status: InstantReconciliationItemStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.requiresReview = requiresReview
-        self.riskScore = riskScore
-        self.productCode = productCode
         self.retryCount = retryCount
-        self.reference = reference
-        self.settlementDate = settlementDate
         self.parentID = parentID
-        self.externalID = externalID
-        self.isReconciled = isReconciled
-        self.createdAt = createdAt
+        self.tags = tags
+        self.region = region
+        self.memo = memo
+        self.currency = currency
         self.approvedBy = approvedBy
+        self.reference = reference
+        self.createdAt = createdAt
+        self.merchantCategoryCode = merchantCategoryCode
+        self.closedAt = closedAt
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case requiresReview = "requires_review"
-        case riskScore = "risk_score"
-        case productCode = "product_code"
         case retryCount = "retry_count"
-        case reference = "reference"
-        case settlementDate = "settlement_date"
         case parentID = "parent_i_d"
-        case externalID = "external_i_d"
-        case isReconciled = "is_reconciled"
-        case createdAt = "created_at"
+        case tags = "tags"
+        case region = "region"
+        case memo = "memo"
+        case currency = "currency"
         case approvedBy = "approved_by"
+        case reference = "reference"
+        case createdAt = "created_at"
+        case merchantCategoryCode = "merchant_category_code"
+        case closedAt = "closed_at"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "requires_review", "risk_score", "product_code", "retry_count", "reference", "settlement_date", "parent_i_d", "external_i_d", "is_reconciled", "created_at", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "parent_i_d", "tags", "region", "memo", "currency", "approved_by", "reference", "created_at", "merchant_category_code", "closed_at", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            (requiresReview ? "Y" : "N"),
-            String(riskScore),
-            productCode,
             String(retryCount),
-            reference,
-            String(Int(settlementDate.timeIntervalSince1970)),
             (parentID ?? ""),
-            externalID,
-            (isReconciled ? "Y" : "N"),
-            String(Int(createdAt.timeIntervalSince1970)),
+            tags.joined(separator: "|"),
+            region,
+            (memo ?? ""),
+            currency.rawValue,
             (approvedBy ?? ""),
+            reference,
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(merchantCategoryCode),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantReconciliationItem \(id) [\(status.rawValue)] \(productCode) · \(String(retryCount)) · \(reference) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "InstantReconciliationItem \(id) [\(status.rawValue)] \(String(retryCount)) · \(region) · \(reference) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantReconciliationItem {
         InstantReconciliationItem(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            requiresReview: seed % 3 == 0,
-            riskScore: Double(seed % 102) / 100.0,
-            productCode: "\(prefix)-3-\(seed)",
-            retryCount: Int64(seed &* 15),
-            reference: "\(prefix)-5-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            externalID: "\(prefix)-8-\(seed)",
-            isReconciled: seed % 2 == 0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            retryCount: Int64(seed &* 11),
+            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            tags: ["2", "\(seed)"],
+            region: "\(prefix)-3-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            reference: "\(prefix)-7-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            merchantCategoryCode: Int64(seed &* 20),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
             status: InstantReconciliationItemStatus.allCases[seed % InstantReconciliationItemStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantReconciliationItem) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantReconciliationItem {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InstantReconciliationItem {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InstantReconciliationItem {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> InstantReconciliationItem {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> InstantReconciliationItem {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InstantReconciliationItem {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantReconciliationItem {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> InstantReconciliationItem {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InstantReconciliationItem {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InstantReconciliationItem {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InstantReconciliationItem {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> InstantReconciliationItem {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InstantReconciliationItem {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantReconciliationItemStatus) -> InstantReconciliationItem {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case region
+        case reference
+        case createdAt
+        case merchantCategoryCode
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [InstantReconciliationItem], by key: SortKey, ascending: Bool = true) -> [InstantReconciliationItem] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantReconciliationItem]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

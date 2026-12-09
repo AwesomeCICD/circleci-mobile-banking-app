@@ -4,128 +4,304 @@ import Foundation
 import BankingCore
 
 public enum JointPostingBatchStatus: String, Codable, CaseIterable, Sendable {
-    case archived
+    case reversed
+    case rejected
+    case expired
     case inReview
     case settled
-    case queued
-    case submitted
-    case reversed
+    case onHold
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled, .reversed: return true
+        case .reversed, .rejected, .expired, .settled, .archived: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: JointPostingBatch.
-public struct JointPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var settlementDate: Date
-    public var postedAt: Date?
-    public var approvedBy: String?
-    public var merchantCategoryCode: Int64
-    public var availableBalance: Money
-    public var region: String
+    public var closedAt: Date?
+    public var memo: String?
     public var createdAt: Date
-    public var currency: CurrencyCode
-    public var interestRate: Double
-    public var limitAmount: Money
-    public var exchangeRate: Double
+    public var notes: [String]
+    public var customerID: String
+    public var accountNumber: String
+    public var tags: [String]
+    public var merchantCategoryCode: Int64
+    public var feeAmount: Money
+    public var riskScore: Double
+    public var requiresReview: Bool
     public var status: JointPostingBatchStatus
 
-    public init(id: String, isPrimary: Bool, settlementDate: Date, postedAt: Date?, approvedBy: String?, merchantCategoryCode: Int64, availableBalance: Money, region: String, createdAt: Date, currency: CurrencyCode, interestRate: Double, limitAmount: Money, exchangeRate: Double, status: JointPostingBatchStatus) {
+    public init(id: String, closedAt: Date?, memo: String?, createdAt: Date, notes: [String], customerID: String, accountNumber: String, tags: [String], merchantCategoryCode: Int64, feeAmount: Money, riskScore: Double, requiresReview: Bool, status: JointPostingBatchStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.settlementDate = settlementDate
-        self.postedAt = postedAt
-        self.approvedBy = approvedBy
-        self.merchantCategoryCode = merchantCategoryCode
-        self.availableBalance = availableBalance
-        self.region = region
+        self.closedAt = closedAt
+        self.memo = memo
         self.createdAt = createdAt
-        self.currency = currency
-        self.interestRate = interestRate
-        self.limitAmount = limitAmount
-        self.exchangeRate = exchangeRate
+        self.notes = notes
+        self.customerID = customerID
+        self.accountNumber = accountNumber
+        self.tags = tags
+        self.merchantCategoryCode = merchantCategoryCode
+        self.feeAmount = feeAmount
+        self.riskScore = riskScore
+        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case settlementDate = "settlement_date"
-        case postedAt = "posted_at"
-        case approvedBy = "approved_by"
-        case merchantCategoryCode = "merchant_category_code"
-        case availableBalance = "available_balance"
-        case region = "region"
+        case closedAt = "closed_at"
+        case memo = "memo"
         case createdAt = "created_at"
-        case currency = "currency"
-        case interestRate = "interest_rate"
-        case limitAmount = "limit_amount"
-        case exchangeRate = "exchange_rate"
+        case notes = "notes"
+        case customerID = "customer_i_d"
+        case accountNumber = "account_number"
+        case tags = "tags"
+        case merchantCategoryCode = "merchant_category_code"
+        case feeAmount = "fee_amount"
+        case riskScore = "risk_score"
+        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "settlement_date", "posted_at", "approved_by", "merchant_category_code", "available_balance", "region", "created_at", "currency", "interest_rate", "limit_amount", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "memo", "created_at", "notes", "customer_i_d", "account_number", "tags", "merchant_category_code", "fee_amount", "risk_score", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (approvedBy ?? ""),
-            String(merchantCategoryCode),
-            MoneyFormatter.format(availableBalance),
-            region,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (memo ?? ""),
             String(Int(createdAt.timeIntervalSince1970)),
-            currency.rawValue,
-            String(interestRate),
-            MoneyFormatter.format(limitAmount),
-            String(exchangeRate),
+            notes.joined(separator: "|"),
+            customerID,
+            accountNumber,
+            tags.joined(separator: "|"),
+            String(merchantCategoryCode),
+            MoneyFormatter.format(feeAmount),
+            String(riskScore),
+            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointPostingBatch \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(availableBalance)) · \(region)"
+        "JointPostingBatch \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID) · \(accountNumber) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointPostingBatch {
         JointPostingBatch(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            merchantCategoryCode: Int64(seed &* 15),
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            region: "\(prefix)-6-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            interestRate: Double(seed % 109) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 111) / 100.0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            notes: ["3", "\(seed)"],
+            customerID: "\(prefix)-4-\(seed)",
+            accountNumber: "\(prefix)-5-\(seed)",
+            tags: ["6", "\(seed)"],
+            merchantCategoryCode: Int64(seed &* 18),
+            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 109) / 100.0,
+            requiresReview: seed % 3 == 0,
             status: JointPostingBatchStatus.allCases[seed % JointPostingBatchStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointPostingBatch) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointPostingBatch {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> JointPostingBatch {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> JointPostingBatch {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> JointPostingBatch {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> JointPostingBatch {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> JointPostingBatch {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> JointPostingBatch {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> JointPostingBatch {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointPostingBatch {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> JointPostingBatch {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> JointPostingBatch {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> JointPostingBatch {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointPostingBatchStatus) -> JointPostingBatch {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case customerID
+        case accountNumber
+        case merchantCategoryCode
+        case feeAmount
+        case riskScore
+    }
+
+    public static func sorted(_ records: [JointPostingBatch], by key: SortKey, ascending: Bool = true) -> [JointPostingBatch] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [JointPostingBatch]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

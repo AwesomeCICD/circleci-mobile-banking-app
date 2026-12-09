@@ -5,129 +5,314 @@ import BankingCore
 import Cards
 
 public enum PremierTerminalProfileStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case queued
+    case cancelled
     case active
+    case failed
+    case approved
     case settled
-    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .expired: return true
+        case .cancelled, .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: PremierTerminalProfile.
-public struct PremierTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var approvedBy: String?
-    public var settlementDate: Date
-    public var accountNumber: String
-    public var merchantCategoryCode: Int64
-    public var counterpartyIBAN: String
-    public var amount: Money
-    public var externalID: String
+    public var availableBalance: Money
+    public var sequence: Int64
     public var closedAt: Date?
-    public var createdAt: Date
-    public var feeAmount: Money
+    public var riskScore: Double
     public var channel: String
+    public var approvedBy: String?
+    public var effectiveAt: Date
+    public var retryCount: Int64
+    public var productCode: String
+    public var interestRate: Double
+    public var isPrimary: Bool
     public var status: PremierTerminalProfileStatus
 
-    public init(id: String, limitAmount: Money, approvedBy: String?, settlementDate: Date, accountNumber: String, merchantCategoryCode: Int64, counterpartyIBAN: String, amount: Money, externalID: String, closedAt: Date?, createdAt: Date, feeAmount: Money, channel: String, status: PremierTerminalProfileStatus) {
+    public init(id: String, availableBalance: Money, sequence: Int64, closedAt: Date?, riskScore: Double, channel: String, approvedBy: String?, effectiveAt: Date, retryCount: Int64, productCode: String, interestRate: Double, isPrimary: Bool, status: PremierTerminalProfileStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.approvedBy = approvedBy
-        self.settlementDate = settlementDate
-        self.accountNumber = accountNumber
-        self.merchantCategoryCode = merchantCategoryCode
-        self.counterpartyIBAN = counterpartyIBAN
-        self.amount = amount
-        self.externalID = externalID
+        self.availableBalance = availableBalance
+        self.sequence = sequence
         self.closedAt = closedAt
-        self.createdAt = createdAt
-        self.feeAmount = feeAmount
+        self.riskScore = riskScore
         self.channel = channel
+        self.approvedBy = approvedBy
+        self.effectiveAt = effectiveAt
+        self.retryCount = retryCount
+        self.productCode = productCode
+        self.interestRate = interestRate
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case approvedBy = "approved_by"
-        case settlementDate = "settlement_date"
-        case accountNumber = "account_number"
-        case merchantCategoryCode = "merchant_category_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case amount = "amount"
-        case externalID = "external_i_d"
+        case availableBalance = "available_balance"
+        case sequence = "sequence"
         case closedAt = "closed_at"
-        case createdAt = "created_at"
-        case feeAmount = "fee_amount"
+        case riskScore = "risk_score"
         case channel = "channel"
+        case approvedBy = "approved_by"
+        case effectiveAt = "effective_at"
+        case retryCount = "retry_count"
+        case productCode = "product_code"
+        case interestRate = "interest_rate"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "approved_by", "settlement_date", "account_number", "merchant_category_code", "counterparty_i_b_a_n", "amount", "external_i_d", "closed_at", "created_at", "fee_amount", "channel", "status"]
+    public static let csvHeader: [String] = ["id", "available_balance", "sequence", "closed_at", "risk_score", "channel", "approved_by", "effective_at", "retry_count", "product_code", "interest_rate", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            (approvedBy ?? ""),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            accountNumber,
-            String(merchantCategoryCode),
-            counterpartyIBAN,
-            MoneyFormatter.format(amount),
-            externalID,
+            MoneyFormatter.format(availableBalance),
+            String(sequence),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(createdAt.timeIntervalSince1970)),
-            MoneyFormatter.format(feeAmount),
+            String(riskScore),
             channel,
+            (approvedBy ?? ""),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(retryCount),
+            productCode,
+            String(interestRate),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierTerminalProfile \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(accountNumber) · \(String(merchantCategoryCode))"
+        "PremierTerminalProfile \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(String(sequence)) · \(channel) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierTerminalProfile {
         PremierTerminalProfile(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            accountNumber: "\(prefix)-3-\(seed)",
-            merchantCategoryCode: Int64(seed &* 15),
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-7-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-11-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 12),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            riskScore: Double(seed % 103) / 100.0,
+            channel: "\(prefix)-4-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            retryCount: Int64(seed &* 18),
+            productCode: "\(prefix)-8-\(seed)",
+            interestRate: Double(seed % 109) / 100.0,
+            isPrimary: seed % 3 == 0,
             status: PremierTerminalProfileStatus.allCases[seed % PremierTerminalProfileStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierTerminalProfile) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierTerminalProfile {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> PremierTerminalProfile {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PremierTerminalProfile {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PremierTerminalProfile {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PremierTerminalProfile {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PremierTerminalProfile {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PremierTerminalProfile {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PremierTerminalProfile {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PremierTerminalProfile {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PremierTerminalProfile {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PremierTerminalProfile {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PremierTerminalProfile {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierTerminalProfileStatus) -> PremierTerminalProfile {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case sequence
+        case riskScore
+        case channel
+        case effectiveAt
+        case retryCount
+        case productCode
+        case interestRate
+    }
+
+    public static func sorted(_ records: [PremierTerminalProfile], by key: SortKey, ascending: Bool = true) -> [PremierTerminalProfile] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PremierTerminalProfile]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

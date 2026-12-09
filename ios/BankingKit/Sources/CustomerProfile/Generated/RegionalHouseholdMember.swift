@@ -4,132 +4,391 @@ import Foundation
 import BankingCore
 
 public enum RegionalHouseholdMemberStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case archived
-    case draft
-    case pending
-    case failed
     case expired
-    case submitted
-    case settled
+    case reversed
+    case active
+    case onHold
+    case pending
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .failed, .expired, .settled: return true
+        case .expired, .reversed, .archived: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: RegionalHouseholdMember.
-public struct RegionalHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var settlementDate: Date
-    public var notes: [String]
-    public var tags: [String]
-    public var interestRate: Double
-    public var feeAmount: Money
-    public var amount: Money
-    public var memo: String?
-    public var region: String
-    public var effectiveAt: Date
-    public var customerID: String
     public var reference: String
+    public var availableBalance: Money
+    public var closedAt: Date?
+    public var limitAmount: Money
+    public var accountNumber: String
     public var exchangeRate: Double
+    public var createdAt: Date
+    public var parentID: String?
+    public var tags: [String]
+    public var effectiveAt: Date
+    public var retryCount: Int64
+    public var interestRate: Double
+    public var memo: String?
+    public var sequence: Int64
+    public var externalID: String
     public var status: RegionalHouseholdMemberStatus
 
-    public init(id: String, settlementDate: Date, notes: [String], tags: [String], interestRate: Double, feeAmount: Money, amount: Money, memo: String?, region: String, effectiveAt: Date, customerID: String, reference: String, exchangeRate: Double, status: RegionalHouseholdMemberStatus) {
+    public init(id: String, reference: String, availableBalance: Money, closedAt: Date?, limitAmount: Money, accountNumber: String, exchangeRate: Double, createdAt: Date, parentID: String?, tags: [String], effectiveAt: Date, retryCount: Int64, interestRate: Double, memo: String?, sequence: Int64, externalID: String, status: RegionalHouseholdMemberStatus) {
         self.id = id
-        self.settlementDate = settlementDate
-        self.notes = notes
-        self.tags = tags
-        self.interestRate = interestRate
-        self.feeAmount = feeAmount
-        self.amount = amount
-        self.memo = memo
-        self.region = region
-        self.effectiveAt = effectiveAt
-        self.customerID = customerID
         self.reference = reference
+        self.availableBalance = availableBalance
+        self.closedAt = closedAt
+        self.limitAmount = limitAmount
+        self.accountNumber = accountNumber
         self.exchangeRate = exchangeRate
+        self.createdAt = createdAt
+        self.parentID = parentID
+        self.tags = tags
+        self.effectiveAt = effectiveAt
+        self.retryCount = retryCount
+        self.interestRate = interestRate
+        self.memo = memo
+        self.sequence = sequence
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case settlementDate = "settlement_date"
-        case notes = "notes"
-        case tags = "tags"
-        case interestRate = "interest_rate"
-        case feeAmount = "fee_amount"
-        case amount = "amount"
-        case memo = "memo"
-        case region = "region"
-        case effectiveAt = "effective_at"
-        case customerID = "customer_i_d"
         case reference = "reference"
+        case availableBalance = "available_balance"
+        case closedAt = "closed_at"
+        case limitAmount = "limit_amount"
+        case accountNumber = "account_number"
         case exchangeRate = "exchange_rate"
+        case createdAt = "created_at"
+        case parentID = "parent_i_d"
+        case tags = "tags"
+        case effectiveAt = "effective_at"
+        case retryCount = "retry_count"
+        case interestRate = "interest_rate"
+        case memo = "memo"
+        case sequence = "sequence"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "notes", "tags", "interest_rate", "fee_amount", "amount", "memo", "region", "effective_at", "customer_i_d", "reference", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "reference", "available_balance", "closed_at", "limit_amount", "account_number", "exchange_rate", "created_at", "parent_i_d", "tags", "effective_at", "retry_count", "interest_rate", "memo", "sequence", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
-            tags.joined(separator: "|"),
-            String(interestRate),
-            MoneyFormatter.format(feeAmount),
-            MoneyFormatter.format(amount),
-            (memo ?? ""),
-            region,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            customerID,
             reference,
+            MoneyFormatter.format(availableBalance),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(limitAmount),
+            accountNumber,
             String(exchangeRate),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (parentID ?? ""),
+            tags.joined(separator: "|"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(retryCount),
+            String(interestRate),
+            (memo ?? ""),
+            String(sequence),
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalHouseholdMember \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(amount)) · \(region)"
+        "RegionalHouseholdMember \(id) [\(status.rawValue)] \(reference) · \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(limitAmount)) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalHouseholdMember {
         RegionalHouseholdMember(
             id: "\(prefix)-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            notes: ["1", "\(seed)"],
-            tags: ["2", "\(seed)"],
-            interestRate: Double(seed % 103) / 100.0,
-            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            region: "\(prefix)-7-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            customerID: "\(prefix)-9-\(seed)",
-            reference: "\(prefix)-10-\(seed)",
-            exchangeRate: Double(seed % 111) / 100.0,
+            reference: "\(prefix)-0-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-4-\(seed)",
+            exchangeRate: Double(seed % 105) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            tags: ["8", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            retryCount: Int64(seed &* 21),
+            interestRate: Double(seed % 111) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            sequence: Int64(seed &* 24),
+            externalID: "\(prefix)-14-\(seed)",
             status: RegionalHouseholdMemberStatus.allCases[seed % RegionalHouseholdMemberStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalHouseholdMember) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalHouseholdMember {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RegionalHouseholdMember {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RegionalHouseholdMember {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RegionalHouseholdMember {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RegionalHouseholdMember {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RegionalHouseholdMember {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RegionalHouseholdMember {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RegionalHouseholdMember {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RegionalHouseholdMember {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RegionalHouseholdMember {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RegionalHouseholdMember {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RegionalHouseholdMember {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RegionalHouseholdMember {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RegionalHouseholdMember {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RegionalHouseholdMember {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RegionalHouseholdMember {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalHouseholdMemberStatus) -> RegionalHouseholdMember {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case availableBalance
+        case limitAmount
+        case accountNumber
+        case exchangeRate
+        case createdAt
+        case effectiveAt
+        case retryCount
+        case interestRate
+        case sequence
+        case externalID
+    }
+
+    public static func sorted(_ records: [RegionalHouseholdMember], by key: SortKey, ascending: Bool = true) -> [RegionalHouseholdMember] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalHouseholdMember]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

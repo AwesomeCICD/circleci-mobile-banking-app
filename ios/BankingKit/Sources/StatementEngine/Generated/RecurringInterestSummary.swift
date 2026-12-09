@@ -5,132 +5,298 @@ import BankingCore
 import AccountLedger
 
 public enum RecurringInterestSummaryStatus: String, Codable, CaseIterable, Sendable {
+    case failed
+    case draft
+    case settled
+    case pending
     case cancelled
-    case onHold
     case reversed
-    case active
-    case submitted
-    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed: return true
+        case .failed, .settled, .cancelled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: RecurringInterestSummary.
-public struct RecurringInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var isReconciled: Bool
+    public var isPrimary: Bool
+    public var counterpartyIBAN: String
+    public var tags: [String]
     public var availableBalance: Money
-    public var interestRate: Double
-    public var riskScore: Double
-    public var feeAmount: Money
-    public var parentID: String?
-    public var customerID: String
-    public var memo: String?
-    public var merchantCategoryCode: Int64
-    public var amount: Money
-    public var exchangeRate: Double
+    public var approvedBy: String?
+    public var accountNumber: String
+    public var externalID: String
+    public var productCode: String
+    public var notes: [String]
     public var channel: String
-    public var limitAmount: Money
     public var status: RecurringInterestSummaryStatus
 
-    public init(id: String, availableBalance: Money, interestRate: Double, riskScore: Double, feeAmount: Money, parentID: String?, customerID: String, memo: String?, merchantCategoryCode: Int64, amount: Money, exchangeRate: Double, channel: String, limitAmount: Money, status: RecurringInterestSummaryStatus) {
+    public init(id: String, isReconciled: Bool, isPrimary: Bool, counterpartyIBAN: String, tags: [String], availableBalance: Money, approvedBy: String?, accountNumber: String, externalID: String, productCode: String, notes: [String], channel: String, status: RecurringInterestSummaryStatus) {
         self.id = id
+        self.isReconciled = isReconciled
+        self.isPrimary = isPrimary
+        self.counterpartyIBAN = counterpartyIBAN
+        self.tags = tags
         self.availableBalance = availableBalance
-        self.interestRate = interestRate
-        self.riskScore = riskScore
-        self.feeAmount = feeAmount
-        self.parentID = parentID
-        self.customerID = customerID
-        self.memo = memo
-        self.merchantCategoryCode = merchantCategoryCode
-        self.amount = amount
-        self.exchangeRate = exchangeRate
+        self.approvedBy = approvedBy
+        self.accountNumber = accountNumber
+        self.externalID = externalID
+        self.productCode = productCode
+        self.notes = notes
         self.channel = channel
-        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case isReconciled = "is_reconciled"
+        case isPrimary = "is_primary"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case tags = "tags"
         case availableBalance = "available_balance"
-        case interestRate = "interest_rate"
-        case riskScore = "risk_score"
-        case feeAmount = "fee_amount"
-        case parentID = "parent_i_d"
-        case customerID = "customer_i_d"
-        case memo = "memo"
-        case merchantCategoryCode = "merchant_category_code"
-        case amount = "amount"
-        case exchangeRate = "exchange_rate"
+        case approvedBy = "approved_by"
+        case accountNumber = "account_number"
+        case externalID = "external_i_d"
+        case productCode = "product_code"
+        case notes = "notes"
         case channel = "channel"
-        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "available_balance", "interest_rate", "risk_score", "fee_amount", "parent_i_d", "customer_i_d", "memo", "merchant_category_code", "amount", "exchange_rate", "channel", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "is_primary", "counterparty_i_b_a_n", "tags", "available_balance", "approved_by", "account_number", "external_i_d", "product_code", "notes", "channel", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            (isReconciled ? "Y" : "N"),
+            (isPrimary ? "Y" : "N"),
+            counterpartyIBAN,
+            tags.joined(separator: "|"),
             MoneyFormatter.format(availableBalance),
-            String(interestRate),
-            String(riskScore),
-            MoneyFormatter.format(feeAmount),
-            (parentID ?? ""),
-            customerID,
-            (memo ?? ""),
-            String(merchantCategoryCode),
-            MoneyFormatter.format(amount),
-            String(exchangeRate),
+            (approvedBy ?? ""),
+            accountNumber,
+            externalID,
+            productCode,
+            notes.joined(separator: "|"),
             channel,
-            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringInterestSummary \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(feeAmount)) · \(customerID) · \(String(merchantCategoryCode))"
+        "RecurringInterestSummary \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(availableBalance)) · \(accountNumber) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringInterestSummary {
         RecurringInterestSummary(
             id: "\(prefix)-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 101) / 100.0,
-            riskScore: Double(seed % 102) / 100.0,
-            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            customerID: "\(prefix)-5-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            merchantCategoryCode: Int64(seed &* 18),
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 109) / 100.0,
+            isReconciled: seed % 2 == 0,
+            isPrimary: seed % 3 == 0,
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            tags: ["3", "\(seed)"],
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            accountNumber: "\(prefix)-6-\(seed)",
+            externalID: "\(prefix)-7-\(seed)",
+            productCode: "\(prefix)-8-\(seed)",
+            notes: ["9", "\(seed)"],
             channel: "\(prefix)-10-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
             status: RecurringInterestSummaryStatus.allCases[seed % RecurringInterestSummaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringInterestSummary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringInterestSummary {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.tags = Redaction.mask(tags)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RecurringInterestSummary {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RecurringInterestSummary {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RecurringInterestSummary {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RecurringInterestSummary {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RecurringInterestSummary {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RecurringInterestSummary {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RecurringInterestSummary {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RecurringInterestSummary {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RecurringInterestSummary {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RecurringInterestSummary {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RecurringInterestSummary {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringInterestSummaryStatus) -> RecurringInterestSummary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case availableBalance
+        case accountNumber
+        case externalID
+        case productCode
+        case channel
+    }
+
+    public static func sorted(_ records: [RecurringInterestSummary], by key: SortKey, ascending: Bool = true) -> [RecurringInterestSummary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringInterestSummary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

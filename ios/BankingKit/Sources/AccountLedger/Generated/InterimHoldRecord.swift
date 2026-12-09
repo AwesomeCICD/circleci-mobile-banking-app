@@ -4,124 +4,367 @@ import Foundation
 import BankingCore
 
 public enum InterimHoldRecordStatus: String, Codable, CaseIterable, Sendable {
+    case archived
+    case failed
+    case active
+    case cancelled
     case queued
-    case inReview
-    case pending
-    case draft
-    case reversed
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed: return true
+        case .archived, .failed, .cancelled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: InterimHoldRecord.
-public struct InterimHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InterimHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var customerID: String
-    public var interestRate: Double
-    public var parentID: String?
-    public var accountNumber: String
-    public var approvedBy: String?
-    public var amount: Money
-    public var postedAt: Date?
-    public var riskScore: Double
-    public var feeAmount: Money
-    public var branchCode: String
+    public var retryCount: Int64
     public var settlementDate: Date
+    public var channel: String
+    public var productCode: String
+    public var availableBalance: Money
+    public var notes: [String]
+    public var interestRate: Double
+    public var customerID: String
+    public var parentID: String?
+    public var riskScore: Double
+    public var createdAt: Date
+    public var amount: Money
+    public var currency: CurrencyCode
+    public var postedAt: Date?
     public var status: InterimHoldRecordStatus
 
-    public init(id: String, customerID: String, interestRate: Double, parentID: String?, accountNumber: String, approvedBy: String?, amount: Money, postedAt: Date?, riskScore: Double, feeAmount: Money, branchCode: String, settlementDate: Date, status: InterimHoldRecordStatus) {
+    public init(id: String, retryCount: Int64, settlementDate: Date, channel: String, productCode: String, availableBalance: Money, notes: [String], interestRate: Double, customerID: String, parentID: String?, riskScore: Double, createdAt: Date, amount: Money, currency: CurrencyCode, postedAt: Date?, status: InterimHoldRecordStatus) {
         self.id = id
-        self.customerID = customerID
-        self.interestRate = interestRate
-        self.parentID = parentID
-        self.accountNumber = accountNumber
-        self.approvedBy = approvedBy
-        self.amount = amount
-        self.postedAt = postedAt
-        self.riskScore = riskScore
-        self.feeAmount = feeAmount
-        self.branchCode = branchCode
+        self.retryCount = retryCount
         self.settlementDate = settlementDate
+        self.channel = channel
+        self.productCode = productCode
+        self.availableBalance = availableBalance
+        self.notes = notes
+        self.interestRate = interestRate
+        self.customerID = customerID
+        self.parentID = parentID
+        self.riskScore = riskScore
+        self.createdAt = createdAt
+        self.amount = amount
+        self.currency = currency
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case customerID = "customer_i_d"
-        case interestRate = "interest_rate"
-        case parentID = "parent_i_d"
-        case accountNumber = "account_number"
-        case approvedBy = "approved_by"
-        case amount = "amount"
-        case postedAt = "posted_at"
-        case riskScore = "risk_score"
-        case feeAmount = "fee_amount"
-        case branchCode = "branch_code"
+        case retryCount = "retry_count"
         case settlementDate = "settlement_date"
+        case channel = "channel"
+        case productCode = "product_code"
+        case availableBalance = "available_balance"
+        case notes = "notes"
+        case interestRate = "interest_rate"
+        case customerID = "customer_i_d"
+        case parentID = "parent_i_d"
+        case riskScore = "risk_score"
+        case createdAt = "created_at"
+        case amount = "amount"
+        case currency = "currency"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "interest_rate", "parent_i_d", "account_number", "approved_by", "amount", "posted_at", "risk_score", "fee_amount", "branch_code", "settlement_date", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "settlement_date", "channel", "product_code", "available_balance", "notes", "interest_rate", "customer_i_d", "parent_i_d", "risk_score", "created_at", "amount", "currency", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            customerID,
-            String(interestRate),
-            (parentID ?? ""),
-            accountNumber,
-            (approvedBy ?? ""),
-            MoneyFormatter.format(amount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(riskScore),
-            MoneyFormatter.format(feeAmount),
-            branchCode,
+            String(retryCount),
             String(Int(settlementDate.timeIntervalSince1970)),
+            channel,
+            productCode,
+            MoneyFormatter.format(availableBalance),
+            notes.joined(separator: "|"),
+            String(interestRate),
+            customerID,
+            (parentID ?? ""),
+            String(riskScore),
+            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(amount),
+            currency.rawValue,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InterimHoldRecord \(id) [\(status.rawValue)] \(customerID) · \(accountNumber) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(feeAmount))"
+        "InterimHoldRecord \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(channel) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "INT") -> InterimHoldRecord {
         InterimHoldRecord(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            interestRate: Double(seed % 101) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            accountNumber: "\(prefix)-3-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            riskScore: Double(seed % 107) / 100.0,
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            branchCode: "\(prefix)-9-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            retryCount: Int64(seed &* 11),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            channel: "\(prefix)-2-\(seed)",
+            productCode: "\(prefix)-3-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            notes: ["5", "\(seed)"],
+            interestRate: Double(seed % 106) / 100.0,
+            customerID: "\(prefix)-7-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            riskScore: Double(seed % 109) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 103)) : nil,
             status: InterimHoldRecordStatus.allCases[seed % InterimHoldRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InterimHoldRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InterimHoldRecord {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InterimHoldRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InterimHoldRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> InterimHoldRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> InterimHoldRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> InterimHoldRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> InterimHoldRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InterimHoldRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> InterimHoldRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InterimHoldRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> InterimHoldRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InterimHoldRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InterimHoldRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InterimHoldRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> InterimHoldRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: InterimHoldRecordStatus) -> InterimHoldRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case settlementDate
+        case channel
+        case productCode
+        case availableBalance
+        case interestRate
+        case customerID
+        case riskScore
+        case createdAt
+        case amount
+    }
+
+    public static func sorted(_ records: [InterimHoldRecord], by key: SortKey, ascending: Bool = true) -> [InterimHoldRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InterimHoldRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

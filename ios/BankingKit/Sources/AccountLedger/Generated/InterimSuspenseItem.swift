@@ -4,76 +4,66 @@ import Foundation
 import BankingCore
 
 public enum InterimSuspenseItemStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case reversed
+    case settled
+    case onHold
+    case queued
     case draft
-    case failed
-    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .reversed, .failed, .archived: return true
+        case .settled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: InterimSuspenseItem.
-public struct InterimSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InterimSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var memo: String?
-    public var createdAt: Date
-    public var limitAmount: Money
-    public var merchantCategoryCode: Int64
-    public var exchangeRate: Double
-    public var amount: Money
-    public var feeAmount: Money
-    public var requiresReview: Bool
-    public var interestRate: Double
-    public var effectiveAt: Date
-    public var externalID: String
-    public var parentID: String?
-    public var counterpartyIBAN: String
+    public var isReconciled: Bool
+    public var isPrimary: Bool
     public var availableBalance: Money
+    public var notes: [String]
+    public var accountNumber: String
+    public var sequence: Int64
+    public var effectiveAt: Date
+    public var customerID: String
+    public var createdAt: Date
+    public var externalID: String
+    public var reference: String
     public var retryCount: Int64
     public var status: InterimSuspenseItemStatus
 
-    public init(id: String, memo: String?, createdAt: Date, limitAmount: Money, merchantCategoryCode: Int64, exchangeRate: Double, amount: Money, feeAmount: Money, requiresReview: Bool, interestRate: Double, effectiveAt: Date, externalID: String, parentID: String?, counterpartyIBAN: String, availableBalance: Money, retryCount: Int64, status: InterimSuspenseItemStatus) {
+    public init(id: String, isReconciled: Bool, isPrimary: Bool, availableBalance: Money, notes: [String], accountNumber: String, sequence: Int64, effectiveAt: Date, customerID: String, createdAt: Date, externalID: String, reference: String, retryCount: Int64, status: InterimSuspenseItemStatus) {
         self.id = id
-        self.memo = memo
-        self.createdAt = createdAt
-        self.limitAmount = limitAmount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.exchangeRate = exchangeRate
-        self.amount = amount
-        self.feeAmount = feeAmount
-        self.requiresReview = requiresReview
-        self.interestRate = interestRate
-        self.effectiveAt = effectiveAt
-        self.externalID = externalID
-        self.parentID = parentID
-        self.counterpartyIBAN = counterpartyIBAN
+        self.isReconciled = isReconciled
+        self.isPrimary = isPrimary
         self.availableBalance = availableBalance
+        self.notes = notes
+        self.accountNumber = accountNumber
+        self.sequence = sequence
+        self.effectiveAt = effectiveAt
+        self.customerID = customerID
+        self.createdAt = createdAt
+        self.externalID = externalID
+        self.reference = reference
         self.retryCount = retryCount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case memo = "memo"
-        case createdAt = "created_at"
-        case limitAmount = "limit_amount"
-        case merchantCategoryCode = "merchant_category_code"
-        case exchangeRate = "exchange_rate"
-        case amount = "amount"
-        case feeAmount = "fee_amount"
-        case requiresReview = "requires_review"
-        case interestRate = "interest_rate"
-        case effectiveAt = "effective_at"
-        case externalID = "external_i_d"
-        case parentID = "parent_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isReconciled = "is_reconciled"
+        case isPrimary = "is_primary"
         case availableBalance = "available_balance"
+        case notes = "notes"
+        case accountNumber = "account_number"
+        case sequence = "sequence"
+        case effectiveAt = "effective_at"
+        case customerID = "customer_i_d"
+        case createdAt = "created_at"
+        case externalID = "external_i_d"
+        case reference = "reference"
         case retryCount = "retry_count"
         case status = "status"
     }
@@ -81,69 +71,256 @@ public struct InterimSuspenseItem: Codable, Hashable, Sendable, Identifiable, Va
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "memo", "created_at", "limit_amount", "merchant_category_code", "exchange_rate", "amount", "fee_amount", "requires_review", "interest_rate", "effective_at", "external_i_d", "parent_i_d", "counterparty_i_b_a_n", "available_balance", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "is_primary", "available_balance", "notes", "account_number", "sequence", "effective_at", "customer_i_d", "created_at", "external_i_d", "reference", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (memo ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
-            MoneyFormatter.format(limitAmount),
-            String(merchantCategoryCode),
-            String(exchangeRate),
-            MoneyFormatter.format(amount),
-            MoneyFormatter.format(feeAmount),
-            (requiresReview ? "Y" : "N"),
-            String(interestRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            externalID,
-            (parentID ?? ""),
-            counterpartyIBAN,
+            (isReconciled ? "Y" : "N"),
+            (isPrimary ? "Y" : "N"),
             MoneyFormatter.format(availableBalance),
+            notes.joined(separator: "|"),
+            accountNumber,
+            String(sequence),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            customerID,
+            String(Int(createdAt.timeIntervalSince1970)),
+            externalID,
+            reference,
             String(retryCount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InterimSuspenseItem \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(amount))"
+        "InterimSuspenseItem \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(accountNumber) · \(String(sequence)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "INT") -> InterimSuspenseItem {
         InterimSuspenseItem(
             id: "\(prefix)-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 14),
-            exchangeRate: Double(seed % 104) / 100.0,
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            requiresReview: seed % 3 == 0,
-            interestRate: Double(seed % 108) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            externalID: "\(prefix)-10-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            counterpartyIBAN: "\(prefix)-12-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 25),
+            isReconciled: seed % 2 == 0,
+            isPrimary: seed % 3 == 0,
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            notes: ["3", "\(seed)"],
+            accountNumber: "\(prefix)-4-\(seed)",
+            sequence: Int64(seed &* 16),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            customerID: "\(prefix)-7-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            externalID: "\(prefix)-9-\(seed)",
+            reference: "\(prefix)-10-\(seed)",
+            retryCount: Int64(seed &* 22),
             status: InterimSuspenseItemStatus.allCases[seed % InterimSuspenseItemStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InterimSuspenseItem) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InterimSuspenseItem {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InterimSuspenseItem {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InterimSuspenseItem {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> InterimSuspenseItem {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> InterimSuspenseItem {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InterimSuspenseItem {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> InterimSuspenseItem {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InterimSuspenseItem {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> InterimSuspenseItem {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InterimSuspenseItem {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InterimSuspenseItem {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InterimSuspenseItem {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InterimSuspenseItem {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: InterimSuspenseItemStatus) -> InterimSuspenseItem {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case accountNumber
+        case sequence
+        case effectiveAt
+        case customerID
+        case createdAt
+        case externalID
+        case reference
+        case retryCount
+    }
+
+    public static func sorted(_ records: [InterimSuspenseItem], by key: SortKey, ascending: Bool = true) -> [InterimSuspenseItem] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InterimSuspenseItem]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

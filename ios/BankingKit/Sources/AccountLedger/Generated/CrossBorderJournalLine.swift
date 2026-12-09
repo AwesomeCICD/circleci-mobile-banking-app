@@ -4,148 +4,333 @@ import Foundation
 import BankingCore
 
 public enum CrossBorderJournalLineStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case draft
-    case rejected
-    case pending
-    case inReview
-    case approved
     case active
-    case settled
+    case expired
+    case queued
+    case pending
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .settled: return true
+        case .expired: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: CrossBorderJournalLine.
-public struct CrossBorderJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var isReconciled: Bool
-    public var sequence: Int64
-    public var productCode: String
-    public var riskScore: Double
-    public var externalID: String
-    public var currency: CurrencyCode
-    public var parentID: String?
+    public var settlementDate: Date
+    public var tags: [String]
     public var region: String
-    public var createdAt: Date
-    public var customerID: String
-    public var isPrimary: Bool
-    public var limitAmount: Money
     public var approvedBy: String?
-    public var feeAmount: Money
+    public var branchCode: String
+    public var reference: String
+    public var createdAt: Date
+    public var currency: CurrencyCode
+    public var merchantCategoryCode: Int64
+    public var requiresReview: Bool
+    public var closedAt: Date?
+    public var limitAmount: Money
+    public var customerID: String
     public var status: CrossBorderJournalLineStatus
 
-    public init(id: String, retryCount: Int64, isReconciled: Bool, sequence: Int64, productCode: String, riskScore: Double, externalID: String, currency: CurrencyCode, parentID: String?, region: String, createdAt: Date, customerID: String, isPrimary: Bool, limitAmount: Money, approvedBy: String?, feeAmount: Money, status: CrossBorderJournalLineStatus) {
+    public init(id: String, settlementDate: Date, tags: [String], region: String, approvedBy: String?, branchCode: String, reference: String, createdAt: Date, currency: CurrencyCode, merchantCategoryCode: Int64, requiresReview: Bool, closedAt: Date?, limitAmount: Money, customerID: String, status: CrossBorderJournalLineStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.isReconciled = isReconciled
-        self.sequence = sequence
-        self.productCode = productCode
-        self.riskScore = riskScore
-        self.externalID = externalID
-        self.currency = currency
-        self.parentID = parentID
+        self.settlementDate = settlementDate
+        self.tags = tags
         self.region = region
-        self.createdAt = createdAt
-        self.customerID = customerID
-        self.isPrimary = isPrimary
-        self.limitAmount = limitAmount
         self.approvedBy = approvedBy
-        self.feeAmount = feeAmount
+        self.branchCode = branchCode
+        self.reference = reference
+        self.createdAt = createdAt
+        self.currency = currency
+        self.merchantCategoryCode = merchantCategoryCode
+        self.requiresReview = requiresReview
+        self.closedAt = closedAt
+        self.limitAmount = limitAmount
+        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case isReconciled = "is_reconciled"
-        case sequence = "sequence"
-        case productCode = "product_code"
-        case riskScore = "risk_score"
-        case externalID = "external_i_d"
-        case currency = "currency"
-        case parentID = "parent_i_d"
+        case settlementDate = "settlement_date"
+        case tags = "tags"
         case region = "region"
-        case createdAt = "created_at"
-        case customerID = "customer_i_d"
-        case isPrimary = "is_primary"
-        case limitAmount = "limit_amount"
         case approvedBy = "approved_by"
-        case feeAmount = "fee_amount"
+        case branchCode = "branch_code"
+        case reference = "reference"
+        case createdAt = "created_at"
+        case currency = "currency"
+        case merchantCategoryCode = "merchant_category_code"
+        case requiresReview = "requires_review"
+        case closedAt = "closed_at"
+        case limitAmount = "limit_amount"
+        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "is_reconciled", "sequence", "product_code", "risk_score", "external_i_d", "currency", "parent_i_d", "region", "created_at", "customer_i_d", "is_primary", "limit_amount", "approved_by", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "tags", "region", "approved_by", "branch_code", "reference", "created_at", "currency", "merchant_category_code", "requires_review", "closed_at", "limit_amount", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            (isReconciled ? "Y" : "N"),
-            String(sequence),
-            productCode,
-            String(riskScore),
-            externalID,
-            currency.rawValue,
-            (parentID ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            tags.joined(separator: "|"),
             region,
-            String(Int(createdAt.timeIntervalSince1970)),
-            customerID,
-            (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(limitAmount),
             (approvedBy ?? ""),
-            MoneyFormatter.format(feeAmount),
+            branchCode,
+            reference,
+            String(Int(createdAt.timeIntervalSince1970)),
+            currency.rawValue,
+            String(merchantCategoryCode),
+            (requiresReview ? "Y" : "N"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(limitAmount),
+            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderJournalLine \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(sequence)) · \(productCode) · \(externalID)"
+        "CrossBorderJournalLine \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(region) · \(branchCode) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderJournalLine {
         CrossBorderJournalLine(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            isReconciled: seed % 3 == 0,
-            sequence: Int64(seed &* 13),
-            productCode: "\(prefix)-3-\(seed)",
-            riskScore: Double(seed % 104) / 100.0,
-            externalID: "\(prefix)-5-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            tags: ["1", "\(seed)"],
+            region: "\(prefix)-2-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            branchCode: "\(prefix)-4-\(seed)",
+            reference: "\(prefix)-5-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            region: "\(prefix)-8-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            customerID: "\(prefix)-10-\(seed)",
-            isPrimary: seed % 4 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-13-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 19),
+            requiresReview: seed % 2 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-12-\(seed)",
             status: CrossBorderJournalLineStatus.allCases[seed % CrossBorderJournalLineStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderJournalLine) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderJournalLine {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.region = Redaction.mask(region)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CrossBorderJournalLine {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CrossBorderJournalLine {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CrossBorderJournalLine {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CrossBorderJournalLine {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CrossBorderJournalLine {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CrossBorderJournalLine {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CrossBorderJournalLine {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CrossBorderJournalLine {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CrossBorderJournalLine {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CrossBorderJournalLine {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CrossBorderJournalLine {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CrossBorderJournalLine {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderJournalLine {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderJournalLineStatus) -> CrossBorderJournalLine {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case region
+        case branchCode
+        case reference
+        case createdAt
+        case merchantCategoryCode
+        case limitAmount
+        case customerID
+    }
+
+    public static func sorted(_ records: [CrossBorderJournalLine], by key: SortKey, ascending: Bool = true) -> [CrossBorderJournalLine] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderJournalLine]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

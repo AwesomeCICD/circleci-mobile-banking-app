@@ -19,7 +19,7 @@ public enum WholesaleLedgerEntryStatus: String, Codable, CaseIterable, Sendable 
 }
 
 /// AccountLedger record: WholesaleLedgerEntry.
-public struct WholesaleLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesaleLedgerEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var limitAmount: Money
     public var exchangeRate: Double
@@ -138,6 +138,219 @@ public struct WholesaleLedgerEntry: Codable, Hashable, Sendable, Identifiable, V
             notes: ["13", "\(seed)"],
             status: WholesaleLedgerEntryStatus.allCases[seed % WholesaleLedgerEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesaleLedgerEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesaleLedgerEntry {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.region = Redaction.mask(region)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesaleLedgerEntryStatus) -> WholesaleLedgerEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case exchangeRate
+        case productCode
+        case region
+        case accountNumber
+        case merchantCategoryCode
+        case createdAt
+        case reference
+    }
+
+    public static func sorted(_ records: [WholesaleLedgerEntry], by key: SortKey, ascending: Bool = true) -> [WholesaleLedgerEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [WholesaleLedgerEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

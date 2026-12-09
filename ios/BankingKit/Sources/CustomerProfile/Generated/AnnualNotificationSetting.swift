@@ -4,135 +4,337 @@ import Foundation
 import BankingCore
 
 public enum AnnualNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
+    case archived
     case expired
-    case rejected
-    case onHold
-    case active
-    case inReview
-    case submitted
-    case approved
+    case settled
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .rejected: return true
-        default: return false
+        case .archived, .expired, .settled, .reversed: return true
         }
     }
 }
 
 /// CustomerProfile record: AnnualNotificationSetting.
-public struct AnnualNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var customerID: String
-    public var riskScore: Double
-    public var currency: CurrencyCode
-    public var limitAmount: Money
-    public var effectiveAt: Date
-    public var externalID: String
-    public var sequence: Int64
-    public var settlementDate: Date
-    public var amount: Money
     public var exchangeRate: Double
+    public var postedAt: Date?
+    public var notes: [String]
     public var counterpartyIBAN: String
-    public var isReconciled: Bool
-    public var availableBalance: Money
+    public var requiresReview: Bool
+    public var riskScore: Double
+    public var limitAmount: Money
+    public var reference: String
+    public var createdAt: Date
+    public var currency: CurrencyCode
+    public var customerID: String
+    public var amount: Money
+    public var isPrimary: Bool
     public var status: AnnualNotificationSettingStatus
 
-    public init(id: String, customerID: String, riskScore: Double, currency: CurrencyCode, limitAmount: Money, effectiveAt: Date, externalID: String, sequence: Int64, settlementDate: Date, amount: Money, exchangeRate: Double, counterpartyIBAN: String, isReconciled: Bool, availableBalance: Money, status: AnnualNotificationSettingStatus) {
+    public init(id: String, exchangeRate: Double, postedAt: Date?, notes: [String], counterpartyIBAN: String, requiresReview: Bool, riskScore: Double, limitAmount: Money, reference: String, createdAt: Date, currency: CurrencyCode, customerID: String, amount: Money, isPrimary: Bool, status: AnnualNotificationSettingStatus) {
         self.id = id
-        self.customerID = customerID
-        self.riskScore = riskScore
-        self.currency = currency
-        self.limitAmount = limitAmount
-        self.effectiveAt = effectiveAt
-        self.externalID = externalID
-        self.sequence = sequence
-        self.settlementDate = settlementDate
-        self.amount = amount
         self.exchangeRate = exchangeRate
+        self.postedAt = postedAt
+        self.notes = notes
         self.counterpartyIBAN = counterpartyIBAN
-        self.isReconciled = isReconciled
-        self.availableBalance = availableBalance
+        self.requiresReview = requiresReview
+        self.riskScore = riskScore
+        self.limitAmount = limitAmount
+        self.reference = reference
+        self.createdAt = createdAt
+        self.currency = currency
+        self.customerID = customerID
+        self.amount = amount
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case customerID = "customer_i_d"
-        case riskScore = "risk_score"
-        case currency = "currency"
-        case limitAmount = "limit_amount"
-        case effectiveAt = "effective_at"
-        case externalID = "external_i_d"
-        case sequence = "sequence"
-        case settlementDate = "settlement_date"
-        case amount = "amount"
         case exchangeRate = "exchange_rate"
+        case postedAt = "posted_at"
+        case notes = "notes"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case isReconciled = "is_reconciled"
-        case availableBalance = "available_balance"
+        case requiresReview = "requires_review"
+        case riskScore = "risk_score"
+        case limitAmount = "limit_amount"
+        case reference = "reference"
+        case createdAt = "created_at"
+        case currency = "currency"
+        case customerID = "customer_i_d"
+        case amount = "amount"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "risk_score", "currency", "limit_amount", "effective_at", "external_i_d", "sequence", "settlement_date", "amount", "exchange_rate", "counterparty_i_b_a_n", "is_reconciled", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "posted_at", "notes", "counterparty_i_b_a_n", "requires_review", "risk_score", "limit_amount", "reference", "created_at", "currency", "customer_i_d", "amount", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            customerID,
-            String(riskScore),
-            currency.rawValue,
-            MoneyFormatter.format(limitAmount),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            externalID,
-            String(sequence),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
             String(exchangeRate),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            notes.joined(separator: "|"),
             counterpartyIBAN,
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(availableBalance),
+            (requiresReview ? "Y" : "N"),
+            String(riskScore),
+            MoneyFormatter.format(limitAmount),
+            reference,
+            String(Int(createdAt.timeIntervalSince1970)),
+            currency.rawValue,
+            customerID,
+            MoneyFormatter.format(amount),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualNotificationSetting \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(externalID)"
+        "AnnualNotificationSetting \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(limitAmount)) · \(reference) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualNotificationSetting {
         AnnualNotificationSetting(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            riskScore: Double(seed % 101) / 100.0,
+            exchangeRate: Double(seed % 100) / 100.0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            notes: ["2", "\(seed)"],
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            requiresReview: seed % 3 == 0,
+            riskScore: Double(seed % 105) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-7-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            externalID: "\(prefix)-5-\(seed)",
-            sequence: Int64(seed &* 17),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 109) / 100.0,
-            counterpartyIBAN: "\(prefix)-10-\(seed)",
-            isReconciled: seed % 4 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-10-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            isPrimary: seed % 2 == 0,
             status: AnnualNotificationSettingStatus.allCases[seed % AnnualNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualNotificationSetting {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> AnnualNotificationSetting {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> AnnualNotificationSetting {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> AnnualNotificationSetting {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> AnnualNotificationSetting {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> AnnualNotificationSetting {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> AnnualNotificationSetting {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> AnnualNotificationSetting {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> AnnualNotificationSetting {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> AnnualNotificationSetting {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> AnnualNotificationSetting {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> AnnualNotificationSetting {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> AnnualNotificationSetting {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> AnnualNotificationSetting {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualNotificationSettingStatus) -> AnnualNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case counterpartyIBAN
+        case riskScore
+        case limitAmount
+        case reference
+        case createdAt
+        case customerID
+        case amount
+    }
+
+    public static func sorted(_ records: [AnnualNotificationSetting], by key: SortKey, ascending: Bool = true) -> [AnnualNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

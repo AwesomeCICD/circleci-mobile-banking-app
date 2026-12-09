@@ -5,134 +5,310 @@ import BankingCore
 import Fees
 
 public enum BatchFeeWaiverRuleStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case queued
+    case expired
     case archived
-    case onHold
+    case cancelled
+    case reversed
     case submitted
-    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived: return true
+        case .expired, .archived, .cancelled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: BatchFeeWaiverRule.
-public struct BatchFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
+    public var availableBalance: Money
+    public var feeAmount: Money
+    public var region: String
+    public var settlementDate: Date
     public var limitAmount: Money
-    public var externalID: String
-    public var exchangeRate: Double
-    public var isReconciled: Bool
-    public var channel: String
-    public var amount: Money
-    public var requiresReview: Bool
-    public var reference: String
-    public var effectiveAt: Date
-    public var parentID: String?
-    public var approvedBy: String?
-    public var createdAt: Date
+    public var productCode: String
+    public var retryCount: Int64
+    public var interestRate: Double
+    public var branchCode: String
+    public var sequence: Int64
     public var status: BatchFeeWaiverRuleStatus
 
-    public init(id: String, tags: [String], limitAmount: Money, externalID: String, exchangeRate: Double, isReconciled: Bool, channel: String, amount: Money, requiresReview: Bool, reference: String, effectiveAt: Date, parentID: String?, approvedBy: String?, createdAt: Date, status: BatchFeeWaiverRuleStatus) {
+    public init(id: String, availableBalance: Money, feeAmount: Money, region: String, settlementDate: Date, limitAmount: Money, productCode: String, retryCount: Int64, interestRate: Double, branchCode: String, sequence: Int64, status: BatchFeeWaiverRuleStatus) {
         self.id = id
-        self.tags = tags
+        self.availableBalance = availableBalance
+        self.feeAmount = feeAmount
+        self.region = region
+        self.settlementDate = settlementDate
         self.limitAmount = limitAmount
-        self.externalID = externalID
-        self.exchangeRate = exchangeRate
-        self.isReconciled = isReconciled
-        self.channel = channel
-        self.amount = amount
-        self.requiresReview = requiresReview
-        self.reference = reference
-        self.effectiveAt = effectiveAt
-        self.parentID = parentID
-        self.approvedBy = approvedBy
-        self.createdAt = createdAt
+        self.productCode = productCode
+        self.retryCount = retryCount
+        self.interestRate = interestRate
+        self.branchCode = branchCode
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
+        case availableBalance = "available_balance"
+        case feeAmount = "fee_amount"
+        case region = "region"
+        case settlementDate = "settlement_date"
         case limitAmount = "limit_amount"
-        case externalID = "external_i_d"
-        case exchangeRate = "exchange_rate"
-        case isReconciled = "is_reconciled"
-        case channel = "channel"
-        case amount = "amount"
-        case requiresReview = "requires_review"
-        case reference = "reference"
-        case effectiveAt = "effective_at"
-        case parentID = "parent_i_d"
-        case approvedBy = "approved_by"
-        case createdAt = "created_at"
+        case productCode = "product_code"
+        case retryCount = "retry_count"
+        case interestRate = "interest_rate"
+        case branchCode = "branch_code"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "limit_amount", "external_i_d", "exchange_rate", "is_reconciled", "channel", "amount", "requires_review", "reference", "effective_at", "parent_i_d", "approved_by", "created_at", "status"]
+    public static let csvHeader: [String] = ["id", "available_balance", "fee_amount", "region", "settlement_date", "limit_amount", "product_code", "retry_count", "interest_rate", "branch_code", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
+            MoneyFormatter.format(availableBalance),
+            MoneyFormatter.format(feeAmount),
+            region,
+            String(Int(settlementDate.timeIntervalSince1970)),
             MoneyFormatter.format(limitAmount),
-            externalID,
-            String(exchangeRate),
-            (isReconciled ? "Y" : "N"),
-            channel,
-            MoneyFormatter.format(amount),
-            (requiresReview ? "Y" : "N"),
-            reference,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (parentID ?? ""),
-            (approvedBy ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
+            productCode,
+            String(retryCount),
+            String(interestRate),
+            branchCode,
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchFeeWaiverRule \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(externalID) · \(channel) · \(MoneyFormatter.format(amount))"
+        "BatchFeeWaiverRule \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(feeAmount)) · \(region) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchFeeWaiverRule {
         BatchFeeWaiverRule(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-2-\(seed)",
-            exchangeRate: Double(seed % 103) / 100.0,
-            isReconciled: seed % 3 == 0,
-            channel: "\(prefix)-5-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            requiresReview: seed % 3 == 0,
-            reference: "\(prefix)-8-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            region: "\(prefix)-2-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-5-\(seed)",
+            retryCount: Int64(seed &* 17),
+            interestRate: Double(seed % 107) / 100.0,
+            branchCode: "\(prefix)-8-\(seed)",
+            sequence: Int64(seed &* 20),
             status: BatchFeeWaiverRuleStatus.allCases[seed % BatchFeeWaiverRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchFeeWaiverRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchFeeWaiverRule {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.productCode = Redaction.mask(productCode)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> BatchFeeWaiverRule {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BatchFeeWaiverRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BatchFeeWaiverRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchFeeWaiverRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BatchFeeWaiverRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BatchFeeWaiverRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BatchFeeWaiverRule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> BatchFeeWaiverRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> BatchFeeWaiverRule {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BatchFeeWaiverRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchFeeWaiverRuleStatus) -> BatchFeeWaiverRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case feeAmount
+        case region
+        case settlementDate
+        case limitAmount
+        case productCode
+        case retryCount
+        case interestRate
+        case branchCode
+        case sequence
+    }
+
+    public static func sorted(_ records: [BatchFeeWaiverRule], by key: SortKey, ascending: Bool = true) -> [BatchFeeWaiverRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchFeeWaiverRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

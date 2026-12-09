@@ -6,79 +6,79 @@ import IBAN
 import AccountLedger
 
 public enum InstantConsentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case active
-    case onHold
-    case cancelled
-    case inReview
-    case pending
     case queued
+    case reversed
+    case pending
+    case failed
+    case submitted
+    case archived
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled: return true
+        case .reversed, .failed, .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: InstantConsentRecord.
-public struct InstantConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var isPrimary: Bool
-    public var feeAmount: Money
-    public var channel: String
-    public var interestRate: Double
-    public var productCode: String
-    public var currency: CurrencyCode
-    public var accountNumber: String
-    public var sequence: Int64
-    public var region: String
-    public var notes: [String]
     public var settlementDate: Date
-    public var requiresReview: Bool
-    public var createdAt: Date
+    public var amount: Money
+    public var merchantCategoryCode: Int64
+    public var feeAmount: Money
+    public var postedAt: Date?
+    public var availableBalance: Money
+    public var exchangeRate: Double
+    public var currency: CurrencyCode
+    public var memo: String?
+    public var tags: [String]
+    public var productCode: String
+    public var approvedBy: String?
     public var limitAmount: Money
+    public var externalID: String
+    public var branchCode: String
     public var status: InstantConsentRecordStatus
 
-    public init(id: String, amount: Money, isPrimary: Bool, feeAmount: Money, channel: String, interestRate: Double, productCode: String, currency: CurrencyCode, accountNumber: String, sequence: Int64, region: String, notes: [String], settlementDate: Date, requiresReview: Bool, createdAt: Date, limitAmount: Money, status: InstantConsentRecordStatus) {
+    public init(id: String, settlementDate: Date, amount: Money, merchantCategoryCode: Int64, feeAmount: Money, postedAt: Date?, availableBalance: Money, exchangeRate: Double, currency: CurrencyCode, memo: String?, tags: [String], productCode: String, approvedBy: String?, limitAmount: Money, externalID: String, branchCode: String, status: InstantConsentRecordStatus) {
         self.id = id
-        self.amount = amount
-        self.isPrimary = isPrimary
-        self.feeAmount = feeAmount
-        self.channel = channel
-        self.interestRate = interestRate
-        self.productCode = productCode
-        self.currency = currency
-        self.accountNumber = accountNumber
-        self.sequence = sequence
-        self.region = region
-        self.notes = notes
         self.settlementDate = settlementDate
-        self.requiresReview = requiresReview
-        self.createdAt = createdAt
+        self.amount = amount
+        self.merchantCategoryCode = merchantCategoryCode
+        self.feeAmount = feeAmount
+        self.postedAt = postedAt
+        self.availableBalance = availableBalance
+        self.exchangeRate = exchangeRate
+        self.currency = currency
+        self.memo = memo
+        self.tags = tags
+        self.productCode = productCode
+        self.approvedBy = approvedBy
         self.limitAmount = limitAmount
+        self.externalID = externalID
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case isPrimary = "is_primary"
-        case feeAmount = "fee_amount"
-        case channel = "channel"
-        case interestRate = "interest_rate"
-        case productCode = "product_code"
-        case currency = "currency"
-        case accountNumber = "account_number"
-        case sequence = "sequence"
-        case region = "region"
-        case notes = "notes"
         case settlementDate = "settlement_date"
-        case requiresReview = "requires_review"
-        case createdAt = "created_at"
+        case amount = "amount"
+        case merchantCategoryCode = "merchant_category_code"
+        case feeAmount = "fee_amount"
+        case postedAt = "posted_at"
+        case availableBalance = "available_balance"
+        case exchangeRate = "exchange_rate"
+        case currency = "currency"
+        case memo = "memo"
+        case tags = "tags"
+        case productCode = "product_code"
+        case approvedBy = "approved_by"
         case limitAmount = "limit_amount"
+        case externalID = "external_i_d"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
@@ -86,66 +86,309 @@ public struct InstantConsentRecord: Codable, Hashable, Sendable, Identifiable, V
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "is_primary", "fee_amount", "channel", "interest_rate", "product_code", "currency", "account_number", "sequence", "region", "notes", "settlement_date", "requires_review", "created_at", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "amount", "merchant_category_code", "fee_amount", "posted_at", "available_balance", "exchange_rate", "currency", "memo", "tags", "product_code", "approved_by", "limit_amount", "external_i_d", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(feeAmount),
-            channel,
-            String(interestRate),
-            productCode,
-            currency.rawValue,
-            accountNumber,
-            String(sequence),
-            region,
-            notes.joined(separator: "|"),
             String(Int(settlementDate.timeIntervalSince1970)),
-            (requiresReview ? "Y" : "N"),
-            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(amount),
+            String(merchantCategoryCode),
+            MoneyFormatter.format(feeAmount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(availableBalance),
+            String(exchangeRate),
+            currency.rawValue,
+            (memo ?? ""),
+            tags.joined(separator: "|"),
+            productCode,
+            (approvedBy ?? ""),
             MoneyFormatter.format(limitAmount),
+            externalID,
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantConsentRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(feeAmount)) · \(channel) · \(productCode)"
+        "InstantConsentRecord \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantConsentRecord {
         InstantConsentRecord(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            isPrimary: seed % 3 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-3-\(seed)",
-            interestRate: Double(seed % 104) / 100.0,
-            productCode: "\(prefix)-5-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 13),
+            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 106) / 100.0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            accountNumber: "\(prefix)-7-\(seed)",
-            sequence: Int64(seed &* 19),
-            region: "\(prefix)-9-\(seed)",
-            notes: ["10", "\(seed)"],
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            requiresReview: seed % 2 == 0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
-            limitAmount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            tags: ["9", "\(seed)"],
+            productCode: "\(prefix)-10-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-13-\(seed)",
+            branchCode: "\(prefix)-14-\(seed)",
             status: InstantConsentRecordStatus.allCases[seed % InstantConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantConsentRecord {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.externalID = Redaction.mask(externalID)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InstantConsentRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InstantConsentRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InstantConsentRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> InstantConsentRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> InstantConsentRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> InstantConsentRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InstantConsentRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantConsentRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InstantConsentRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> InstantConsentRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> InstantConsentRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> InstantConsentRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> InstantConsentRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InstantConsentRecord {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> InstantConsentRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantConsentRecordStatus) -> InstantConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case amount
+        case merchantCategoryCode
+        case feeAmount
+        case availableBalance
+        case exchangeRate
+        case productCode
+        case limitAmount
+        case externalID
+        case branchCode
+    }
+
+    public static func sorted(_ records: [InstantConsentRecord], by key: SortKey, ascending: Bool = true) -> [InstantConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

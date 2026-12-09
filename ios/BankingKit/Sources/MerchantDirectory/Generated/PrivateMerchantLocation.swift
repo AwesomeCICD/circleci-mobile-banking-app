@@ -23,7 +23,7 @@ public enum PrivateMerchantLocationStatus: String, Codable, CaseIterable, Sendab
 }
 
 /// MerchantDirectory record: PrivateMerchantLocation.
-public struct PrivateMerchantLocation: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateMerchantLocation: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var requiresReview: Bool
     public var feeAmount: Money
@@ -136,6 +136,220 @@ public struct PrivateMerchantLocation: Codable, Hashable, Sendable, Identifiable
             effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
             status: PrivateMerchantLocationStatus.allCases[seed % PrivateMerchantLocationStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateMerchantLocation) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateMerchantLocation {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PrivateMerchantLocation {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PrivateMerchantLocation {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PrivateMerchantLocation {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PrivateMerchantLocation {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PrivateMerchantLocation {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PrivateMerchantLocation {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PrivateMerchantLocation {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PrivateMerchantLocation {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PrivateMerchantLocation {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PrivateMerchantLocation {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> PrivateMerchantLocation {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PrivateMerchantLocation {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PrivateMerchantLocation {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateMerchantLocationStatus) -> PrivateMerchantLocation {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case accountNumber
+        case limitAmount
+        case productCode
+        case interestRate
+        case retryCount
+        case exchangeRate
+        case externalID
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [PrivateMerchantLocation], by key: SortKey, ascending: Bool = true) -> [PrivateMerchantLocation] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateMerchantLocation]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

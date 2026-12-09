@@ -20,7 +20,7 @@ public enum RecurringContactPointStatus: String, Codable, CaseIterable, Sendable
 }
 
 /// CustomerProfile record: RecurringContactPoint.
-public struct RecurringContactPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringContactPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var createdAt: Date
     public var interestRate: Double
@@ -140,6 +140,234 @@ public struct RecurringContactPoint: Codable, Hashable, Sendable, Identifiable, 
             tags: ["13", "\(seed)"],
             status: RecurringContactPointStatus.allCases[seed % RecurringContactPointStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringContactPoint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringContactPoint {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.notes = Redaction.mask(notes)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.reference = Redaction.mask(reference)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RecurringContactPoint {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RecurringContactPoint {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RecurringContactPoint {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RecurringContactPoint {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RecurringContactPoint {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RecurringContactPoint {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RecurringContactPoint {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RecurringContactPoint {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RecurringContactPoint {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RecurringContactPoint {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RecurringContactPoint {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RecurringContactPoint {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RecurringContactPoint {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RecurringContactPoint {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringContactPointStatus) -> RecurringContactPoint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case interestRate
+        case region
+        case channel
+        case amount
+        case effectiveAt
+        case reference
+        case sequence
+        case branchCode
+        case riskScore
+        case externalID
+    }
+
+    public static func sorted(_ records: [RecurringContactPoint], by key: SortKey, ascending: Bool = true) -> [RecurringContactPoint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringContactPoint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

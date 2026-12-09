@@ -5,120 +5,271 @@ import BankingCore
 import Payments
 
 public enum InstantExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
+    case archived
+    case inReview
+    case queued
     case failed
-    case expired
-    case reversed
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed, .expired, .reversed: return true
+        case .archived, .failed: return true
+        default: return false
         }
     }
 }
 
 /// RewardsEngine record: InstantExpiryNotice.
-public struct InstantExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var isReconciled: Bool
-    public var postedAt: Date?
-    public var reference: String
+    public var accountNumber: String
     public var customerID: String
-    public var branchCode: String
+    public var currency: CurrencyCode
     public var productCode: String
-    public var merchantCategoryCode: Int64
+    public var tags: [String]
+    public var externalID: String
+    public var interestRate: Double
+    public var limitAmount: Money
     public var createdAt: Date
-    public var effectiveAt: Date
-    public var riskScore: Double
     public var status: InstantExpiryNoticeStatus
 
-    public init(id: String, tags: [String], isReconciled: Bool, postedAt: Date?, reference: String, customerID: String, branchCode: String, productCode: String, merchantCategoryCode: Int64, createdAt: Date, effectiveAt: Date, riskScore: Double, status: InstantExpiryNoticeStatus) {
+    public init(id: String, accountNumber: String, customerID: String, currency: CurrencyCode, productCode: String, tags: [String], externalID: String, interestRate: Double, limitAmount: Money, createdAt: Date, status: InstantExpiryNoticeStatus) {
         self.id = id
-        self.tags = tags
-        self.isReconciled = isReconciled
-        self.postedAt = postedAt
-        self.reference = reference
+        self.accountNumber = accountNumber
         self.customerID = customerID
-        self.branchCode = branchCode
+        self.currency = currency
         self.productCode = productCode
-        self.merchantCategoryCode = merchantCategoryCode
+        self.tags = tags
+        self.externalID = externalID
+        self.interestRate = interestRate
+        self.limitAmount = limitAmount
         self.createdAt = createdAt
-        self.effectiveAt = effectiveAt
-        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case isReconciled = "is_reconciled"
-        case postedAt = "posted_at"
-        case reference = "reference"
+        case accountNumber = "account_number"
         case customerID = "customer_i_d"
-        case branchCode = "branch_code"
+        case currency = "currency"
         case productCode = "product_code"
-        case merchantCategoryCode = "merchant_category_code"
+        case tags = "tags"
+        case externalID = "external_i_d"
+        case interestRate = "interest_rate"
+        case limitAmount = "limit_amount"
         case createdAt = "created_at"
-        case effectiveAt = "effective_at"
-        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "is_reconciled", "posted_at", "reference", "customer_i_d", "branch_code", "product_code", "merchant_category_code", "created_at", "effective_at", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "customer_i_d", "currency", "product_code", "tags", "external_i_d", "interest_rate", "limit_amount", "created_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            (isReconciled ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            reference,
+            accountNumber,
             customerID,
-            branchCode,
+            currency.rawValue,
             productCode,
-            String(merchantCategoryCode),
+            tags.joined(separator: "|"),
+            externalID,
+            String(interestRate),
+            MoneyFormatter.format(limitAmount),
             String(Int(createdAt.timeIntervalSince1970)),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantExpiryNotice \(id) [\(status.rawValue)] \(reference) · \(customerID) · \(branchCode) · \(productCode)"
+        "InstantExpiryNotice \(id) [\(status.rawValue)] \(accountNumber) · \(customerID) · \(productCode) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantExpiryNotice {
         InstantExpiryNotice(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            isReconciled: seed % 3 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            reference: "\(prefix)-3-\(seed)",
-            customerID: "\(prefix)-4-\(seed)",
-            branchCode: "\(prefix)-5-\(seed)",
-            productCode: "\(prefix)-6-\(seed)",
-            merchantCategoryCode: Int64(seed &* 18),
+            accountNumber: "\(prefix)-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            productCode: "\(prefix)-3-\(seed)",
+            tags: ["4", "\(seed)"],
+            externalID: "\(prefix)-5-\(seed)",
+            interestRate: Double(seed % 106) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
             createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            riskScore: Double(seed % 110) / 100.0,
             status: InstantExpiryNoticeStatus.allCases[seed % InstantExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantExpiryNotice {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.customerID = Redaction.mask(customerID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InstantExpiryNotice {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> InstantExpiryNotice {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantExpiryNotice {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> InstantExpiryNotice {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> InstantExpiryNotice {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InstantExpiryNotice {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InstantExpiryNotice {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> InstantExpiryNotice {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InstantExpiryNotice {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantExpiryNoticeStatus) -> InstantExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case customerID
+        case productCode
+        case externalID
+        case interestRate
+        case limitAmount
+        case createdAt
+    }
+
+    public static func sorted(_ records: [InstantExpiryNotice], by key: SortKey, ascending: Bool = true) -> [InstantExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

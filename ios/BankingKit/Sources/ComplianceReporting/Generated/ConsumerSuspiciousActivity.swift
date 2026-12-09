@@ -6,142 +6,358 @@ import IBAN
 import AccountLedger
 
 public enum ConsumerSuspiciousActivityStatus: String, Codable, CaseIterable, Sendable {
-    case pending
+    case draft
     case cancelled
     case reversed
-    case onHold
-    case failed
-    case draft
     case inReview
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed, .failed: return true
+        case .cancelled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: ConsumerSuspiciousActivity.
-public struct ConsumerSuspiciousActivity: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerSuspiciousActivity: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var productCode: String
+    public var merchantCategoryCode: Int64
     public var interestRate: Double
     public var reference: String
-    public var region: String
     public var closedAt: Date?
-    public var channel: String
-    public var parentID: String?
-    public var amount: Money
-    public var customerID: String
-    public var isPrimary: Bool
-    public var tags: [String]
-    public var createdAt: Date
+    public var effectiveAt: Date
     public var notes: [String]
-    public var isReconciled: Bool
+    public var availableBalance: Money
+    public var approvedBy: String?
+    public var branchCode: String
+    public var settlementDate: Date
+    public var externalID: String
+    public var postedAt: Date?
+    public var accountNumber: String
+    public var parentID: String?
     public var status: ConsumerSuspiciousActivityStatus
 
-    public init(id: String, productCode: String, interestRate: Double, reference: String, region: String, closedAt: Date?, channel: String, parentID: String?, amount: Money, customerID: String, isPrimary: Bool, tags: [String], createdAt: Date, notes: [String], isReconciled: Bool, status: ConsumerSuspiciousActivityStatus) {
+    public init(id: String, merchantCategoryCode: Int64, interestRate: Double, reference: String, closedAt: Date?, effectiveAt: Date, notes: [String], availableBalance: Money, approvedBy: String?, branchCode: String, settlementDate: Date, externalID: String, postedAt: Date?, accountNumber: String, parentID: String?, status: ConsumerSuspiciousActivityStatus) {
         self.id = id
-        self.productCode = productCode
+        self.merchantCategoryCode = merchantCategoryCode
         self.interestRate = interestRate
         self.reference = reference
-        self.region = region
         self.closedAt = closedAt
-        self.channel = channel
-        self.parentID = parentID
-        self.amount = amount
-        self.customerID = customerID
-        self.isPrimary = isPrimary
-        self.tags = tags
-        self.createdAt = createdAt
+        self.effectiveAt = effectiveAt
         self.notes = notes
-        self.isReconciled = isReconciled
+        self.availableBalance = availableBalance
+        self.approvedBy = approvedBy
+        self.branchCode = branchCode
+        self.settlementDate = settlementDate
+        self.externalID = externalID
+        self.postedAt = postedAt
+        self.accountNumber = accountNumber
+        self.parentID = parentID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case productCode = "product_code"
+        case merchantCategoryCode = "merchant_category_code"
         case interestRate = "interest_rate"
         case reference = "reference"
-        case region = "region"
         case closedAt = "closed_at"
-        case channel = "channel"
-        case parentID = "parent_i_d"
-        case amount = "amount"
-        case customerID = "customer_i_d"
-        case isPrimary = "is_primary"
-        case tags = "tags"
-        case createdAt = "created_at"
+        case effectiveAt = "effective_at"
         case notes = "notes"
-        case isReconciled = "is_reconciled"
+        case availableBalance = "available_balance"
+        case approvedBy = "approved_by"
+        case branchCode = "branch_code"
+        case settlementDate = "settlement_date"
+        case externalID = "external_i_d"
+        case postedAt = "posted_at"
+        case accountNumber = "account_number"
+        case parentID = "parent_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "product_code", "interest_rate", "reference", "region", "closed_at", "channel", "parent_i_d", "amount", "customer_i_d", "is_primary", "tags", "created_at", "notes", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "merchant_category_code", "interest_rate", "reference", "closed_at", "effective_at", "notes", "available_balance", "approved_by", "branch_code", "settlement_date", "external_i_d", "posted_at", "account_number", "parent_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            productCode,
+            String(merchantCategoryCode),
             String(interestRate),
             reference,
-            region,
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            channel,
-            (parentID ?? ""),
-            MoneyFormatter.format(amount),
-            customerID,
-            (isPrimary ? "Y" : "N"),
-            tags.joined(separator: "|"),
-            String(Int(createdAt.timeIntervalSince1970)),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             notes.joined(separator: "|"),
-            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(availableBalance),
+            (approvedBy ?? ""),
+            branchCode,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            externalID,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            accountNumber,
+            (parentID ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerSuspiciousActivity \(id) [\(status.rawValue)] \(productCode) · \(reference) · \(region) · \(channel)"
+        "ConsumerSuspiciousActivity \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(reference) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerSuspiciousActivity {
         ConsumerSuspiciousActivity(
             id: "\(prefix)-\(seed)",
-            productCode: "\(prefix)-0-\(seed)",
+            merchantCategoryCode: Int64(seed &* 11),
             interestRate: Double(seed % 101) / 100.0,
             reference: "\(prefix)-2-\(seed)",
-            region: "\(prefix)-3-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            channel: "\(prefix)-5-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            customerID: "\(prefix)-8-\(seed)",
-            isPrimary: seed % 2 == 0,
-            tags: ["10", "\(seed)"],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            notes: ["12", "\(seed)"],
-            isReconciled: seed % 3 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            notes: ["5", "\(seed)"],
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            branchCode: "\(prefix)-8-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            externalID: "\(prefix)-10-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
+            accountNumber: "\(prefix)-12-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-13-\(seed)",
             status: ConsumerSuspiciousActivityStatus.allCases[seed % ConsumerSuspiciousActivityStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerSuspiciousActivity) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.notes = Redaction.mask(notes)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerSuspiciousActivityStatus) -> ConsumerSuspiciousActivity {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case interestRate
+        case reference
+        case effectiveAt
+        case availableBalance
+        case branchCode
+        case settlementDate
+        case externalID
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [ConsumerSuspiciousActivity], by key: SortKey, ascending: Bool = true) -> [ConsumerSuspiciousActivity] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerSuspiciousActivity]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

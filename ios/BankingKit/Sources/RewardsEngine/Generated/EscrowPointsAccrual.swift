@@ -22,7 +22,7 @@ public enum EscrowPointsAccrualStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// RewardsEngine record: EscrowPointsAccrual.
-public struct EscrowPointsAccrual: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowPointsAccrual: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var merchantCategoryCode: Int64
     public var externalID: String
@@ -124,6 +124,190 @@ public struct EscrowPointsAccrual: Codable, Hashable, Sendable, Identifiable, Va
             isPrimary: seed % 3 == 0,
             status: EscrowPointsAccrualStatus.allCases[seed % EscrowPointsAccrualStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowPointsAccrual) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowPointsAccrual {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> EscrowPointsAccrual {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> EscrowPointsAccrual {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> EscrowPointsAccrual {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> EscrowPointsAccrual {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> EscrowPointsAccrual {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> EscrowPointsAccrual {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> EscrowPointsAccrual {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> EscrowPointsAccrual {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> EscrowPointsAccrual {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> EscrowPointsAccrual {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> EscrowPointsAccrual {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowPointsAccrualStatus) -> EscrowPointsAccrual {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case externalID
+        case riskScore
+        case amount
+        case interestRate
+        case retryCount
+    }
+
+    public static func sorted(_ records: [EscrowPointsAccrual], by key: SortKey, ascending: Bool = true) -> [EscrowPointsAccrual] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowPointsAccrual]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

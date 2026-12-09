@@ -6,115 +6,299 @@ import Cards
 import Limits
 
 public enum RegionalDeviceFingerprintStatus: String, Codable, CaseIterable, Sendable {
-    case draft
+    case expired
+    case submitted
+    case active
+    case queued
     case inReview
-    case reversed
-    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed: return true
+        case .expired: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: RegionalDeviceFingerprint.
-public struct RegionalDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var isPrimary: Bool
+    public var isReconciled: Bool
+    public var externalID: String
     public var approvedBy: String?
-    public var effectiveAt: Date
-    public var requiresReview: Bool
-    public var customerID: String
-    public var closedAt: Date?
     public var channel: String
-    public var amount: Money
-    public var interestRate: Double
     public var settlementDate: Date
-    public var exchangeRate: Double
+    public var retryCount: Int64
+    public var region: String
+    public var requiresReview: Bool
+    public var interestRate: Double
+    public var customerID: String
     public var status: RegionalDeviceFingerprintStatus
 
-    public init(id: String, approvedBy: String?, effectiveAt: Date, requiresReview: Bool, customerID: String, closedAt: Date?, channel: String, amount: Money, interestRate: Double, settlementDate: Date, exchangeRate: Double, status: RegionalDeviceFingerprintStatus) {
+    public init(id: String, isPrimary: Bool, isReconciled: Bool, externalID: String, approvedBy: String?, channel: String, settlementDate: Date, retryCount: Int64, region: String, requiresReview: Bool, interestRate: Double, customerID: String, status: RegionalDeviceFingerprintStatus) {
         self.id = id
+        self.isPrimary = isPrimary
+        self.isReconciled = isReconciled
+        self.externalID = externalID
         self.approvedBy = approvedBy
-        self.effectiveAt = effectiveAt
-        self.requiresReview = requiresReview
-        self.customerID = customerID
-        self.closedAt = closedAt
         self.channel = channel
-        self.amount = amount
-        self.interestRate = interestRate
         self.settlementDate = settlementDate
-        self.exchangeRate = exchangeRate
+        self.retryCount = retryCount
+        self.region = region
+        self.requiresReview = requiresReview
+        self.interestRate = interestRate
+        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case isPrimary = "is_primary"
+        case isReconciled = "is_reconciled"
+        case externalID = "external_i_d"
         case approvedBy = "approved_by"
-        case effectiveAt = "effective_at"
-        case requiresReview = "requires_review"
-        case customerID = "customer_i_d"
-        case closedAt = "closed_at"
         case channel = "channel"
-        case amount = "amount"
-        case interestRate = "interest_rate"
         case settlementDate = "settlement_date"
-        case exchangeRate = "exchange_rate"
+        case retryCount = "retry_count"
+        case region = "region"
+        case requiresReview = "requires_review"
+        case interestRate = "interest_rate"
+        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "approved_by", "effective_at", "requires_review", "customer_i_d", "closed_at", "channel", "amount", "interest_rate", "settlement_date", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "is_reconciled", "external_i_d", "approved_by", "channel", "settlement_date", "retry_count", "region", "requires_review", "interest_rate", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            (isPrimary ? "Y" : "N"),
+            (isReconciled ? "Y" : "N"),
+            externalID,
             (approvedBy ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (requiresReview ? "Y" : "N"),
-            customerID,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             channel,
-            MoneyFormatter.format(amount),
-            String(interestRate),
             String(Int(settlementDate.timeIntervalSince1970)),
-            String(exchangeRate),
+            String(retryCount),
+            region,
+            (requiresReview ? "Y" : "N"),
+            String(interestRate),
+            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalDeviceFingerprint \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(customerID) · \(channel) · \(MoneyFormatter.format(amount))"
+        "RegionalDeviceFingerprint \(id) [\(status.rawValue)] \(externalID) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalDeviceFingerprint {
         RegionalDeviceFingerprint(
             id: "\(prefix)-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            isPrimary: seed % 2 == 0,
+            isReconciled: seed % 3 == 0,
+            externalID: "\(prefix)-2-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            channel: "\(prefix)-4-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            retryCount: Int64(seed &* 17),
+            region: "\(prefix)-7-\(seed)",
             requiresReview: seed % 4 == 0,
-            customerID: "\(prefix)-3-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            channel: "\(prefix)-5-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 107) / 100.0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            exchangeRate: Double(seed % 109) / 100.0,
+            interestRate: Double(seed % 109) / 100.0,
+            customerID: "\(prefix)-10-\(seed)",
             status: RegionalDeviceFingerprintStatus.allCases[seed % RegionalDeviceFingerprintStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalDeviceFingerprint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.channel = Redaction.mask(channel)
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalDeviceFingerprintStatus) -> RegionalDeviceFingerprint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case channel
+        case settlementDate
+        case retryCount
+        case region
+        case interestRate
+        case customerID
+    }
+
+    public static func sorted(_ records: [RegionalDeviceFingerprint], by key: SortKey, ascending: Bool = true) -> [RegionalDeviceFingerprint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalDeviceFingerprint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

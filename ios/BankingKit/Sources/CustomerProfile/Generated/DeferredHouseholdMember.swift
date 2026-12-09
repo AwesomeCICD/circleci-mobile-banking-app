@@ -4,138 +4,323 @@ import Foundation
 import BankingCore
 
 public enum DeferredHouseholdMemberStatus: String, Codable, CaseIterable, Sendable {
+    case active
+    case failed
+    case draft
     case submitted
-    case rejected
-    case cancelled
-    case expired
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .cancelled, .expired: return true
+        case .failed, .archived: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: DeferredHouseholdMember.
-public struct DeferredHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var reference: String
-    public var channel: String
-    public var riskScore: Double
-    public var isReconciled: Bool
-    public var exchangeRate: Double
-    public var currency: CurrencyCode
+    public var accountNumber: String
+    public var externalID: String
+    public var feeAmount: Money
     public var counterpartyIBAN: String
-    public var limitAmount: Money
-    public var notes: [String]
-    public var tags: [String]
-    public var settlementDate: Date
     public var createdAt: Date
+    public var productCode: String
+    public var isReconciled: Bool
     public var postedAt: Date?
-    public var branchCode: String
+    public var limitAmount: Money
+    public var retryCount: Int64
+    public var isPrimary: Bool
+    public var effectiveAt: Date
     public var status: DeferredHouseholdMemberStatus
 
-    public init(id: String, reference: String, channel: String, riskScore: Double, isReconciled: Bool, exchangeRate: Double, currency: CurrencyCode, counterpartyIBAN: String, limitAmount: Money, notes: [String], tags: [String], settlementDate: Date, createdAt: Date, postedAt: Date?, branchCode: String, status: DeferredHouseholdMemberStatus) {
+    public init(id: String, accountNumber: String, externalID: String, feeAmount: Money, counterpartyIBAN: String, createdAt: Date, productCode: String, isReconciled: Bool, postedAt: Date?, limitAmount: Money, retryCount: Int64, isPrimary: Bool, effectiveAt: Date, status: DeferredHouseholdMemberStatus) {
         self.id = id
-        self.reference = reference
-        self.channel = channel
-        self.riskScore = riskScore
-        self.isReconciled = isReconciled
-        self.exchangeRate = exchangeRate
-        self.currency = currency
+        self.accountNumber = accountNumber
+        self.externalID = externalID
+        self.feeAmount = feeAmount
         self.counterpartyIBAN = counterpartyIBAN
-        self.limitAmount = limitAmount
-        self.notes = notes
-        self.tags = tags
-        self.settlementDate = settlementDate
         self.createdAt = createdAt
+        self.productCode = productCode
+        self.isReconciled = isReconciled
         self.postedAt = postedAt
-        self.branchCode = branchCode
+        self.limitAmount = limitAmount
+        self.retryCount = retryCount
+        self.isPrimary = isPrimary
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case reference = "reference"
-        case channel = "channel"
-        case riskScore = "risk_score"
-        case isReconciled = "is_reconciled"
-        case exchangeRate = "exchange_rate"
-        case currency = "currency"
+        case accountNumber = "account_number"
+        case externalID = "external_i_d"
+        case feeAmount = "fee_amount"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case limitAmount = "limit_amount"
-        case notes = "notes"
-        case tags = "tags"
-        case settlementDate = "settlement_date"
         case createdAt = "created_at"
+        case productCode = "product_code"
+        case isReconciled = "is_reconciled"
         case postedAt = "posted_at"
-        case branchCode = "branch_code"
+        case limitAmount = "limit_amount"
+        case retryCount = "retry_count"
+        case isPrimary = "is_primary"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "channel", "risk_score", "is_reconciled", "exchange_rate", "currency", "counterparty_i_b_a_n", "limit_amount", "notes", "tags", "settlement_date", "created_at", "posted_at", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "external_i_d", "fee_amount", "counterparty_i_b_a_n", "created_at", "product_code", "is_reconciled", "posted_at", "limit_amount", "retry_count", "is_primary", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            reference,
-            channel,
-            String(riskScore),
-            (isReconciled ? "Y" : "N"),
-            String(exchangeRate),
-            currency.rawValue,
+            accountNumber,
+            externalID,
+            MoneyFormatter.format(feeAmount),
             counterpartyIBAN,
-            MoneyFormatter.format(limitAmount),
-            notes.joined(separator: "|"),
-            tags.joined(separator: "|"),
-            String(Int(settlementDate.timeIntervalSince1970)),
             String(Int(createdAt.timeIntervalSince1970)),
+            productCode,
+            (isReconciled ? "Y" : "N"),
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            branchCode,
+            MoneyFormatter.format(limitAmount),
+            String(retryCount),
+            (isPrimary ? "Y" : "N"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredHouseholdMember \(id) [\(status.rawValue)] \(reference) · \(channel) · \(counterpartyIBAN) · \(MoneyFormatter.format(limitAmount))"
+        "DeferredHouseholdMember \(id) [\(status.rawValue)] \(accountNumber) · \(externalID) · \(MoneyFormatter.format(feeAmount)) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredHouseholdMember {
         DeferredHouseholdMember(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            channel: "\(prefix)-1-\(seed)",
-            riskScore: Double(seed % 102) / 100.0,
+            accountNumber: "\(prefix)-0-\(seed)",
+            externalID: "\(prefix)-1-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            productCode: "\(prefix)-5-\(seed)",
             isReconciled: seed % 2 == 0,
-            exchangeRate: Double(seed % 104) / 100.0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            counterpartyIBAN: "\(prefix)-6-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            notes: ["8", "\(seed)"],
-            tags: ["9", "\(seed)"],
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
-            branchCode: "\(prefix)-13-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 20),
+            isPrimary: seed % 3 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
             status: DeferredHouseholdMemberStatus.allCases[seed % DeferredHouseholdMemberStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredHouseholdMember) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredHouseholdMember {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.externalID = Redaction.mask(externalID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DeferredHouseholdMember {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DeferredHouseholdMember {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DeferredHouseholdMember {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DeferredHouseholdMember {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DeferredHouseholdMember {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DeferredHouseholdMember {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DeferredHouseholdMember {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DeferredHouseholdMember {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DeferredHouseholdMember {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DeferredHouseholdMember {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DeferredHouseholdMember {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredHouseholdMember {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredHouseholdMemberStatus) -> DeferredHouseholdMember {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case externalID
+        case feeAmount
+        case counterpartyIBAN
+        case createdAt
+        case productCode
+        case limitAmount
+        case retryCount
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [DeferredHouseholdMember], by key: SortKey, ascending: Bool = true) -> [DeferredHouseholdMember] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredHouseholdMember]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

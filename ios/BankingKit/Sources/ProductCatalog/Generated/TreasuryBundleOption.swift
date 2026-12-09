@@ -5,112 +5,385 @@ import BankingCore
 import Fees
 
 public enum TreasuryBundleOptionStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case archived
-    case cancelled
+    case failed
     case onHold
-    case queued
-    case submitted
-    case rejected
-    case reversed
+    case active
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled, .rejected, .reversed: return true
+        case .failed: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: TreasuryBundleOption.
-public struct TreasuryBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct TreasuryBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var isReconciled: Bool
-    public var feeAmount: Money
-    public var tags: [String]
-    public var settlementDate: Date
-    public var limitAmount: Money
-    public var createdAt: Date
+    public var closedAt: Date?
+    public var sequence: Int64
     public var interestRate: Double
-    public var amount: Money
+    public var branchCode: String
+    public var currency: CurrencyCode
+    public var feeAmount: Money
+    public var merchantCategoryCode: Int64
+    public var effectiveAt: Date
+    public var riskScore: Double
+    public var counterpartyIBAN: String
+    public var region: String
+    public var requiresReview: Bool
+    public var externalID: String
+    public var limitAmount: Money
+    public var isReconciled: Bool
     public var status: TreasuryBundleOptionStatus
 
-    public init(id: String, isPrimary: Bool, isReconciled: Bool, feeAmount: Money, tags: [String], settlementDate: Date, limitAmount: Money, createdAt: Date, interestRate: Double, amount: Money, status: TreasuryBundleOptionStatus) {
+    public init(id: String, closedAt: Date?, sequence: Int64, interestRate: Double, branchCode: String, currency: CurrencyCode, feeAmount: Money, merchantCategoryCode: Int64, effectiveAt: Date, riskScore: Double, counterpartyIBAN: String, region: String, requiresReview: Bool, externalID: String, limitAmount: Money, isReconciled: Bool, status: TreasuryBundleOptionStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.isReconciled = isReconciled
-        self.feeAmount = feeAmount
-        self.tags = tags
-        self.settlementDate = settlementDate
-        self.limitAmount = limitAmount
-        self.createdAt = createdAt
+        self.closedAt = closedAt
+        self.sequence = sequence
         self.interestRate = interestRate
-        self.amount = amount
+        self.branchCode = branchCode
+        self.currency = currency
+        self.feeAmount = feeAmount
+        self.merchantCategoryCode = merchantCategoryCode
+        self.effectiveAt = effectiveAt
+        self.riskScore = riskScore
+        self.counterpartyIBAN = counterpartyIBAN
+        self.region = region
+        self.requiresReview = requiresReview
+        self.externalID = externalID
+        self.limitAmount = limitAmount
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case isReconciled = "is_reconciled"
-        case feeAmount = "fee_amount"
-        case tags = "tags"
-        case settlementDate = "settlement_date"
-        case limitAmount = "limit_amount"
-        case createdAt = "created_at"
+        case closedAt = "closed_at"
+        case sequence = "sequence"
         case interestRate = "interest_rate"
-        case amount = "amount"
+        case branchCode = "branch_code"
+        case currency = "currency"
+        case feeAmount = "fee_amount"
+        case merchantCategoryCode = "merchant_category_code"
+        case effectiveAt = "effective_at"
+        case riskScore = "risk_score"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case region = "region"
+        case requiresReview = "requires_review"
+        case externalID = "external_i_d"
+        case limitAmount = "limit_amount"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "is_reconciled", "fee_amount", "tags", "settlement_date", "limit_amount", "created_at", "interest_rate", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "sequence", "interest_rate", "branch_code", "currency", "fee_amount", "merchant_category_code", "effective_at", "risk_score", "counterparty_i_b_a_n", "region", "requires_review", "external_i_d", "limit_amount", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(feeAmount),
-            tags.joined(separator: "|"),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(limitAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(sequence),
             String(interestRate),
-            MoneyFormatter.format(amount),
+            branchCode,
+            currency.rawValue,
+            MoneyFormatter.format(feeAmount),
+            String(merchantCategoryCode),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(riskScore),
+            counterpartyIBAN,
+            region,
+            (requiresReview ? "Y" : "N"),
+            externalID,
+            MoneyFormatter.format(limitAmount),
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "TreasuryBundleOption \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "TreasuryBundleOption \(id) [\(status.rawValue)] \(String(sequence)) · \(branchCode) · \(MoneyFormatter.format(feeAmount)) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "TRE") -> TreasuryBundleOption {
         TreasuryBundleOption(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            isReconciled: seed % 3 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            tags: ["3", "\(seed)"],
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            interestRate: Double(seed % 107) / 100.0,
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            sequence: Int64(seed &* 12),
+            interestRate: Double(seed % 102) / 100.0,
+            branchCode: "\(prefix)-3-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 17),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            riskScore: Double(seed % 108) / 100.0,
+            counterpartyIBAN: "\(prefix)-9-\(seed)",
+            region: "\(prefix)-10-\(seed)",
+            requiresReview: seed % 4 == 0,
+            externalID: "\(prefix)-12-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
+            isReconciled: seed % 4 == 0,
             status: TreasuryBundleOptionStatus.allCases[seed % TreasuryBundleOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: TreasuryBundleOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> TreasuryBundleOption {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.region = Redaction.mask(region)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> TreasuryBundleOption {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> TreasuryBundleOption {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> TreasuryBundleOption {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> TreasuryBundleOption {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> TreasuryBundleOption {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> TreasuryBundleOption {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> TreasuryBundleOption {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> TreasuryBundleOption {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> TreasuryBundleOption {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> TreasuryBundleOption {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> TreasuryBundleOption {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> TreasuryBundleOption {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> TreasuryBundleOption {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> TreasuryBundleOption {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> TreasuryBundleOption {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: TreasuryBundleOptionStatus) -> TreasuryBundleOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case interestRate
+        case branchCode
+        case feeAmount
+        case merchantCategoryCode
+        case effectiveAt
+        case riskScore
+        case counterpartyIBAN
+        case region
+        case externalID
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [TreasuryBundleOption], by key: SortKey, ascending: Bool = true) -> [TreasuryBundleOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [TreasuryBundleOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

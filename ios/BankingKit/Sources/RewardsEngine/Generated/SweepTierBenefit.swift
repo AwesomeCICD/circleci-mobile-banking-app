@@ -5,120 +5,302 @@ import BankingCore
 import Payments
 
 public enum SweepTierBenefitStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case rejected
+    case approved
     case onHold
-    case draft
-    case submitted
     case cancelled
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .cancelled: return true
+        case .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: SweepTierBenefit.
-public struct SweepTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var limitAmount: Money
     public var notes: [String]
-    public var availableBalance: Money
-    public var merchantCategoryCode: Int64
+    public var settlementDate: Date
+    public var closedAt: Date?
     public var tags: [String]
+    public var sequence: Int64
     public var approvedBy: String?
     public var feeAmount: Money
-    public var channel: String
-    public var externalID: String
+    public var retryCount: Int64
+    public var amount: Money
+    public var createdAt: Date
+    public var requiresReview: Bool
     public var status: SweepTierBenefitStatus
 
-    public init(id: String, branchCode: String, limitAmount: Money, notes: [String], availableBalance: Money, merchantCategoryCode: Int64, tags: [String], approvedBy: String?, feeAmount: Money, channel: String, externalID: String, status: SweepTierBenefitStatus) {
+    public init(id: String, notes: [String], settlementDate: Date, closedAt: Date?, tags: [String], sequence: Int64, approvedBy: String?, feeAmount: Money, retryCount: Int64, amount: Money, createdAt: Date, requiresReview: Bool, status: SweepTierBenefitStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.limitAmount = limitAmount
         self.notes = notes
-        self.availableBalance = availableBalance
-        self.merchantCategoryCode = merchantCategoryCode
+        self.settlementDate = settlementDate
+        self.closedAt = closedAt
         self.tags = tags
+        self.sequence = sequence
         self.approvedBy = approvedBy
         self.feeAmount = feeAmount
-        self.channel = channel
-        self.externalID = externalID
+        self.retryCount = retryCount
+        self.amount = amount
+        self.createdAt = createdAt
+        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case limitAmount = "limit_amount"
         case notes = "notes"
-        case availableBalance = "available_balance"
-        case merchantCategoryCode = "merchant_category_code"
+        case settlementDate = "settlement_date"
+        case closedAt = "closed_at"
         case tags = "tags"
+        case sequence = "sequence"
         case approvedBy = "approved_by"
         case feeAmount = "fee_amount"
-        case channel = "channel"
-        case externalID = "external_i_d"
+        case retryCount = "retry_count"
+        case amount = "amount"
+        case createdAt = "created_at"
+        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "limit_amount", "notes", "available_balance", "merchant_category_code", "tags", "approved_by", "fee_amount", "channel", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "settlement_date", "closed_at", "tags", "sequence", "approved_by", "fee_amount", "retry_count", "amount", "created_at", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            MoneyFormatter.format(limitAmount),
             notes.joined(separator: "|"),
-            MoneyFormatter.format(availableBalance),
-            String(merchantCategoryCode),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             tags.joined(separator: "|"),
+            String(sequence),
             (approvedBy ?? ""),
             MoneyFormatter.format(feeAmount),
-            channel,
-            externalID,
+            String(retryCount),
+            MoneyFormatter.format(amount),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepTierBenefit \(id) [\(status.rawValue)] \(branchCode) · \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(availableBalance)) · \(String(merchantCategoryCode))"
+        "SweepTierBenefit \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(sequence)) · \(MoneyFormatter.format(feeAmount)) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepTierBenefit {
         SweepTierBenefit(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            notes: ["2", "\(seed)"],
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 15),
-            tags: ["5", "\(seed)"],
-            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
+            notes: ["0", "\(seed)"],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            tags: ["3", "\(seed)"],
+            sequence: Int64(seed &* 15),
+            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 18),
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            requiresReview: seed % 3 == 0,
             status: SweepTierBenefitStatus.allCases[seed % SweepTierBenefitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepTierBenefit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepTierBenefit {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.tags = Redaction.mask(tags)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> SweepTierBenefit {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> SweepTierBenefit {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> SweepTierBenefit {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> SweepTierBenefit {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> SweepTierBenefit {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> SweepTierBenefit {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> SweepTierBenefit {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> SweepTierBenefit {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> SweepTierBenefit {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> SweepTierBenefit {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> SweepTierBenefit {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepTierBenefitStatus) -> SweepTierBenefit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case sequence
+        case feeAmount
+        case retryCount
+        case amount
+        case createdAt
+    }
+
+    public static func sorted(_ records: [SweepTierBenefit], by key: SortKey, ascending: Bool = true) -> [SweepTierBenefit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [SweepTierBenefit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

@@ -6,119 +6,284 @@ import Cards
 import Limits
 
 public enum OvernightVelocityCheckStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case draft
-    case onHold
-    case pending
-    case cancelled
+    case settled
     case expired
-    case approved
+    case inReview
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled, .expired: return true
+        case .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: OvernightVelocityCheck.
-public struct OvernightVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var merchantCategoryCode: Int64
-    public var amount: Money
-    public var sequence: Int64
-    public var settlementDate: Date
-    public var closedAt: Date?
     public var channel: String
-    public var riskScore: Double
-    public var notes: [String]
+    public var isReconciled: Bool
     public var memo: String?
+    public var reference: String
+    public var currency: CurrencyCode
+    public var notes: [String]
     public var requiresReview: Bool
+    public var externalID: String
+    public var settlementDate: Date
+    public var region: String
+    public var isPrimary: Bool
     public var status: OvernightVelocityCheckStatus
 
-    public init(id: String, merchantCategoryCode: Int64, amount: Money, sequence: Int64, settlementDate: Date, closedAt: Date?, channel: String, riskScore: Double, notes: [String], memo: String?, requiresReview: Bool, status: OvernightVelocityCheckStatus) {
+    public init(id: String, channel: String, isReconciled: Bool, memo: String?, reference: String, currency: CurrencyCode, notes: [String], requiresReview: Bool, externalID: String, settlementDate: Date, region: String, isPrimary: Bool, status: OvernightVelocityCheckStatus) {
         self.id = id
-        self.merchantCategoryCode = merchantCategoryCode
-        self.amount = amount
-        self.sequence = sequence
-        self.settlementDate = settlementDate
-        self.closedAt = closedAt
         self.channel = channel
-        self.riskScore = riskScore
-        self.notes = notes
+        self.isReconciled = isReconciled
         self.memo = memo
+        self.reference = reference
+        self.currency = currency
+        self.notes = notes
         self.requiresReview = requiresReview
+        self.externalID = externalID
+        self.settlementDate = settlementDate
+        self.region = region
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case merchantCategoryCode = "merchant_category_code"
-        case amount = "amount"
-        case sequence = "sequence"
-        case settlementDate = "settlement_date"
-        case closedAt = "closed_at"
         case channel = "channel"
-        case riskScore = "risk_score"
-        case notes = "notes"
+        case isReconciled = "is_reconciled"
         case memo = "memo"
+        case reference = "reference"
+        case currency = "currency"
+        case notes = "notes"
         case requiresReview = "requires_review"
+        case externalID = "external_i_d"
+        case settlementDate = "settlement_date"
+        case region = "region"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "amount", "sequence", "settlement_date", "closed_at", "channel", "risk_score", "notes", "memo", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "is_reconciled", "memo", "reference", "currency", "notes", "requires_review", "external_i_d", "settlement_date", "region", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(merchantCategoryCode),
-            MoneyFormatter.format(amount),
-            String(sequence),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             channel,
-            String(riskScore),
-            notes.joined(separator: "|"),
+            (isReconciled ? "Y" : "N"),
             (memo ?? ""),
+            reference,
+            currency.rawValue,
+            notes.joined(separator: "|"),
             (requiresReview ? "Y" : "N"),
+            externalID,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            region,
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightVelocityCheck \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(MoneyFormatter.format(amount)) · \(String(sequence)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "OvernightVelocityCheck \(id) [\(status.rawValue)] \(channel) · \(reference) · \(externalID) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightVelocityCheck {
         OvernightVelocityCheck(
             id: "\(prefix)-\(seed)",
-            merchantCategoryCode: Int64(seed &* 11),
-            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 13),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            channel: "\(prefix)-5-\(seed)",
-            riskScore: Double(seed % 106) / 100.0,
-            notes: ["7", "\(seed)"],
-            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            channel: "\(prefix)-0-\(seed)",
+            isReconciled: seed % 3 == 0,
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            reference: "\(prefix)-3-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            notes: ["5", "\(seed)"],
             requiresReview: seed % 2 == 0,
+            externalID: "\(prefix)-7-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            region: "\(prefix)-9-\(seed)",
+            isPrimary: seed % 3 == 0,
             status: OvernightVelocityCheckStatus.allCases[seed % OvernightVelocityCheckStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightVelocityCheck) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightVelocityCheck {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        copy.notes = Redaction.mask(notes)
+        copy.externalID = Redaction.mask(externalID)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> OvernightVelocityCheck {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightVelocityCheck {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> OvernightVelocityCheck {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> OvernightVelocityCheck {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> OvernightVelocityCheck {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> OvernightVelocityCheck {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> OvernightVelocityCheck {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> OvernightVelocityCheck {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> OvernightVelocityCheck {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> OvernightVelocityCheck {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> OvernightVelocityCheck {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightVelocityCheckStatus) -> OvernightVelocityCheck {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case reference
+        case externalID
+        case settlementDate
+        case region
+    }
+
+    public static func sorted(_ records: [OvernightVelocityCheck], by key: SortKey, ascending: Bool = true) -> [OvernightVelocityCheck] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+    }
+
+    public static func aggregate(_ records: [OvernightVelocityCheck]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+        }
     }
 }
 

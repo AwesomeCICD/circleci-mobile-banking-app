@@ -6,118 +6,364 @@ import IBAN
 import AccountLedger
 
 public enum AnnualConsentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case pending
+    case rejected
     case active
-    case queued
-    case onHold
-    case draft
     case reversed
+    case inReview
     case expired
-    case submitted
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .expired: return true
+        case .rejected, .reversed, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: AnnualConsentRecord.
-public struct AnnualConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var currency: CurrencyCode
-    public var retryCount: Int64
-    public var createdAt: Date
-    public var feeAmount: Money
+    public var isReconciled: Bool
+    public var productCode: String
+    public var approvedBy: String?
+    public var region: String
+    public var channel: String
+    public var riskScore: Double
+    public var requiresReview: Bool
     public var settlementDate: Date
-    public var tags: [String]
-    public var amount: Money
-    public var postedAt: Date?
-    public var accountNumber: String
-    public var isPrimary: Bool
+    public var closedAt: Date?
+    public var limitAmount: Money
+    public var customerID: String
+    public var availableBalance: Money
+    public var retryCount: Int64
+    public var branchCode: String
     public var status: AnnualConsentRecordStatus
 
-    public init(id: String, currency: CurrencyCode, retryCount: Int64, createdAt: Date, feeAmount: Money, settlementDate: Date, tags: [String], amount: Money, postedAt: Date?, accountNumber: String, isPrimary: Bool, status: AnnualConsentRecordStatus) {
+    public init(id: String, isReconciled: Bool, productCode: String, approvedBy: String?, region: String, channel: String, riskScore: Double, requiresReview: Bool, settlementDate: Date, closedAt: Date?, limitAmount: Money, customerID: String, availableBalance: Money, retryCount: Int64, branchCode: String, status: AnnualConsentRecordStatus) {
         self.id = id
-        self.currency = currency
-        self.retryCount = retryCount
-        self.createdAt = createdAt
-        self.feeAmount = feeAmount
+        self.isReconciled = isReconciled
+        self.productCode = productCode
+        self.approvedBy = approvedBy
+        self.region = region
+        self.channel = channel
+        self.riskScore = riskScore
+        self.requiresReview = requiresReview
         self.settlementDate = settlementDate
-        self.tags = tags
-        self.amount = amount
-        self.postedAt = postedAt
-        self.accountNumber = accountNumber
-        self.isPrimary = isPrimary
+        self.closedAt = closedAt
+        self.limitAmount = limitAmount
+        self.customerID = customerID
+        self.availableBalance = availableBalance
+        self.retryCount = retryCount
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case currency = "currency"
-        case retryCount = "retry_count"
-        case createdAt = "created_at"
-        case feeAmount = "fee_amount"
+        case isReconciled = "is_reconciled"
+        case productCode = "product_code"
+        case approvedBy = "approved_by"
+        case region = "region"
+        case channel = "channel"
+        case riskScore = "risk_score"
+        case requiresReview = "requires_review"
         case settlementDate = "settlement_date"
-        case tags = "tags"
-        case amount = "amount"
-        case postedAt = "posted_at"
-        case accountNumber = "account_number"
-        case isPrimary = "is_primary"
+        case closedAt = "closed_at"
+        case limitAmount = "limit_amount"
+        case customerID = "customer_i_d"
+        case availableBalance = "available_balance"
+        case retryCount = "retry_count"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "currency", "retry_count", "created_at", "fee_amount", "settlement_date", "tags", "amount", "posted_at", "account_number", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "product_code", "approved_by", "region", "channel", "risk_score", "requires_review", "settlement_date", "closed_at", "limit_amount", "customer_i_d", "available_balance", "retry_count", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            currency.rawValue,
-            String(retryCount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            MoneyFormatter.format(feeAmount),
+            (isReconciled ? "Y" : "N"),
+            productCode,
+            (approvedBy ?? ""),
+            region,
+            channel,
+            String(riskScore),
+            (requiresReview ? "Y" : "N"),
             String(Int(settlementDate.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(amount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            accountNumber,
-            (isPrimary ? "Y" : "N"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(limitAmount),
+            customerID,
+            MoneyFormatter.format(availableBalance),
+            String(retryCount),
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualConsentRecord \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "AnnualConsentRecord \(id) [\(status.rawValue)] \(productCode) · \(region) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualConsentRecord {
         AnnualConsentRecord(
             id: "\(prefix)-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            retryCount: Int64(seed &* 12),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            tags: ["5", "\(seed)"],
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            accountNumber: "\(prefix)-8-\(seed)",
-            isPrimary: seed % 2 == 0,
+            isReconciled: seed % 2 == 0,
+            productCode: "\(prefix)-1-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            region: "\(prefix)-3-\(seed)",
+            channel: "\(prefix)-4-\(seed)",
+            riskScore: Double(seed % 105) / 100.0,
+            requiresReview: seed % 2 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-10-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 23),
+            branchCode: "\(prefix)-13-\(seed)",
             status: AnnualConsentRecordStatus.allCases[seed % AnnualConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualConsentRecord {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> AnnualConsentRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> AnnualConsentRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> AnnualConsentRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> AnnualConsentRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> AnnualConsentRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> AnnualConsentRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> AnnualConsentRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> AnnualConsentRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> AnnualConsentRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> AnnualConsentRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> AnnualConsentRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> AnnualConsentRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> AnnualConsentRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> AnnualConsentRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualConsentRecordStatus) -> AnnualConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case region
+        case channel
+        case riskScore
+        case settlementDate
+        case limitAmount
+        case customerID
+        case availableBalance
+        case retryCount
+        case branchCode
+    }
+
+    public static func sorted(_ records: [AnnualConsentRecord], by key: SortKey, ascending: Bool = true) -> [AnnualConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

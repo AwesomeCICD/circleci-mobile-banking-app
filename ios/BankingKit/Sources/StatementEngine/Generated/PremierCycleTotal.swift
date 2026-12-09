@@ -5,112 +5,272 @@ import BankingCore
 import AccountLedger
 
 public enum PremierCycleTotalStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case draft
     case cancelled
+    case draft
     case reversed
-    case inReview
-    case submitted
+    case queued
+    case settled
+    case approved
+    case failed
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .cancelled, .reversed: return true
+        case .cancelled, .reversed, .settled, .failed: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: PremierCycleTotal.
-public struct PremierCycleTotal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierCycleTotal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var counterpartyIBAN: String
-    public var currency: CurrencyCode
-    public var availableBalance: Money
-    public var limitAmount: Money
-    public var externalID: String
-    public var settlementDate: Date
-    public var feeAmount: Money
-    public var postedAt: Date?
+    public var accountNumber: String
+    public var closedAt: Date?
+    public var region: String
+    public var notes: [String]
+    public var approvedBy: String?
+    public var effectiveAt: Date
     public var tags: [String]
+    public var isReconciled: Bool
+    public var productCode: String
+    public var requiresReview: Bool
     public var status: PremierCycleTotalStatus
 
-    public init(id: String, counterpartyIBAN: String, currency: CurrencyCode, availableBalance: Money, limitAmount: Money, externalID: String, settlementDate: Date, feeAmount: Money, postedAt: Date?, tags: [String], status: PremierCycleTotalStatus) {
+    public init(id: String, accountNumber: String, closedAt: Date?, region: String, notes: [String], approvedBy: String?, effectiveAt: Date, tags: [String], isReconciled: Bool, productCode: String, requiresReview: Bool, status: PremierCycleTotalStatus) {
         self.id = id
-        self.counterpartyIBAN = counterpartyIBAN
-        self.currency = currency
-        self.availableBalance = availableBalance
-        self.limitAmount = limitAmount
-        self.externalID = externalID
-        self.settlementDate = settlementDate
-        self.feeAmount = feeAmount
-        self.postedAt = postedAt
+        self.accountNumber = accountNumber
+        self.closedAt = closedAt
+        self.region = region
+        self.notes = notes
+        self.approvedBy = approvedBy
+        self.effectiveAt = effectiveAt
         self.tags = tags
+        self.isReconciled = isReconciled
+        self.productCode = productCode
+        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case currency = "currency"
-        case availableBalance = "available_balance"
-        case limitAmount = "limit_amount"
-        case externalID = "external_i_d"
-        case settlementDate = "settlement_date"
-        case feeAmount = "fee_amount"
-        case postedAt = "posted_at"
+        case accountNumber = "account_number"
+        case closedAt = "closed_at"
+        case region = "region"
+        case notes = "notes"
+        case approvedBy = "approved_by"
+        case effectiveAt = "effective_at"
         case tags = "tags"
+        case isReconciled = "is_reconciled"
+        case productCode = "product_code"
+        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "currency", "available_balance", "limit_amount", "external_i_d", "settlement_date", "fee_amount", "posted_at", "tags", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "closed_at", "region", "notes", "approved_by", "effective_at", "tags", "is_reconciled", "product_code", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            counterpartyIBAN,
-            currency.rawValue,
-            MoneyFormatter.format(availableBalance),
-            MoneyFormatter.format(limitAmount),
-            externalID,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(feeAmount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            accountNumber,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            region,
+            notes.joined(separator: "|"),
+            (approvedBy ?? ""),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             tags.joined(separator: "|"),
+            (isReconciled ? "Y" : "N"),
+            productCode,
+            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierCycleTotal \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(limitAmount)) · \(externalID)"
+        "PremierCycleTotal \(id) [\(status.rawValue)] \(accountNumber) · \(region) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierCycleTotal {
         PremierCycleTotal(
             id: "\(prefix)-\(seed)",
-            counterpartyIBAN: "\(prefix)-0-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-4-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            tags: ["8", "\(seed)"],
+            accountNumber: "\(prefix)-0-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            region: "\(prefix)-2-\(seed)",
+            notes: ["3", "\(seed)"],
+            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            tags: ["6", "\(seed)"],
+            isReconciled: seed % 3 == 0,
+            productCode: "\(prefix)-8-\(seed)",
+            requiresReview: seed % 2 == 0,
             status: PremierCycleTotalStatus.allCases[seed % PremierCycleTotalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierCycleTotal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierCycleTotal {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.region = Redaction.mask(region)
+        copy.notes = Redaction.mask(notes)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PremierCycleTotal {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PremierCycleTotal {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PremierCycleTotal {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PremierCycleTotal {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PremierCycleTotal {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PremierCycleTotal {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> PremierCycleTotal {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PremierCycleTotal {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PremierCycleTotal {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PremierCycleTotal {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierCycleTotalStatus) -> PremierCycleTotal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case region
+        case effectiveAt
+        case productCode
+    }
+
+    public static func sorted(_ records: [PremierCycleTotal], by key: SortKey, ascending: Bool = true) -> [PremierCycleTotal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+    }
+
+    public static func aggregate(_ records: [PremierCycleTotal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+        }
     }
 }
 

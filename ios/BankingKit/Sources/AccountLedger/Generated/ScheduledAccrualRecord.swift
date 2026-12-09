@@ -4,131 +4,282 @@ import Foundation
 import BankingCore
 
 public enum ScheduledAccrualRecordStatus: String, Codable, CaseIterable, Sendable {
-    case draft
+    case settled
+    case archived
+    case approved
     case submitted
-    case expired
-    case pending
-    case inReview
-    case onHold
-    case rejected
+    case failed
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .rejected: return true
+        case .settled, .archived, .failed: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: ScheduledAccrualRecord.
-public struct ScheduledAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var customerID: String
-    public var postedAt: Date?
-    public var interestRate: Double
+    public var isPrimary: Bool
+    public var merchantCategoryCode: Int64
     public var channel: String
-    public var sequence: Int64
-    public var region: String
     public var memo: String?
-    public var requiresReview: Bool
-    public var externalID: String
-    public var effectiveAt: Date
+    public var notes: [String]
+    public var postedAt: Date?
+    public var settlementDate: Date
     public var retryCount: Int64
-    public var amount: Money
+    public var limitAmount: Money
+    public var requiresReview: Bool
     public var status: ScheduledAccrualRecordStatus
 
-    public init(id: String, customerID: String, postedAt: Date?, interestRate: Double, channel: String, sequence: Int64, region: String, memo: String?, requiresReview: Bool, externalID: String, effectiveAt: Date, retryCount: Int64, amount: Money, status: ScheduledAccrualRecordStatus) {
+    public init(id: String, isPrimary: Bool, merchantCategoryCode: Int64, channel: String, memo: String?, notes: [String], postedAt: Date?, settlementDate: Date, retryCount: Int64, limitAmount: Money, requiresReview: Bool, status: ScheduledAccrualRecordStatus) {
         self.id = id
-        self.customerID = customerID
-        self.postedAt = postedAt
-        self.interestRate = interestRate
+        self.isPrimary = isPrimary
+        self.merchantCategoryCode = merchantCategoryCode
         self.channel = channel
-        self.sequence = sequence
-        self.region = region
         self.memo = memo
-        self.requiresReview = requiresReview
-        self.externalID = externalID
-        self.effectiveAt = effectiveAt
+        self.notes = notes
+        self.postedAt = postedAt
+        self.settlementDate = settlementDate
         self.retryCount = retryCount
-        self.amount = amount
+        self.limitAmount = limitAmount
+        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case customerID = "customer_i_d"
-        case postedAt = "posted_at"
-        case interestRate = "interest_rate"
+        case isPrimary = "is_primary"
+        case merchantCategoryCode = "merchant_category_code"
         case channel = "channel"
-        case sequence = "sequence"
-        case region = "region"
         case memo = "memo"
-        case requiresReview = "requires_review"
-        case externalID = "external_i_d"
-        case effectiveAt = "effective_at"
+        case notes = "notes"
+        case postedAt = "posted_at"
+        case settlementDate = "settlement_date"
         case retryCount = "retry_count"
-        case amount = "amount"
+        case limitAmount = "limit_amount"
+        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "posted_at", "interest_rate", "channel", "sequence", "region", "memo", "requires_review", "external_i_d", "effective_at", "retry_count", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "merchant_category_code", "channel", "memo", "notes", "posted_at", "settlement_date", "retry_count", "limit_amount", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            customerID,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(interestRate),
+            (isPrimary ? "Y" : "N"),
+            String(merchantCategoryCode),
             channel,
-            String(sequence),
-            region,
             (memo ?? ""),
-            (requiresReview ? "Y" : "N"),
-            externalID,
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(settlementDate.timeIntervalSince1970)),
             String(retryCount),
-            MoneyFormatter.format(amount),
+            MoneyFormatter.format(limitAmount),
+            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledAccrualRecord \(id) [\(status.rawValue)] \(customerID) · \(channel) · \(String(sequence)) · \(region)"
+        "ScheduledAccrualRecord \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledAccrualRecord {
         ScheduledAccrualRecord(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            interestRate: Double(seed % 102) / 100.0,
-            channel: "\(prefix)-3-\(seed)",
-            sequence: Int64(seed &* 15),
-            region: "\(prefix)-5-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            requiresReview: seed % 3 == 0,
-            externalID: "\(prefix)-8-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            retryCount: Int64(seed &* 21),
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            isPrimary: seed % 2 == 0,
+            merchantCategoryCode: Int64(seed &* 12),
+            channel: "\(prefix)-2-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            notes: ["4", "\(seed)"],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            retryCount: Int64(seed &* 18),
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            requiresReview: seed % 2 == 0,
             status: ScheduledAccrualRecordStatus.allCases[seed % ScheduledAccrualRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledAccrualRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledAccrualRecord {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ScheduledAccrualRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> ScheduledAccrualRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> ScheduledAccrualRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ScheduledAccrualRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ScheduledAccrualRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> ScheduledAccrualRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ScheduledAccrualRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> ScheduledAccrualRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ScheduledAccrualRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ScheduledAccrualRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledAccrualRecordStatus) -> ScheduledAccrualRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case channel
+        case settlementDate
+        case retryCount
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [ScheduledAccrualRecord], by key: SortKey, ascending: Bool = true) -> [ScheduledAccrualRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledAccrualRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

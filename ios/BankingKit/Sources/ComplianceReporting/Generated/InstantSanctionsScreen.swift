@@ -24,7 +24,7 @@ public enum InstantSanctionsScreenStatus: String, Codable, CaseIterable, Sendabl
 }
 
 /// ComplianceReporting record: InstantSanctionsScreen.
-public struct InstantSanctionsScreen: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantSanctionsScreen: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var exchangeRate: Double
     public var approvedBy: String?
@@ -126,6 +126,192 @@ public struct InstantSanctionsScreen: Codable, Hashable, Sendable, Identifiable,
             effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
             status: InstantSanctionsScreenStatus.allCases[seed % InstantSanctionsScreenStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantSanctionsScreen) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantSanctionsScreen {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.memo = Redaction.mask(memo)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InstantSanctionsScreen {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> InstantSanctionsScreen {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InstantSanctionsScreen {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> InstantSanctionsScreen {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InstantSanctionsScreen {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InstantSanctionsScreen {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> InstantSanctionsScreen {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> InstantSanctionsScreen {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantSanctionsScreen {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InstantSanctionsScreen {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InstantSanctionsScreen {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantSanctionsScreenStatus) -> InstantSanctionsScreen {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case accountNumber
+        case feeAmount
+        case merchantCategoryCode
+        case productCode
+        case riskScore
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [InstantSanctionsScreen], by key: SortKey, ascending: Bool = true) -> [InstantSanctionsScreen] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [InstantSanctionsScreen]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

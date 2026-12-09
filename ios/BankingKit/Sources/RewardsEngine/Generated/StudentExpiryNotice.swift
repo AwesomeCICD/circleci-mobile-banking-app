@@ -5,123 +5,348 @@ import BankingCore
 import Payments
 
 public enum StudentExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case cancelled
-    case failed
-    case archived
-    case rejected
     case inReview
+    case settled
     case draft
+    case archived
+    case expired
+    case cancelled
+    case onHold
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .failed, .archived, .rejected: return true
+        case .settled, .archived, .expired, .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: StudentExpiryNotice.
-public struct StudentExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct StudentExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var effectiveAt: Date
-    public var currency: CurrencyCode
-    public var isPrimary: Bool
-    public var notes: [String]
-    public var memo: String?
-    public var reference: String
-    public var customerID: String
     public var amount: Money
-    public var postedAt: Date?
+    public var branchCode: String
+    public var availableBalance: Money
+    public var externalID: String
+    public var closedAt: Date?
+    public var exchangeRate: Double
+    public var customerID: String
+    public var channel: String
     public var settlementDate: Date
+    public var postedAt: Date?
+    public var currency: CurrencyCode
+    public var tags: [String]
+    public var riskScore: Double
     public var status: StudentExpiryNoticeStatus
 
-    public init(id: String, limitAmount: Money, effectiveAt: Date, currency: CurrencyCode, isPrimary: Bool, notes: [String], memo: String?, reference: String, customerID: String, amount: Money, postedAt: Date?, settlementDate: Date, status: StudentExpiryNoticeStatus) {
+    public init(id: String, amount: Money, branchCode: String, availableBalance: Money, externalID: String, closedAt: Date?, exchangeRate: Double, customerID: String, channel: String, settlementDate: Date, postedAt: Date?, currency: CurrencyCode, tags: [String], riskScore: Double, status: StudentExpiryNoticeStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.effectiveAt = effectiveAt
-        self.currency = currency
-        self.isPrimary = isPrimary
-        self.notes = notes
-        self.memo = memo
-        self.reference = reference
-        self.customerID = customerID
         self.amount = amount
-        self.postedAt = postedAt
+        self.branchCode = branchCode
+        self.availableBalance = availableBalance
+        self.externalID = externalID
+        self.closedAt = closedAt
+        self.exchangeRate = exchangeRate
+        self.customerID = customerID
+        self.channel = channel
         self.settlementDate = settlementDate
+        self.postedAt = postedAt
+        self.currency = currency
+        self.tags = tags
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case effectiveAt = "effective_at"
-        case currency = "currency"
-        case isPrimary = "is_primary"
-        case notes = "notes"
-        case memo = "memo"
-        case reference = "reference"
-        case customerID = "customer_i_d"
         case amount = "amount"
-        case postedAt = "posted_at"
+        case branchCode = "branch_code"
+        case availableBalance = "available_balance"
+        case externalID = "external_i_d"
+        case closedAt = "closed_at"
+        case exchangeRate = "exchange_rate"
+        case customerID = "customer_i_d"
+        case channel = "channel"
         case settlementDate = "settlement_date"
+        case postedAt = "posted_at"
+        case currency = "currency"
+        case tags = "tags"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "effective_at", "currency", "is_primary", "notes", "memo", "reference", "customer_i_d", "amount", "posted_at", "settlement_date", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "branch_code", "available_balance", "external_i_d", "closed_at", "exchange_rate", "customer_i_d", "channel", "settlement_date", "posted_at", "currency", "tags", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            currency.rawValue,
-            (isPrimary ? "Y" : "N"),
-            notes.joined(separator: "|"),
-            (memo ?? ""),
-            reference,
-            customerID,
             MoneyFormatter.format(amount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            branchCode,
+            MoneyFormatter.format(availableBalance),
+            externalID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
+            customerID,
+            channel,
             String(Int(settlementDate.timeIntervalSince1970)),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            currency.rawValue,
+            tags.joined(separator: "|"),
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "StudentExpiryNotice \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(reference) · \(customerID)"
+        "StudentExpiryNotice \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(branchCode) · \(MoneyFormatter.format(availableBalance)) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "STU") -> StudentExpiryNotice {
         StudentExpiryNotice(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            isPrimary: seed % 2 == 0,
-            notes: ["4", "\(seed)"],
-            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            reference: "\(prefix)-6-\(seed)",
-            customerID: "\(prefix)-7-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-1-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-3-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            exchangeRate: Double(seed % 105) / 100.0,
+            customerID: "\(prefix)-6-\(seed)",
+            channel: "\(prefix)-7-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            tags: ["11", "\(seed)"],
+            riskScore: Double(seed % 112) / 100.0,
             status: StudentExpiryNoticeStatus.allCases[seed % StudentExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: StudentExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> StudentExpiryNotice {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> StudentExpiryNotice {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> StudentExpiryNotice {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> StudentExpiryNotice {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> StudentExpiryNotice {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> StudentExpiryNotice {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> StudentExpiryNotice {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> StudentExpiryNotice {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> StudentExpiryNotice {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> StudentExpiryNotice {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> StudentExpiryNotice {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> StudentExpiryNotice {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> StudentExpiryNotice {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> StudentExpiryNotice {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: StudentExpiryNoticeStatus) -> StudentExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case branchCode
+        case availableBalance
+        case externalID
+        case exchangeRate
+        case customerID
+        case channel
+        case settlementDate
+        case riskScore
+    }
+
+    public static func sorted(_ records: [StudentExpiryNotice], by key: SortKey, ascending: Bool = true) -> [StudentExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [StudentExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

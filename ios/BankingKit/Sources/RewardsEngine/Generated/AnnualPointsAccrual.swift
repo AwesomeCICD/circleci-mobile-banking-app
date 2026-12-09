@@ -22,7 +22,7 @@ public enum AnnualPointsAccrualStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// RewardsEngine record: AnnualPointsAccrual.
-public struct AnnualPointsAccrual: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualPointsAccrual: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var feeAmount: Money
     public var limitAmount: Money
@@ -147,6 +147,233 @@ public struct AnnualPointsAccrual: Codable, Hashable, Sendable, Identifiable, Va
             closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 104)) : nil,
             status: AnnualPointsAccrualStatus.allCases[seed % AnnualPointsAccrualStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualPointsAccrual) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualPointsAccrual {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.notes = Redaction.mask(notes)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> AnnualPointsAccrual {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> AnnualPointsAccrual {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> AnnualPointsAccrual {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> AnnualPointsAccrual {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> AnnualPointsAccrual {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> AnnualPointsAccrual {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> AnnualPointsAccrual {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> AnnualPointsAccrual {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> AnnualPointsAccrual {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> AnnualPointsAccrual {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> AnnualPointsAccrual {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> AnnualPointsAccrual {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> AnnualPointsAccrual {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> AnnualPointsAccrual {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> AnnualPointsAccrual {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualPointsAccrualStatus) -> AnnualPointsAccrual {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case limitAmount
+        case branchCode
+        case customerID
+        case channel
+        case counterpartyIBAN
+        case riskScore
+        case region
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [AnnualPointsAccrual], by key: SortKey, ascending: Bool = true) -> [AnnualPointsAccrual] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualPointsAccrual]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

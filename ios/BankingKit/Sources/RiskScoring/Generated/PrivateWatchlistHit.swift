@@ -6,142 +6,276 @@ import Cards
 import Limits
 
 public enum PrivateWatchlistHitStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case expired
-    case pending
-    case submitted
-    case cancelled
-    case settled
+    case archived
     case active
+    case rejected
+    case expired
+    case submitted
+    case onHold
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .cancelled, .settled: return true
+        case .archived, .rejected, .expired: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: PrivateWatchlistHit.
-public struct PrivateWatchlistHit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateWatchlistHit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var currency: CurrencyCode
-    public var customerID: String
-    public var notes: [String]
-    public var limitAmount: Money
-    public var amount: Money
-    public var externalID: String
     public var interestRate: Double
-    public var effectiveAt: Date
-    public var feeAmount: Money
-    public var tags: [String]
     public var requiresReview: Bool
-    public var accountNumber: String
-    public var branchCode: String
-    public var merchantCategoryCode: Int64
+    public var customerID: String
+    public var postedAt: Date?
+    public var availableBalance: Money
+    public var notes: [String]
+    public var closedAt: Date?
+    public var approvedBy: String?
+    public var currency: CurrencyCode
+    public var createdAt: Date
     public var status: PrivateWatchlistHitStatus
 
-    public init(id: String, currency: CurrencyCode, customerID: String, notes: [String], limitAmount: Money, amount: Money, externalID: String, interestRate: Double, effectiveAt: Date, feeAmount: Money, tags: [String], requiresReview: Bool, accountNumber: String, branchCode: String, merchantCategoryCode: Int64, status: PrivateWatchlistHitStatus) {
+    public init(id: String, interestRate: Double, requiresReview: Bool, customerID: String, postedAt: Date?, availableBalance: Money, notes: [String], closedAt: Date?, approvedBy: String?, currency: CurrencyCode, createdAt: Date, status: PrivateWatchlistHitStatus) {
         self.id = id
-        self.currency = currency
-        self.customerID = customerID
-        self.notes = notes
-        self.limitAmount = limitAmount
-        self.amount = amount
-        self.externalID = externalID
         self.interestRate = interestRate
-        self.effectiveAt = effectiveAt
-        self.feeAmount = feeAmount
-        self.tags = tags
         self.requiresReview = requiresReview
-        self.accountNumber = accountNumber
-        self.branchCode = branchCode
-        self.merchantCategoryCode = merchantCategoryCode
+        self.customerID = customerID
+        self.postedAt = postedAt
+        self.availableBalance = availableBalance
+        self.notes = notes
+        self.closedAt = closedAt
+        self.approvedBy = approvedBy
+        self.currency = currency
+        self.createdAt = createdAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case currency = "currency"
-        case customerID = "customer_i_d"
-        case notes = "notes"
-        case limitAmount = "limit_amount"
-        case amount = "amount"
-        case externalID = "external_i_d"
         case interestRate = "interest_rate"
-        case effectiveAt = "effective_at"
-        case feeAmount = "fee_amount"
-        case tags = "tags"
         case requiresReview = "requires_review"
-        case accountNumber = "account_number"
-        case branchCode = "branch_code"
-        case merchantCategoryCode = "merchant_category_code"
+        case customerID = "customer_i_d"
+        case postedAt = "posted_at"
+        case availableBalance = "available_balance"
+        case notes = "notes"
+        case closedAt = "closed_at"
+        case approvedBy = "approved_by"
+        case currency = "currency"
+        case createdAt = "created_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "currency", "customer_i_d", "notes", "limit_amount", "amount", "external_i_d", "interest_rate", "effective_at", "fee_amount", "tags", "requires_review", "account_number", "branch_code", "merchant_category_code", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "requires_review", "customer_i_d", "posted_at", "available_balance", "notes", "closed_at", "approved_by", "currency", "created_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            currency.rawValue,
-            customerID,
-            notes.joined(separator: "|"),
-            MoneyFormatter.format(limitAmount),
-            MoneyFormatter.format(amount),
-            externalID,
             String(interestRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(feeAmount),
-            tags.joined(separator: "|"),
             (requiresReview ? "Y" : "N"),
-            accountNumber,
-            branchCode,
-            String(merchantCategoryCode),
+            customerID,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(availableBalance),
+            notes.joined(separator: "|"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (approvedBy ?? ""),
+            currency.rawValue,
+            String(Int(createdAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateWatchlistHit \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(amount)) · \(externalID)"
+        "PrivateWatchlistHit \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateWatchlistHit {
         PrivateWatchlistHit(
             id: "\(prefix)-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            customerID: "\(prefix)-1-\(seed)",
-            notes: ["2", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-5-\(seed)",
-            interestRate: Double(seed % 106) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            tags: ["9", "\(seed)"],
+            interestRate: Double(seed % 100) / 100.0,
             requiresReview: seed % 3 == 0,
-            accountNumber: "\(prefix)-11-\(seed)",
-            branchCode: "\(prefix)-12-\(seed)",
-            merchantCategoryCode: Int64(seed &* 24),
+            customerID: "\(prefix)-2-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            notes: ["5", "\(seed)"],
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
             status: PrivateWatchlistHitStatus.allCases[seed % PrivateWatchlistHitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateWatchlistHit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateWatchlistHit {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PrivateWatchlistHit {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PrivateWatchlistHit {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PrivateWatchlistHit {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PrivateWatchlistHit {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> PrivateWatchlistHit {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PrivateWatchlistHit {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PrivateWatchlistHit {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PrivateWatchlistHit {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PrivateWatchlistHit {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PrivateWatchlistHit {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateWatchlistHitStatus) -> PrivateWatchlistHit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case customerID
+        case availableBalance
+        case createdAt
+    }
+
+    public static func sorted(_ records: [PrivateWatchlistHit], by key: SortKey, ascending: Bool = true) -> [PrivateWatchlistHit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateWatchlistHit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

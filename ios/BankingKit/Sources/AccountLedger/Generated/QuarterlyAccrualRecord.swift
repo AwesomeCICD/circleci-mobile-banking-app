@@ -4,149 +4,353 @@ import Foundation
 import BankingCore
 
 public enum QuarterlyAccrualRecordStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
+    case rejected
     case settled
-    case queued
-    case cancelled
-    case approved
-    case inReview
-    case archived
+    case reversed
     case failed
+    case expired
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .cancelled, .archived, .failed: return true
-        default: return false
+        case .rejected, .settled, .reversed, .failed, .expired, .cancelled: return true
         }
     }
 }
 
 /// AccountLedger record: QuarterlyAccrualRecord.
-public struct QuarterlyAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var isReconciled: Bool
+    public var isPrimary: Bool
+    public var counterpartyIBAN: String
+    public var currency: CurrencyCode
+    public var productCode: String
     public var parentID: String?
-    public var createdAt: Date
-    public var customerID: String
-    public var availableBalance: Money
-    public var settlementDate: Date
-    public var amount: Money
-    public var reference: String
-    public var region: String
-    public var channel: String
-    public var externalID: String
-    public var effectiveAt: Date
     public var notes: [String]
-    public var interestRate: Double
-    public var postedAt: Date?
-    public var limitAmount: Money
+    public var availableBalance: Money
+    public var feeAmount: Money
+    public var memo: String?
+    public var branchCode: String
+    public var channel: String
+    public var effectiveAt: Date
+    public var retryCount: Int64
     public var status: QuarterlyAccrualRecordStatus
 
-    public init(id: String, parentID: String?, createdAt: Date, customerID: String, availableBalance: Money, settlementDate: Date, amount: Money, reference: String, region: String, channel: String, externalID: String, effectiveAt: Date, notes: [String], interestRate: Double, postedAt: Date?, limitAmount: Money, status: QuarterlyAccrualRecordStatus) {
+    public init(id: String, isReconciled: Bool, isPrimary: Bool, counterpartyIBAN: String, currency: CurrencyCode, productCode: String, parentID: String?, notes: [String], availableBalance: Money, feeAmount: Money, memo: String?, branchCode: String, channel: String, effectiveAt: Date, retryCount: Int64, status: QuarterlyAccrualRecordStatus) {
         self.id = id
+        self.isReconciled = isReconciled
+        self.isPrimary = isPrimary
+        self.counterpartyIBAN = counterpartyIBAN
+        self.currency = currency
+        self.productCode = productCode
         self.parentID = parentID
-        self.createdAt = createdAt
-        self.customerID = customerID
-        self.availableBalance = availableBalance
-        self.settlementDate = settlementDate
-        self.amount = amount
-        self.reference = reference
-        self.region = region
-        self.channel = channel
-        self.externalID = externalID
-        self.effectiveAt = effectiveAt
         self.notes = notes
-        self.interestRate = interestRate
-        self.postedAt = postedAt
-        self.limitAmount = limitAmount
+        self.availableBalance = availableBalance
+        self.feeAmount = feeAmount
+        self.memo = memo
+        self.branchCode = branchCode
+        self.channel = channel
+        self.effectiveAt = effectiveAt
+        self.retryCount = retryCount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case isReconciled = "is_reconciled"
+        case isPrimary = "is_primary"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case currency = "currency"
+        case productCode = "product_code"
         case parentID = "parent_i_d"
-        case createdAt = "created_at"
-        case customerID = "customer_i_d"
-        case availableBalance = "available_balance"
-        case settlementDate = "settlement_date"
-        case amount = "amount"
-        case reference = "reference"
-        case region = "region"
-        case channel = "channel"
-        case externalID = "external_i_d"
-        case effectiveAt = "effective_at"
         case notes = "notes"
-        case interestRate = "interest_rate"
-        case postedAt = "posted_at"
-        case limitAmount = "limit_amount"
+        case availableBalance = "available_balance"
+        case feeAmount = "fee_amount"
+        case memo = "memo"
+        case branchCode = "branch_code"
+        case channel = "channel"
+        case effectiveAt = "effective_at"
+        case retryCount = "retry_count"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "created_at", "customer_i_d", "available_balance", "settlement_date", "amount", "reference", "region", "channel", "external_i_d", "effective_at", "notes", "interest_rate", "posted_at", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "is_primary", "counterparty_i_b_a_n", "currency", "product_code", "parent_i_d", "notes", "available_balance", "fee_amount", "memo", "branch_code", "channel", "effective_at", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            (isReconciled ? "Y" : "N"),
+            (isPrimary ? "Y" : "N"),
+            counterpartyIBAN,
+            currency.rawValue,
+            productCode,
             (parentID ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
-            customerID,
-            MoneyFormatter.format(availableBalance),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
-            reference,
-            region,
-            channel,
-            externalID,
-            String(Int(effectiveAt.timeIntervalSince1970)),
             notes.joined(separator: "|"),
-            String(interestRate),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(limitAmount),
+            MoneyFormatter.format(availableBalance),
+            MoneyFormatter.format(feeAmount),
+            (memo ?? ""),
+            branchCode,
+            channel,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(retryCount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "QuarterlyAccrualRecord \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "QuarterlyAccrualRecord \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(productCode) · \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "QUA") -> QuarterlyAccrualRecord {
         QuarterlyAccrualRecord(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            customerID: "\(prefix)-2-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-6-\(seed)",
-            region: "\(prefix)-7-\(seed)",
-            channel: "\(prefix)-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            notes: ["11", "\(seed)"],
-            interestRate: Double(seed % 112) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 103)) : nil,
-            limitAmount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
+            isReconciled: seed % 2 == 0,
+            isPrimary: seed % 3 == 0,
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            productCode: "\(prefix)-4-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            notes: ["6", "\(seed)"],
+            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            branchCode: "\(prefix)-10-\(seed)",
+            channel: "\(prefix)-11-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            retryCount: Int64(seed &* 24),
             status: QuarterlyAccrualRecordStatus.allCases[seed % QuarterlyAccrualRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyAccrualRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyAccrualRecordStatus) -> QuarterlyAccrualRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case productCode
+        case availableBalance
+        case feeAmount
+        case branchCode
+        case channel
+        case effectiveAt
+        case retryCount
+    }
+
+    public static func sorted(_ records: [QuarterlyAccrualRecord], by key: SortKey, ascending: Bool = true) -> [QuarterlyAccrualRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [QuarterlyAccrualRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

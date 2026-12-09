@@ -5,133 +5,333 @@ import BankingCore
 import Cards
 
 public enum PrivateCategoryOverrideStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case archived
+    case reversed
+    case inReview
+    case active
     case settled
-    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled, .cancelled: return true
+        case .reversed, .settled: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: PrivateCategoryOverride.
-public struct PrivateCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var memo: String?
-    public var requiresReview: Bool
+    public var effectiveAt: Date
     public var branchCode: String
-    public var externalID: String
     public var merchantCategoryCode: Int64
-    public var feeAmount: Money
-    public var parentID: String?
-    public var amount: Money
-    public var isReconciled: Bool
-    public var closedAt: Date?
-    public var currency: CurrencyCode
+    public var counterpartyIBAN: String
+    public var settlementDate: Date
     public var notes: [String]
+    public var customerID: String
+    public var isReconciled: Bool
+    public var retryCount: Int64
+    public var requiresReview: Bool
+    public var postedAt: Date?
+    public var sequence: Int64
+    public var isPrimary: Bool
     public var status: PrivateCategoryOverrideStatus
 
-    public init(id: String, accountNumber: String, memo: String?, requiresReview: Bool, branchCode: String, externalID: String, merchantCategoryCode: Int64, feeAmount: Money, parentID: String?, amount: Money, isReconciled: Bool, closedAt: Date?, currency: CurrencyCode, notes: [String], status: PrivateCategoryOverrideStatus) {
+    public init(id: String, effectiveAt: Date, branchCode: String, merchantCategoryCode: Int64, counterpartyIBAN: String, settlementDate: Date, notes: [String], customerID: String, isReconciled: Bool, retryCount: Int64, requiresReview: Bool, postedAt: Date?, sequence: Int64, isPrimary: Bool, status: PrivateCategoryOverrideStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.memo = memo
-        self.requiresReview = requiresReview
+        self.effectiveAt = effectiveAt
         self.branchCode = branchCode
-        self.externalID = externalID
         self.merchantCategoryCode = merchantCategoryCode
-        self.feeAmount = feeAmount
-        self.parentID = parentID
-        self.amount = amount
-        self.isReconciled = isReconciled
-        self.closedAt = closedAt
-        self.currency = currency
+        self.counterpartyIBAN = counterpartyIBAN
+        self.settlementDate = settlementDate
         self.notes = notes
+        self.customerID = customerID
+        self.isReconciled = isReconciled
+        self.retryCount = retryCount
+        self.requiresReview = requiresReview
+        self.postedAt = postedAt
+        self.sequence = sequence
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case memo = "memo"
-        case requiresReview = "requires_review"
+        case effectiveAt = "effective_at"
         case branchCode = "branch_code"
-        case externalID = "external_i_d"
         case merchantCategoryCode = "merchant_category_code"
-        case feeAmount = "fee_amount"
-        case parentID = "parent_i_d"
-        case amount = "amount"
-        case isReconciled = "is_reconciled"
-        case closedAt = "closed_at"
-        case currency = "currency"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case settlementDate = "settlement_date"
         case notes = "notes"
+        case customerID = "customer_i_d"
+        case isReconciled = "is_reconciled"
+        case retryCount = "retry_count"
+        case requiresReview = "requires_review"
+        case postedAt = "posted_at"
+        case sequence = "sequence"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "memo", "requires_review", "branch_code", "external_i_d", "merchant_category_code", "fee_amount", "parent_i_d", "amount", "is_reconciled", "closed_at", "currency", "notes", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "branch_code", "merchant_category_code", "counterparty_i_b_a_n", "settlement_date", "notes", "customer_i_d", "is_reconciled", "retry_count", "requires_review", "posted_at", "sequence", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            (memo ?? ""),
-            (requiresReview ? "Y" : "N"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             branchCode,
-            externalID,
             String(merchantCategoryCode),
-            MoneyFormatter.format(feeAmount),
-            (parentID ?? ""),
-            MoneyFormatter.format(amount),
-            (isReconciled ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            currency.rawValue,
+            counterpartyIBAN,
+            String(Int(settlementDate.timeIntervalSince1970)),
             notes.joined(separator: "|"),
+            customerID,
+            (isReconciled ? "Y" : "N"),
+            String(retryCount),
+            (requiresReview ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(sequence),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateCategoryOverride \(id) [\(status.rawValue)] \(accountNumber) · \(branchCode) · \(externalID) · \(String(merchantCategoryCode))"
+        "PrivateCategoryOverride \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(branchCode) · \(String(merchantCategoryCode)) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateCategoryOverride {
         PrivateCategoryOverride(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            requiresReview: seed % 4 == 0,
-            branchCode: "\(prefix)-3-\(seed)",
-            externalID: "\(prefix)-4-\(seed)",
-            merchantCategoryCode: Int64(seed &* 16),
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            isReconciled: seed % 2 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            notes: ["12", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            branchCode: "\(prefix)-1-\(seed)",
+            merchantCategoryCode: Int64(seed &* 13),
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            notes: ["5", "\(seed)"],
+            customerID: "\(prefix)-6-\(seed)",
+            isReconciled: seed % 3 == 0,
+            retryCount: Int64(seed &* 19),
+            requiresReview: seed % 2 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            sequence: Int64(seed &* 22),
+            isPrimary: seed % 2 == 0,
             status: PrivateCategoryOverrideStatus.allCases[seed % PrivateCategoryOverrideStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateCategoryOverride) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateCategoryOverride {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.notes = Redaction.mask(notes)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PrivateCategoryOverride {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> PrivateCategoryOverride {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PrivateCategoryOverride {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PrivateCategoryOverride {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PrivateCategoryOverride {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PrivateCategoryOverride {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PrivateCategoryOverride {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PrivateCategoryOverride {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PrivateCategoryOverride {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PrivateCategoryOverride {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PrivateCategoryOverride {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PrivateCategoryOverride {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivateCategoryOverride {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateCategoryOverrideStatus) -> PrivateCategoryOverride {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case branchCode
+        case merchantCategoryCode
+        case counterpartyIBAN
+        case settlementDate
+        case customerID
+        case retryCount
+        case sequence
+    }
+
+    public static func sorted(_ records: [PrivateCategoryOverride], by key: SortKey, ascending: Bool = true) -> [PrivateCategoryOverride] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateCategoryOverride]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

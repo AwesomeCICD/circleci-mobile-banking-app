@@ -5,121 +5,263 @@ import BankingCore
 import Cards
 
 public enum CorporateSettlementTermStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case queued
     case submitted
     case settled
-    case rejected
-    case active
+    case archived
+    case cancelled
     case approved
+    case rejected
     case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .rejected, .expired: return true
+        case .settled, .archived, .cancelled, .rejected, .expired: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: CorporateSettlementTerm.
-public struct CorporateSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var customerID: String
+    public var currency: CurrencyCode
+    public var counterpartyIBAN: String
+    public var isReconciled: Bool
+    public var productCode: String
     public var sequence: Int64
-    public var retryCount: Int64
-    public var notes: [String]
-    public var limitAmount: Money
-    public var interestRate: Double
-    public var approvedBy: String?
-    public var region: String
-    public var settlementDate: Date
-    public var branchCode: String
+    public var requiresReview: Bool
+    public var availableBalance: Money
+    public var effectiveAt: Date
+    public var parentID: String?
     public var status: CorporateSettlementTermStatus
 
-    public init(id: String, customerID: String, sequence: Int64, retryCount: Int64, notes: [String], limitAmount: Money, interestRate: Double, approvedBy: String?, region: String, settlementDate: Date, branchCode: String, status: CorporateSettlementTermStatus) {
+    public init(id: String, currency: CurrencyCode, counterpartyIBAN: String, isReconciled: Bool, productCode: String, sequence: Int64, requiresReview: Bool, availableBalance: Money, effectiveAt: Date, parentID: String?, status: CorporateSettlementTermStatus) {
         self.id = id
-        self.customerID = customerID
+        self.currency = currency
+        self.counterpartyIBAN = counterpartyIBAN
+        self.isReconciled = isReconciled
+        self.productCode = productCode
         self.sequence = sequence
-        self.retryCount = retryCount
-        self.notes = notes
-        self.limitAmount = limitAmount
-        self.interestRate = interestRate
-        self.approvedBy = approvedBy
-        self.region = region
-        self.settlementDate = settlementDate
-        self.branchCode = branchCode
+        self.requiresReview = requiresReview
+        self.availableBalance = availableBalance
+        self.effectiveAt = effectiveAt
+        self.parentID = parentID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case customerID = "customer_i_d"
+        case currency = "currency"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isReconciled = "is_reconciled"
+        case productCode = "product_code"
         case sequence = "sequence"
-        case retryCount = "retry_count"
-        case notes = "notes"
-        case limitAmount = "limit_amount"
-        case interestRate = "interest_rate"
-        case approvedBy = "approved_by"
-        case region = "region"
-        case settlementDate = "settlement_date"
-        case branchCode = "branch_code"
+        case requiresReview = "requires_review"
+        case availableBalance = "available_balance"
+        case effectiveAt = "effective_at"
+        case parentID = "parent_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "sequence", "retry_count", "notes", "limit_amount", "interest_rate", "approved_by", "region", "settlement_date", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "counterparty_i_b_a_n", "is_reconciled", "product_code", "sequence", "requires_review", "available_balance", "effective_at", "parent_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            customerID,
+            currency.rawValue,
+            counterpartyIBAN,
+            (isReconciled ? "Y" : "N"),
+            productCode,
             String(sequence),
-            String(retryCount),
-            notes.joined(separator: "|"),
-            MoneyFormatter.format(limitAmount),
-            String(interestRate),
-            (approvedBy ?? ""),
-            region,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            branchCode,
+            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(availableBalance),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (parentID ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateSettlementTerm \(id) [\(status.rawValue)] \(customerID) · \(String(sequence)) · \(String(retryCount)) · \(MoneyFormatter.format(limitAmount))"
+        "CorporateSettlementTerm \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(productCode) · \(String(sequence)) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateSettlementTerm {
         CorporateSettlementTerm(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            sequence: Int64(seed &* 12),
-            retryCount: Int64(seed &* 13),
-            notes: ["3", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 105) / 100.0,
-            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            region: "\(prefix)-7-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            branchCode: "\(prefix)-9-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            counterpartyIBAN: "\(prefix)-1-\(seed)",
+            isReconciled: seed % 4 == 0,
+            productCode: "\(prefix)-3-\(seed)",
+            sequence: Int64(seed &* 15),
+            requiresReview: seed % 4 == 0,
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: CorporateSettlementTermStatus.allCases[seed % CorporateSettlementTermStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateSettlementTerm) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateSettlementTerm {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CorporateSettlementTerm {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> CorporateSettlementTerm {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CorporateSettlementTerm {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CorporateSettlementTerm {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CorporateSettlementTerm {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CorporateSettlementTerm {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CorporateSettlementTerm {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CorporateSettlementTerm {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CorporateSettlementTerm {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateSettlementTermStatus) -> CorporateSettlementTerm {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case productCode
+        case sequence
+        case availableBalance
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [CorporateSettlementTerm], by key: SortKey, ascending: Bool = true) -> [CorporateSettlementTerm] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateSettlementTerm]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

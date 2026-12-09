@@ -6,135 +6,285 @@ import Cards
 import Limits
 
 public enum BatchGeoAnomalyStatus: String, Codable, CaseIterable, Sendable {
+    case approved
+    case active
+    case reversed
+    case cancelled
+    case onHold
     case failed
-    case settled
-    case submitted
     case queued
     case expired
-    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .settled, .expired: return true
+        case .reversed, .cancelled, .failed, .expired: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: BatchGeoAnomaly.
-public struct BatchGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var customerID: String
-    public var currency: CurrencyCode
+    public var branchCode: String
+    public var approvedBy: String?
+    public var channel: String
+    public var notes: [String]
     public var counterpartyIBAN: String
-    public var createdAt: Date
-    public var closedAt: Date?
-    public var retryCount: Int64
+    public var merchantCategoryCode: Int64
     public var requiresReview: Bool
-    public var postedAt: Date?
-    public var sequence: Int64
-    public var riskScore: Double
-    public var tags: [String]
-    public var reference: String
-    public var exchangeRate: Double
+    public var externalID: String
+    public var settlementDate: Date
+    public var effectiveAt: Date
     public var status: BatchGeoAnomalyStatus
 
-    public init(id: String, customerID: String, currency: CurrencyCode, counterpartyIBAN: String, createdAt: Date, closedAt: Date?, retryCount: Int64, requiresReview: Bool, postedAt: Date?, sequence: Int64, riskScore: Double, tags: [String], reference: String, exchangeRate: Double, status: BatchGeoAnomalyStatus) {
+    public init(id: String, branchCode: String, approvedBy: String?, channel: String, notes: [String], counterpartyIBAN: String, merchantCategoryCode: Int64, requiresReview: Bool, externalID: String, settlementDate: Date, effectiveAt: Date, status: BatchGeoAnomalyStatus) {
         self.id = id
-        self.customerID = customerID
-        self.currency = currency
+        self.branchCode = branchCode
+        self.approvedBy = approvedBy
+        self.channel = channel
+        self.notes = notes
         self.counterpartyIBAN = counterpartyIBAN
-        self.createdAt = createdAt
-        self.closedAt = closedAt
-        self.retryCount = retryCount
+        self.merchantCategoryCode = merchantCategoryCode
         self.requiresReview = requiresReview
-        self.postedAt = postedAt
-        self.sequence = sequence
-        self.riskScore = riskScore
-        self.tags = tags
-        self.reference = reference
-        self.exchangeRate = exchangeRate
+        self.externalID = externalID
+        self.settlementDate = settlementDate
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case customerID = "customer_i_d"
-        case currency = "currency"
+        case branchCode = "branch_code"
+        case approvedBy = "approved_by"
+        case channel = "channel"
+        case notes = "notes"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case createdAt = "created_at"
-        case closedAt = "closed_at"
-        case retryCount = "retry_count"
+        case merchantCategoryCode = "merchant_category_code"
         case requiresReview = "requires_review"
-        case postedAt = "posted_at"
-        case sequence = "sequence"
-        case riskScore = "risk_score"
-        case tags = "tags"
-        case reference = "reference"
-        case exchangeRate = "exchange_rate"
+        case externalID = "external_i_d"
+        case settlementDate = "settlement_date"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "currency", "counterparty_i_b_a_n", "created_at", "closed_at", "retry_count", "requires_review", "posted_at", "sequence", "risk_score", "tags", "reference", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "branch_code", "approved_by", "channel", "notes", "counterparty_i_b_a_n", "merchant_category_code", "requires_review", "external_i_d", "settlement_date", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            customerID,
-            currency.rawValue,
+            branchCode,
+            (approvedBy ?? ""),
+            channel,
+            notes.joined(separator: "|"),
             counterpartyIBAN,
-            String(Int(createdAt.timeIntervalSince1970)),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(retryCount),
+            String(merchantCategoryCode),
             (requiresReview ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(sequence),
-            String(riskScore),
-            tags.joined(separator: "|"),
-            reference,
-            String(exchangeRate),
+            externalID,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchGeoAnomaly \(id) [\(status.rawValue)] \(customerID) · \(counterpartyIBAN) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(retryCount))"
+        "BatchGeoAnomaly \(id) [\(status.rawValue)] \(branchCode) · \(channel) · \(counterpartyIBAN) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchGeoAnomaly {
         BatchGeoAnomaly(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            retryCount: Int64(seed &* 16),
+            branchCode: "\(prefix)-0-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            channel: "\(prefix)-2-\(seed)",
+            notes: ["3", "\(seed)"],
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
+            merchantCategoryCode: Int64(seed &* 16),
             requiresReview: seed % 2 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            sequence: Int64(seed &* 19),
-            riskScore: Double(seed % 109) / 100.0,
-            tags: ["10", "\(seed)"],
-            reference: "\(prefix)-11-\(seed)",
-            exchangeRate: Double(seed % 112) / 100.0,
+            externalID: "\(prefix)-7-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
             status: BatchGeoAnomalyStatus.allCases[seed % BatchGeoAnomalyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchGeoAnomaly) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchGeoAnomaly {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.channel = Redaction.mask(channel)
+        copy.notes = Redaction.mask(notes)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> BatchGeoAnomaly {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> BatchGeoAnomaly {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BatchGeoAnomaly {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BatchGeoAnomaly {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BatchGeoAnomaly {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchGeoAnomaly {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchGeoAnomaly {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BatchGeoAnomaly {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchGeoAnomaly {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchGeoAnomaly {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchGeoAnomalyStatus) -> BatchGeoAnomaly {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case branchCode
+        case channel
+        case counterpartyIBAN
+        case merchantCategoryCode
+        case externalID
+        case settlementDate
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [BatchGeoAnomaly], by key: SortKey, ascending: Bool = true) -> [BatchGeoAnomaly] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchGeoAnomaly]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

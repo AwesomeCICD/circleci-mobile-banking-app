@@ -5,135 +5,306 @@ import BankingCore
 import Cards
 
 public enum ConsumerSettlementTermStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case submitted
-    case inReview
+    case settled
     case draft
+    case pending
+    case approved
+    case failed
+    case reversed
+    case active
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected: return true
+        case .settled, .failed, .reversed, .archived: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: ConsumerSettlementTerm.
-public struct ConsumerSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var approvedBy: String?
-    public var riskScore: Double
+    public var effectiveAt: Date
     public var productCode: String
-    public var accountNumber: String
-    public var tags: [String]
-    public var externalID: String
-    public var retryCount: Int64
-    public var reference: String
-    public var sequence: Int64
-    public var availableBalance: Money
+    public var isPrimary: Bool
+    public var notes: [String]
+    public var interestRate: Double
+    public var riskScore: Double
     public var createdAt: Date
-    public var memo: String?
+    public var settlementDate: Date
+    public var region: String
+    public var availableBalance: Money
+    public var isReconciled: Bool
     public var status: ConsumerSettlementTermStatus
 
-    public init(id: String, region: String, approvedBy: String?, riskScore: Double, productCode: String, accountNumber: String, tags: [String], externalID: String, retryCount: Int64, reference: String, sequence: Int64, availableBalance: Money, createdAt: Date, memo: String?, status: ConsumerSettlementTermStatus) {
+    public init(id: String, effectiveAt: Date, productCode: String, isPrimary: Bool, notes: [String], interestRate: Double, riskScore: Double, createdAt: Date, settlementDate: Date, region: String, availableBalance: Money, isReconciled: Bool, status: ConsumerSettlementTermStatus) {
         self.id = id
-        self.region = region
-        self.approvedBy = approvedBy
-        self.riskScore = riskScore
+        self.effectiveAt = effectiveAt
         self.productCode = productCode
-        self.accountNumber = accountNumber
-        self.tags = tags
-        self.externalID = externalID
-        self.retryCount = retryCount
-        self.reference = reference
-        self.sequence = sequence
-        self.availableBalance = availableBalance
+        self.isPrimary = isPrimary
+        self.notes = notes
+        self.interestRate = interestRate
+        self.riskScore = riskScore
         self.createdAt = createdAt
-        self.memo = memo
+        self.settlementDate = settlementDate
+        self.region = region
+        self.availableBalance = availableBalance
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case approvedBy = "approved_by"
-        case riskScore = "risk_score"
+        case effectiveAt = "effective_at"
         case productCode = "product_code"
-        case accountNumber = "account_number"
-        case tags = "tags"
-        case externalID = "external_i_d"
-        case retryCount = "retry_count"
-        case reference = "reference"
-        case sequence = "sequence"
-        case availableBalance = "available_balance"
+        case isPrimary = "is_primary"
+        case notes = "notes"
+        case interestRate = "interest_rate"
+        case riskScore = "risk_score"
         case createdAt = "created_at"
-        case memo = "memo"
+        case settlementDate = "settlement_date"
+        case region = "region"
+        case availableBalance = "available_balance"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "approved_by", "risk_score", "product_code", "account_number", "tags", "external_i_d", "retry_count", "reference", "sequence", "available_balance", "created_at", "memo", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "product_code", "is_primary", "notes", "interest_rate", "risk_score", "created_at", "settlement_date", "region", "available_balance", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            (approvedBy ?? ""),
-            String(riskScore),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             productCode,
-            accountNumber,
-            tags.joined(separator: "|"),
-            externalID,
-            String(retryCount),
-            reference,
-            String(sequence),
-            MoneyFormatter.format(availableBalance),
+            (isPrimary ? "Y" : "N"),
+            notes.joined(separator: "|"),
+            String(interestRate),
+            String(riskScore),
             String(Int(createdAt.timeIntervalSince1970)),
-            (memo ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            region,
+            MoneyFormatter.format(availableBalance),
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerSettlementTerm \(id) [\(status.rawValue)] \(region) · \(productCode) · \(accountNumber) · \(externalID)"
+        "ConsumerSettlementTerm \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(productCode) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerSettlementTerm {
         ConsumerSettlementTerm(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            riskScore: Double(seed % 102) / 100.0,
-            productCode: "\(prefix)-3-\(seed)",
-            accountNumber: "\(prefix)-4-\(seed)",
-            tags: ["5", "\(seed)"],
-            externalID: "\(prefix)-6-\(seed)",
-            retryCount: Int64(seed &* 18),
-            reference: "\(prefix)-8-\(seed)",
-            sequence: Int64(seed &* 20),
-            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            memo: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            productCode: "\(prefix)-1-\(seed)",
+            isPrimary: seed % 4 == 0,
+            notes: ["3", "\(seed)"],
+            interestRate: Double(seed % 104) / 100.0,
+            riskScore: Double(seed % 105) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            region: "\(prefix)-8-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            isReconciled: seed % 3 == 0,
             status: ConsumerSettlementTermStatus.allCases[seed % ConsumerSettlementTermStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerSettlementTerm) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerSettlementTerm {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerSettlementTermStatus) -> ConsumerSettlementTerm {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case productCode
+        case interestRate
+        case riskScore
+        case createdAt
+        case settlementDate
+        case region
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [ConsumerSettlementTerm], by key: SortKey, ascending: Bool = true) -> [ConsumerSettlementTerm] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerSettlementTerm]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

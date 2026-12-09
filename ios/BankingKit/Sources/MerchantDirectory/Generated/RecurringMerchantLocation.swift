@@ -23,7 +23,7 @@ public enum RecurringMerchantLocationStatus: String, Codable, CaseIterable, Send
 }
 
 /// MerchantDirectory record: RecurringMerchantLocation.
-public struct RecurringMerchantLocation: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringMerchantLocation: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var merchantCategoryCode: Int64
     public var requiresReview: Bool
@@ -113,6 +113,175 @@ public struct RecurringMerchantLocation: Codable, Hashable, Sendable, Identifiab
             region: "\(prefix)-8-\(seed)",
             status: RecurringMerchantLocationStatus.allCases[seed % RecurringMerchantLocationStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringMerchantLocation) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringMerchantLocation {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RecurringMerchantLocation {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RecurringMerchantLocation {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RecurringMerchantLocation {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RecurringMerchantLocation {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RecurringMerchantLocation {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RecurringMerchantLocation {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RecurringMerchantLocation {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RecurringMerchantLocation {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RecurringMerchantLocation {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringMerchantLocationStatus) -> RecurringMerchantLocation {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case reference
+        case exchangeRate
+        case feeAmount
+        case retryCount
+        case limitAmount
+        case region
+    }
+
+    public static func sorted(_ records: [RecurringMerchantLocation], by key: SortKey, ascending: Bool = true) -> [RecurringMerchantLocation] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringMerchantLocation]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

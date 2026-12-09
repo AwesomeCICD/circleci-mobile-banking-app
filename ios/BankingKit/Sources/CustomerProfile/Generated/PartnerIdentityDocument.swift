@@ -4,128 +4,358 @@ import Foundation
 import BankingCore
 
 public enum PartnerIdentityDocumentStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
+    case archived
     case settled
     case approved
-    case expired
-    case draft
+    case failed
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .settled, .expired: return true
+        case .archived, .settled, .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: PartnerIdentityDocument.
-public struct PartnerIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PartnerIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var riskScore: Double
-    public var customerID: String
-    public var createdAt: Date
-    public var tags: [String]
-    public var requiresReview: Bool
-    public var parentID: String?
-    public var interestRate: Double
+    public var retryCount: Int64
     public var notes: [String]
-    public var counterpartyIBAN: String
-    public var isReconciled: Bool
+    public var feeAmount: Money
+    public var limitAmount: Money
+    public var region: String
     public var channel: String
+    public var memo: String?
+    public var requiresReview: Bool
+    public var sequence: Int64
+    public var approvedBy: String?
+    public var postedAt: Date?
+    public var riskScore: Double
+    public var closedAt: Date?
+    public var isReconciled: Bool
     public var status: PartnerIdentityDocumentStatus
 
-    public init(id: String, amount: Money, riskScore: Double, customerID: String, createdAt: Date, tags: [String], requiresReview: Bool, parentID: String?, interestRate: Double, notes: [String], counterpartyIBAN: String, isReconciled: Bool, channel: String, status: PartnerIdentityDocumentStatus) {
+    public init(id: String, retryCount: Int64, notes: [String], feeAmount: Money, limitAmount: Money, region: String, channel: String, memo: String?, requiresReview: Bool, sequence: Int64, approvedBy: String?, postedAt: Date?, riskScore: Double, closedAt: Date?, isReconciled: Bool, status: PartnerIdentityDocumentStatus) {
         self.id = id
-        self.amount = amount
-        self.riskScore = riskScore
-        self.customerID = customerID
-        self.createdAt = createdAt
-        self.tags = tags
-        self.requiresReview = requiresReview
-        self.parentID = parentID
-        self.interestRate = interestRate
+        self.retryCount = retryCount
         self.notes = notes
-        self.counterpartyIBAN = counterpartyIBAN
-        self.isReconciled = isReconciled
+        self.feeAmount = feeAmount
+        self.limitAmount = limitAmount
+        self.region = region
         self.channel = channel
+        self.memo = memo
+        self.requiresReview = requiresReview
+        self.sequence = sequence
+        self.approvedBy = approvedBy
+        self.postedAt = postedAt
+        self.riskScore = riskScore
+        self.closedAt = closedAt
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case riskScore = "risk_score"
-        case customerID = "customer_i_d"
-        case createdAt = "created_at"
-        case tags = "tags"
-        case requiresReview = "requires_review"
-        case parentID = "parent_i_d"
-        case interestRate = "interest_rate"
+        case retryCount = "retry_count"
         case notes = "notes"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case isReconciled = "is_reconciled"
+        case feeAmount = "fee_amount"
+        case limitAmount = "limit_amount"
+        case region = "region"
         case channel = "channel"
+        case memo = "memo"
+        case requiresReview = "requires_review"
+        case sequence = "sequence"
+        case approvedBy = "approved_by"
+        case postedAt = "posted_at"
+        case riskScore = "risk_score"
+        case closedAt = "closed_at"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "risk_score", "customer_i_d", "created_at", "tags", "requires_review", "parent_i_d", "interest_rate", "notes", "counterparty_i_b_a_n", "is_reconciled", "channel", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "notes", "fee_amount", "limit_amount", "region", "channel", "memo", "requires_review", "sequence", "approved_by", "posted_at", "risk_score", "closed_at", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            String(riskScore),
-            customerID,
-            String(Int(createdAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
-            (requiresReview ? "Y" : "N"),
-            (parentID ?? ""),
-            String(interestRate),
+            String(retryCount),
             notes.joined(separator: "|"),
-            counterpartyIBAN,
-            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(feeAmount),
+            MoneyFormatter.format(limitAmount),
+            region,
             channel,
+            (memo ?? ""),
+            (requiresReview ? "Y" : "N"),
+            String(sequence),
+            (approvedBy ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(riskScore),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PartnerIdentityDocument \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(customerID) · \(String(Int(createdAt.timeIntervalSince1970))) · \(counterpartyIBAN)"
+        "PartnerIdentityDocument \(id) [\(status.rawValue)] \(String(retryCount)) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(limitAmount)) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "PAR") -> PartnerIdentityDocument {
         PartnerIdentityDocument(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            riskScore: Double(seed % 101) / 100.0,
-            customerID: "\(prefix)-2-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            tags: ["4", "\(seed)"],
-            requiresReview: seed % 4 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            interestRate: Double(seed % 107) / 100.0,
-            notes: ["8", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-9-\(seed)",
+            retryCount: Int64(seed &* 11),
+            notes: ["1", "\(seed)"],
+            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            region: "\(prefix)-4-\(seed)",
+            channel: "\(prefix)-5-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            requiresReview: seed % 3 == 0,
+            sequence: Int64(seed &* 19),
+            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            riskScore: Double(seed % 111) / 100.0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
             isReconciled: seed % 3 == 0,
-            channel: "\(prefix)-11-\(seed)",
             status: PartnerIdentityDocumentStatus.allCases[seed % PartnerIdentityDocumentStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PartnerIdentityDocument) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PartnerIdentityDocument {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        copy.memo = Redaction.mask(memo)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PartnerIdentityDocument {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PartnerIdentityDocument {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PartnerIdentityDocument {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PartnerIdentityDocument {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PartnerIdentityDocument {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PartnerIdentityDocument {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PartnerIdentityDocument {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PartnerIdentityDocument {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PartnerIdentityDocument {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PartnerIdentityDocument {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PartnerIdentityDocument {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PartnerIdentityDocument {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PartnerIdentityDocument {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PartnerIdentityDocument {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: PartnerIdentityDocumentStatus) -> PartnerIdentityDocument {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case feeAmount
+        case limitAmount
+        case region
+        case channel
+        case sequence
+        case riskScore
+    }
+
+    public static func sorted(_ records: [PartnerIdentityDocument], by key: SortKey, ascending: Bool = true) -> [PartnerIdentityDocument] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PartnerIdentityDocument]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

@@ -20,7 +20,7 @@ public enum LegacyContactPointStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// CustomerProfile record: LegacyContactPoint.
-public struct LegacyContactPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyContactPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var productCode: String
     public var retryCount: Int64
@@ -133,6 +133,213 @@ public struct LegacyContactPoint: Codable, Hashable, Sendable, Identifiable, Val
             channel: "\(prefix)-12-\(seed)",
             status: LegacyContactPointStatus.allCases[seed % LegacyContactPointStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyContactPoint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyContactPoint {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.reference = Redaction.mask(reference)
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> LegacyContactPoint {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> LegacyContactPoint {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> LegacyContactPoint {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> LegacyContactPoint {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> LegacyContactPoint {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> LegacyContactPoint {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> LegacyContactPoint {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> LegacyContactPoint {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> LegacyContactPoint {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> LegacyContactPoint {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> LegacyContactPoint {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> LegacyContactPoint {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> LegacyContactPoint {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyContactPointStatus) -> LegacyContactPoint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case retryCount
+        case settlementDate
+        case sequence
+        case reference
+        case externalID
+        case branchCode
+        case limitAmount
+        case channel
+    }
+
+    public static func sorted(_ records: [LegacyContactPoint], by key: SortKey, ascending: Bool = true) -> [LegacyContactPoint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyContactPoint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

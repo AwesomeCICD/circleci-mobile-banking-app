@@ -21,7 +21,7 @@ public enum BatchPointsAccrualStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// RewardsEngine record: BatchPointsAccrual.
-public struct BatchPointsAccrual: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchPointsAccrual: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var customerID: String
     public var effectiveAt: Date
@@ -128,6 +128,200 @@ public struct BatchPointsAccrual: Codable, Hashable, Sendable, Identifiable, Val
             createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
             status: BatchPointsAccrualStatus.allCases[seed % BatchPointsAccrualStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchPointsAccrual) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchPointsAccrual {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> BatchPointsAccrual {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchPointsAccrual {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchPointsAccrual {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> BatchPointsAccrual {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BatchPointsAccrual {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BatchPointsAccrual {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> BatchPointsAccrual {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> BatchPointsAccrual {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> BatchPointsAccrual {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BatchPointsAccrual {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchPointsAccrual {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BatchPointsAccrual {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchPointsAccrualStatus) -> BatchPointsAccrual {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case effectiveAt
+        case merchantCategoryCode
+        case availableBalance
+        case riskScore
+        case channel
+        case reference
+        case createdAt
+    }
+
+    public static func sorted(_ records: [BatchPointsAccrual], by key: SortKey, ascending: Bool = true) -> [BatchPointsAccrual] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [BatchPointsAccrual]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

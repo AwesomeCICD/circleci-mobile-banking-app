@@ -5,132 +5,382 @@ import BankingCore
 import Cards
 
 public enum CommercialDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case draft
     case pending
-    case reversed
-    case approved
-    case onHold
-    case inReview
     case archived
+    case approved
+    case submitted
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed, .archived: return true
+        case .archived: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: CommercialDescriptorRule.
-public struct CommercialDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CommercialDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var postedAt: Date?
-    public var customerID: String
-    public var approvedBy: String?
+    public var productCode: String
+    public var feeAmount: Money
     public var exchangeRate: Double
-    public var notes: [String]
-    public var branchCode: String
+    public var accountNumber: String
+    public var reference: String
     public var isPrimary: Bool
-    public var amount: Money
-    public var currency: CurrencyCode
-    public var tags: [String]
+    public var effectiveAt: Date
+    public var requiresReview: Bool
+    public var settlementDate: Date
     public var sequence: Int64
-    public var riskScore: Double
+    public var tags: [String]
+    public var retryCount: Int64
+    public var availableBalance: Money
+    public var branchCode: String
+    public var currency: CurrencyCode
     public var status: CommercialDescriptorRuleStatus
 
-    public init(id: String, postedAt: Date?, customerID: String, approvedBy: String?, exchangeRate: Double, notes: [String], branchCode: String, isPrimary: Bool, amount: Money, currency: CurrencyCode, tags: [String], sequence: Int64, riskScore: Double, status: CommercialDescriptorRuleStatus) {
+    public init(id: String, productCode: String, feeAmount: Money, exchangeRate: Double, accountNumber: String, reference: String, isPrimary: Bool, effectiveAt: Date, requiresReview: Bool, settlementDate: Date, sequence: Int64, tags: [String], retryCount: Int64, availableBalance: Money, branchCode: String, currency: CurrencyCode, status: CommercialDescriptorRuleStatus) {
         self.id = id
-        self.postedAt = postedAt
-        self.customerID = customerID
-        self.approvedBy = approvedBy
+        self.productCode = productCode
+        self.feeAmount = feeAmount
         self.exchangeRate = exchangeRate
-        self.notes = notes
-        self.branchCode = branchCode
+        self.accountNumber = accountNumber
+        self.reference = reference
         self.isPrimary = isPrimary
-        self.amount = amount
-        self.currency = currency
-        self.tags = tags
+        self.effectiveAt = effectiveAt
+        self.requiresReview = requiresReview
+        self.settlementDate = settlementDate
         self.sequence = sequence
-        self.riskScore = riskScore
+        self.tags = tags
+        self.retryCount = retryCount
+        self.availableBalance = availableBalance
+        self.branchCode = branchCode
+        self.currency = currency
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case postedAt = "posted_at"
-        case customerID = "customer_i_d"
-        case approvedBy = "approved_by"
+        case productCode = "product_code"
+        case feeAmount = "fee_amount"
         case exchangeRate = "exchange_rate"
-        case notes = "notes"
-        case branchCode = "branch_code"
+        case accountNumber = "account_number"
+        case reference = "reference"
         case isPrimary = "is_primary"
-        case amount = "amount"
-        case currency = "currency"
-        case tags = "tags"
+        case effectiveAt = "effective_at"
+        case requiresReview = "requires_review"
+        case settlementDate = "settlement_date"
         case sequence = "sequence"
-        case riskScore = "risk_score"
+        case tags = "tags"
+        case retryCount = "retry_count"
+        case availableBalance = "available_balance"
+        case branchCode = "branch_code"
+        case currency = "currency"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "posted_at", "customer_i_d", "approved_by", "exchange_rate", "notes", "branch_code", "is_primary", "amount", "currency", "tags", "sequence", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "product_code", "fee_amount", "exchange_rate", "account_number", "reference", "is_primary", "effective_at", "requires_review", "settlement_date", "sequence", "tags", "retry_count", "available_balance", "branch_code", "currency", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            customerID,
-            (approvedBy ?? ""),
+            productCode,
+            MoneyFormatter.format(feeAmount),
             String(exchangeRate),
-            notes.joined(separator: "|"),
-            branchCode,
+            accountNumber,
+            reference,
             (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(amount),
-            currency.rawValue,
-            tags.joined(separator: "|"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
             String(sequence),
-            String(riskScore),
+            tags.joined(separator: "|"),
+            String(retryCount),
+            MoneyFormatter.format(availableBalance),
+            branchCode,
+            currency.rawValue,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CommercialDescriptorRule \(id) [\(status.rawValue)] \(customerID) · \(branchCode) · \(MoneyFormatter.format(amount)) · \(String(sequence))"
+        "CommercialDescriptorRule \(id) [\(status.rawValue)] \(productCode) · \(MoneyFormatter.format(feeAmount)) · \(accountNumber) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "COM") -> CommercialDescriptorRule {
         CommercialDescriptorRule(
             id: "\(prefix)-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            customerID: "\(prefix)-1-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            exchangeRate: Double(seed % 103) / 100.0,
-            notes: ["4", "\(seed)"],
-            branchCode: "\(prefix)-5-\(seed)",
-            isPrimary: seed % 2 == 0,
-            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-0-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 102) / 100.0,
+            accountNumber: "\(prefix)-3-\(seed)",
+            reference: "\(prefix)-4-\(seed)",
+            isPrimary: seed % 4 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            requiresReview: seed % 3 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            sequence: Int64(seed &* 20),
+            tags: ["10", "\(seed)"],
+            retryCount: Int64(seed &* 22),
+            availableBalance: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-13-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            tags: ["9", "\(seed)"],
-            sequence: Int64(seed &* 21),
-            riskScore: Double(seed % 111) / 100.0,
             status: CommercialDescriptorRuleStatus.allCases[seed % CommercialDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CommercialDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CommercialDescriptorRule {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        copy.tags = Redaction.mask(tags)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CommercialDescriptorRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> CommercialDescriptorRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CommercialDescriptorRule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CommercialDescriptorRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CommercialDescriptorRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CommercialDescriptorRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CommercialDescriptorRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CommercialDescriptorRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CommercialDescriptorRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CommercialDescriptorRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CommercialDescriptorRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CommercialDescriptorRule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CommercialDescriptorRule {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CommercialDescriptorRule {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CommercialDescriptorRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: CommercialDescriptorRuleStatus) -> CommercialDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case feeAmount
+        case exchangeRate
+        case accountNumber
+        case reference
+        case effectiveAt
+        case settlementDate
+        case sequence
+        case retryCount
+        case availableBalance
+        case branchCode
+    }
+
+    public static func sorted(_ records: [CommercialDescriptorRule], by key: SortKey, ascending: Bool = true) -> [CommercialDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CommercialDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

@@ -6,51 +6,47 @@ import IBAN
 import AccountLedger
 
 public enum SweepConsentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case pending
-    case submitted
-    case cancelled
     case draft
-    case queued
-    case archived
+    case failed
+    case reversed
     case rejected
+    case archived
+    case submitted
+    case inReview
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .cancelled, .archived, .rejected: return true
+        case .failed, .reversed, .rejected, .archived: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: SweepConsentRecord.
-public struct SweepConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var notes: [String]
-    public var customerID: String
+    public var closedAt: Date?
     public var isReconciled: Bool
-    public var sequence: Int64
-    public var requiresReview: Bool
-    public var limitAmount: Money
     public var interestRate: Double
-    public var memo: String?
-    public var createdAt: Date
-    public var counterpartyIBAN: String
+    public var isPrimary: Bool
+    public var feeAmount: Money
+    public var channel: String
+    public var exchangeRate: Double
     public var accountNumber: String
     public var status: SweepConsentRecordStatus
 
-    public init(id: String, notes: [String], customerID: String, isReconciled: Bool, sequence: Int64, requiresReview: Bool, limitAmount: Money, interestRate: Double, memo: String?, createdAt: Date, counterpartyIBAN: String, accountNumber: String, status: SweepConsentRecordStatus) {
+    public init(id: String, notes: [String], closedAt: Date?, isReconciled: Bool, interestRate: Double, isPrimary: Bool, feeAmount: Money, channel: String, exchangeRate: Double, accountNumber: String, status: SweepConsentRecordStatus) {
         self.id = id
         self.notes = notes
-        self.customerID = customerID
+        self.closedAt = closedAt
         self.isReconciled = isReconciled
-        self.sequence = sequence
-        self.requiresReview = requiresReview
-        self.limitAmount = limitAmount
         self.interestRate = interestRate
-        self.memo = memo
-        self.createdAt = createdAt
-        self.counterpartyIBAN = counterpartyIBAN
+        self.isPrimary = isPrimary
+        self.feeAmount = feeAmount
+        self.channel = channel
+        self.exchangeRate = exchangeRate
         self.accountNumber = accountNumber
         self.status = status
     }
@@ -58,15 +54,13 @@ public struct SweepConsentRecord: Codable, Hashable, Sendable, Identifiable, Val
     enum CodingKeys: String, CodingKey {
         case id = "id"
         case notes = "notes"
-        case customerID = "customer_i_d"
+        case closedAt = "closed_at"
         case isReconciled = "is_reconciled"
-        case sequence = "sequence"
-        case requiresReview = "requires_review"
-        case limitAmount = "limit_amount"
         case interestRate = "interest_rate"
-        case memo = "memo"
-        case createdAt = "created_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isPrimary = "is_primary"
+        case feeAmount = "fee_amount"
+        case channel = "channel"
+        case exchangeRate = "exchange_rate"
         case accountNumber = "account_number"
         case status = "status"
     }
@@ -75,56 +69,207 @@ public struct SweepConsentRecord: Codable, Hashable, Sendable, Identifiable, Val
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "notes", "customer_i_d", "is_reconciled", "sequence", "requires_review", "limit_amount", "interest_rate", "memo", "created_at", "counterparty_i_b_a_n", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "closed_at", "is_reconciled", "interest_rate", "is_primary", "fee_amount", "channel", "exchange_rate", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
             notes.joined(separator: "|"),
-            customerID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             (isReconciled ? "Y" : "N"),
-            String(sequence),
-            (requiresReview ? "Y" : "N"),
-            MoneyFormatter.format(limitAmount),
             String(interestRate),
-            (memo ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
-            counterpartyIBAN,
+            (isPrimary ? "Y" : "N"),
+            MoneyFormatter.format(feeAmount),
+            channel,
+            String(exchangeRate),
             accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepConsentRecord \(id) [\(status.rawValue)] \(customerID) · \(String(sequence)) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "SweepConsentRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(channel) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepConsentRecord {
         SweepConsentRecord(
             id: "\(prefix)-\(seed)",
             notes: ["0", "\(seed)"],
-            customerID: "\(prefix)-1-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
             isReconciled: seed % 4 == 0,
-            sequence: Int64(seed &* 14),
-            requiresReview: seed % 3 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 106) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            counterpartyIBAN: "\(prefix)-9-\(seed)",
-            accountNumber: "\(prefix)-10-\(seed)",
+            interestRate: Double(seed % 103) / 100.0,
+            isPrimary: seed % 3 == 0,
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-6-\(seed)",
+            exchangeRate: Double(seed % 107) / 100.0,
+            accountNumber: "\(prefix)-8-\(seed)",
             status: SweepConsentRecordStatus.allCases[seed % SweepConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepConsentRecord {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.channel = Redaction.mask(channel)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> SweepConsentRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> SweepConsentRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> SweepConsentRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> SweepConsentRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> SweepConsentRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> SweepConsentRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> SweepConsentRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> SweepConsentRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> SweepConsentRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepConsentRecordStatus) -> SweepConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case feeAmount
+        case channel
+        case exchangeRate
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [SweepConsentRecord], by key: SortKey, ascending: Bool = true) -> [SweepConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [SweepConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

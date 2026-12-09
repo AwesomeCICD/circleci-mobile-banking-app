@@ -6,123 +6,267 @@ import IBAN
 import AccountLedger
 
 public enum WholesaleRetentionPolicyStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case archived
     case settled
+    case archived
+    case inReview
+    case pending
+    case approved
     case expired
-    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .archived, .settled, .expired: return true
+        case .settled, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: WholesaleRetentionPolicy.
-public struct WholesaleRetentionPolicy: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesaleRetentionPolicy: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var channel: String
-    public var counterpartyIBAN: String
-    public var effectiveAt: Date
-    public var customerID: String
-    public var sequence: Int64
-    public var limitAmount: Money
     public var approvedBy: String?
-    public var currency: CurrencyCode
+    public var postedAt: Date?
+    public var customerID: String
     public var amount: Money
-    public var exchangeRate: Double
+    public var reference: String
+    public var counterpartyIBAN: String
+    public var memo: String?
+    public var settlementDate: Date
+    public var productCode: String
     public var status: WholesaleRetentionPolicyStatus
 
-    public init(id: String, region: String, channel: String, counterpartyIBAN: String, effectiveAt: Date, customerID: String, sequence: Int64, limitAmount: Money, approvedBy: String?, currency: CurrencyCode, amount: Money, exchangeRate: Double, status: WholesaleRetentionPolicyStatus) {
+    public init(id: String, approvedBy: String?, postedAt: Date?, customerID: String, amount: Money, reference: String, counterpartyIBAN: String, memo: String?, settlementDate: Date, productCode: String, status: WholesaleRetentionPolicyStatus) {
         self.id = id
-        self.region = region
-        self.channel = channel
-        self.counterpartyIBAN = counterpartyIBAN
-        self.effectiveAt = effectiveAt
-        self.customerID = customerID
-        self.sequence = sequence
-        self.limitAmount = limitAmount
         self.approvedBy = approvedBy
-        self.currency = currency
+        self.postedAt = postedAt
+        self.customerID = customerID
         self.amount = amount
-        self.exchangeRate = exchangeRate
+        self.reference = reference
+        self.counterpartyIBAN = counterpartyIBAN
+        self.memo = memo
+        self.settlementDate = settlementDate
+        self.productCode = productCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case channel = "channel"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case effectiveAt = "effective_at"
-        case customerID = "customer_i_d"
-        case sequence = "sequence"
-        case limitAmount = "limit_amount"
         case approvedBy = "approved_by"
-        case currency = "currency"
+        case postedAt = "posted_at"
+        case customerID = "customer_i_d"
         case amount = "amount"
-        case exchangeRate = "exchange_rate"
+        case reference = "reference"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case memo = "memo"
+        case settlementDate = "settlement_date"
+        case productCode = "product_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "channel", "counterparty_i_b_a_n", "effective_at", "customer_i_d", "sequence", "limit_amount", "approved_by", "currency", "amount", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "approved_by", "posted_at", "customer_i_d", "amount", "reference", "counterparty_i_b_a_n", "memo", "settlement_date", "product_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            channel,
-            counterpartyIBAN,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            customerID,
-            String(sequence),
-            MoneyFormatter.format(limitAmount),
             (approvedBy ?? ""),
-            currency.rawValue,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            customerID,
             MoneyFormatter.format(amount),
-            String(exchangeRate),
+            reference,
+            counterpartyIBAN,
+            (memo ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            productCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "WholesaleRetentionPolicy \(id) [\(status.rawValue)] \(region) · \(channel) · \(counterpartyIBAN) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "WholesaleRetentionPolicy \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(amount)) · \(reference) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "WHO") -> WholesaleRetentionPolicy {
         WholesaleRetentionPolicy(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            channel: "\(prefix)-1-\(seed)",
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            customerID: "\(prefix)-4-\(seed)",
-            sequence: Int64(seed &* 16),
-            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 110) / 100.0,
+            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            customerID: "\(prefix)-2-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-4-\(seed)",
+            counterpartyIBAN: "\(prefix)-5-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            productCode: "\(prefix)-8-\(seed)",
             status: WholesaleRetentionPolicyStatus.allCases[seed % WholesaleRetentionPolicyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesaleRetentionPolicy) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesaleRetentionPolicy {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.customerID = Redaction.mask(customerID)
+        copy.reference = Redaction.mask(reference)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.memo = Redaction.mask(memo)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> WholesaleRetentionPolicy {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> WholesaleRetentionPolicy {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> WholesaleRetentionPolicy {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> WholesaleRetentionPolicy {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> WholesaleRetentionPolicy {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> WholesaleRetentionPolicy {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> WholesaleRetentionPolicy {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> WholesaleRetentionPolicy {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> WholesaleRetentionPolicy {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesaleRetentionPolicyStatus) -> WholesaleRetentionPolicy {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case amount
+        case reference
+        case counterpartyIBAN
+        case settlementDate
+        case productCode
+    }
+
+    public static func sorted(_ records: [WholesaleRetentionPolicy], by key: SortKey, ascending: Bool = true) -> [WholesaleRetentionPolicy] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [WholesaleRetentionPolicy]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

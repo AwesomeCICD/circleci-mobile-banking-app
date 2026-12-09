@@ -4,135 +4,275 @@ import Foundation
 import BankingCore
 
 public enum InterimAccrualRecordStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
+    case inReview
     case onHold
-    case reversed
-    case pending
-    case queued
-    case active
-    case submitted
+    case expired
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .reversed: return true
+        case .expired: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: InterimAccrualRecord.
-public struct InterimAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InterimAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var reference: String
-    public var limitAmount: Money
-    public var memo: String?
-    public var effectiveAt: Date
-    public var requiresReview: Bool
-    public var externalID: String
-    public var parentID: String?
-    public var counterpartyIBAN: String
-    public var createdAt: Date
-    public var merchantCategoryCode: Int64
+    public var sequence: Int64
     public var currency: CurrencyCode
-    public var availableBalance: Money
+    public var accountNumber: String
+    public var merchantCategoryCode: Int64
     public var exchangeRate: Double
+    public var counterpartyIBAN: String
+    public var notes: [String]
+    public var riskScore: Double
+    public var tags: [String]
     public var status: InterimAccrualRecordStatus
 
-    public init(id: String, reference: String, limitAmount: Money, memo: String?, effectiveAt: Date, requiresReview: Bool, externalID: String, parentID: String?, counterpartyIBAN: String, createdAt: Date, merchantCategoryCode: Int64, currency: CurrencyCode, availableBalance: Money, exchangeRate: Double, status: InterimAccrualRecordStatus) {
+    public init(id: String, sequence: Int64, currency: CurrencyCode, accountNumber: String, merchantCategoryCode: Int64, exchangeRate: Double, counterpartyIBAN: String, notes: [String], riskScore: Double, tags: [String], status: InterimAccrualRecordStatus) {
         self.id = id
-        self.reference = reference
-        self.limitAmount = limitAmount
-        self.memo = memo
-        self.effectiveAt = effectiveAt
-        self.requiresReview = requiresReview
-        self.externalID = externalID
-        self.parentID = parentID
-        self.counterpartyIBAN = counterpartyIBAN
-        self.createdAt = createdAt
-        self.merchantCategoryCode = merchantCategoryCode
+        self.sequence = sequence
         self.currency = currency
-        self.availableBalance = availableBalance
+        self.accountNumber = accountNumber
+        self.merchantCategoryCode = merchantCategoryCode
         self.exchangeRate = exchangeRate
+        self.counterpartyIBAN = counterpartyIBAN
+        self.notes = notes
+        self.riskScore = riskScore
+        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case reference = "reference"
-        case limitAmount = "limit_amount"
-        case memo = "memo"
-        case effectiveAt = "effective_at"
-        case requiresReview = "requires_review"
-        case externalID = "external_i_d"
-        case parentID = "parent_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case createdAt = "created_at"
-        case merchantCategoryCode = "merchant_category_code"
+        case sequence = "sequence"
         case currency = "currency"
-        case availableBalance = "available_balance"
+        case accountNumber = "account_number"
+        case merchantCategoryCode = "merchant_category_code"
         case exchangeRate = "exchange_rate"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case notes = "notes"
+        case riskScore = "risk_score"
+        case tags = "tags"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "limit_amount", "memo", "effective_at", "requires_review", "external_i_d", "parent_i_d", "counterparty_i_b_a_n", "created_at", "merchant_category_code", "currency", "available_balance", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "sequence", "currency", "account_number", "merchant_category_code", "exchange_rate", "counterparty_i_b_a_n", "notes", "risk_score", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            reference,
-            MoneyFormatter.format(limitAmount),
-            (memo ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (requiresReview ? "Y" : "N"),
-            externalID,
-            (parentID ?? ""),
-            counterpartyIBAN,
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(merchantCategoryCode),
+            String(sequence),
             currency.rawValue,
-            MoneyFormatter.format(availableBalance),
+            accountNumber,
+            String(merchantCategoryCode),
             String(exchangeRate),
+            counterpartyIBAN,
+            notes.joined(separator: "|"),
+            String(riskScore),
+            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InterimAccrualRecord \(id) [\(status.rawValue)] \(reference) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(externalID)"
+        "InterimAccrualRecord \(id) [\(status.rawValue)] \(String(sequence)) · \(accountNumber) · \(String(merchantCategoryCode)) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "INT") -> InterimAccrualRecord {
         InterimAccrualRecord(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            requiresReview: seed % 3 == 0,
-            externalID: "\(prefix)-5-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            counterpartyIBAN: "\(prefix)-7-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            merchantCategoryCode: Int64(seed &* 20),
+            sequence: Int64(seed &* 11),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 112) / 100.0,
+            accountNumber: "\(prefix)-2-\(seed)",
+            merchantCategoryCode: Int64(seed &* 14),
+            exchangeRate: Double(seed % 104) / 100.0,
+            counterpartyIBAN: "\(prefix)-5-\(seed)",
+            notes: ["6", "\(seed)"],
+            riskScore: Double(seed % 107) / 100.0,
+            tags: ["8", "\(seed)"],
             status: InterimAccrualRecordStatus.allCases[seed % InterimAccrualRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InterimAccrualRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InterimAccrualRecord {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.notes = Redaction.mask(notes)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> InterimAccrualRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InterimAccrualRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InterimAccrualRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InterimAccrualRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InterimAccrualRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> InterimAccrualRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> InterimAccrualRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> InterimAccrualRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> InterimAccrualRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: InterimAccrualRecordStatus) -> InterimAccrualRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case accountNumber
+        case merchantCategoryCode
+        case exchangeRate
+        case counterpartyIBAN
+        case riskScore
+    }
+
+    public static func sorted(_ records: [InterimAccrualRecord], by key: SortKey, ascending: Bool = true) -> [InterimAccrualRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [InterimAccrualRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

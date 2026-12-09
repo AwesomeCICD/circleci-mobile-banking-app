@@ -5,113 +5,255 @@ import BankingCore
 import Payments
 
 public enum DigitalBonusCampaignStatus: String, Codable, CaseIterable, Sendable {
-    case active
+    case draft
+    case submitted
     case failed
-    case settled
-    case pending
-    case cancelled
     case queued
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .settled, .cancelled: return true
+        case .failed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: DigitalBonusCampaign.
-public struct DigitalBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var feeAmount: Money
     public var customerID: String
     public var requiresReview: Bool
-    public var interestRate: Double
+    public var currency: CurrencyCode
+    public var notes: [String]
+    public var closedAt: Date?
     public var parentID: String?
-    public var postedAt: Date?
-    public var limitAmount: Money
+    public var riskScore: Double
     public var approvedBy: String?
+    public var branchCode: String
     public var status: DigitalBonusCampaignStatus
 
-    public init(id: String, branchCode: String, feeAmount: Money, customerID: String, requiresReview: Bool, interestRate: Double, parentID: String?, postedAt: Date?, limitAmount: Money, approvedBy: String?, status: DigitalBonusCampaignStatus) {
+    public init(id: String, customerID: String, requiresReview: Bool, currency: CurrencyCode, notes: [String], closedAt: Date?, parentID: String?, riskScore: Double, approvedBy: String?, branchCode: String, status: DigitalBonusCampaignStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.feeAmount = feeAmount
         self.customerID = customerID
         self.requiresReview = requiresReview
-        self.interestRate = interestRate
+        self.currency = currency
+        self.notes = notes
+        self.closedAt = closedAt
         self.parentID = parentID
-        self.postedAt = postedAt
-        self.limitAmount = limitAmount
+        self.riskScore = riskScore
         self.approvedBy = approvedBy
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case feeAmount = "fee_amount"
         case customerID = "customer_i_d"
         case requiresReview = "requires_review"
-        case interestRate = "interest_rate"
+        case currency = "currency"
+        case notes = "notes"
+        case closedAt = "closed_at"
         case parentID = "parent_i_d"
-        case postedAt = "posted_at"
-        case limitAmount = "limit_amount"
+        case riskScore = "risk_score"
         case approvedBy = "approved_by"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "fee_amount", "customer_i_d", "requires_review", "interest_rate", "parent_i_d", "posted_at", "limit_amount", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "requires_review", "currency", "notes", "closed_at", "parent_i_d", "risk_score", "approved_by", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            MoneyFormatter.format(feeAmount),
             customerID,
             (requiresReview ? "Y" : "N"),
-            String(interestRate),
+            currency.rawValue,
+            notes.joined(separator: "|"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             (parentID ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(limitAmount),
+            String(riskScore),
             (approvedBy ?? ""),
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalBonusCampaign \(id) [\(status.rawValue)] \(branchCode) · \(MoneyFormatter.format(feeAmount)) · \(customerID) · \(MoneyFormatter.format(limitAmount))"
+        "DigitalBonusCampaign \(id) [\(status.rawValue)] \(customerID) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalBonusCampaign {
         DigitalBonusCampaign(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            customerID: "\(prefix)-2-\(seed)",
-            requiresReview: seed % 2 == 0,
-            interestRate: Double(seed % 104) / 100.0,
+            customerID: "\(prefix)-0-\(seed)",
+            requiresReview: seed % 3 == 0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            notes: ["3", "\(seed)"],
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
             parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            riskScore: Double(seed % 106) / 100.0,
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            branchCode: "\(prefix)-8-\(seed)",
             status: DigitalBonusCampaignStatus.allCases[seed % DigitalBonusCampaignStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalBonusCampaign) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalBonusCampaign {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        copy.parentID = Redaction.mask(parentID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DigitalBonusCampaign {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DigitalBonusCampaign {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DigitalBonusCampaign {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DigitalBonusCampaign {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DigitalBonusCampaign {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DigitalBonusCampaign {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DigitalBonusCampaign {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DigitalBonusCampaign {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DigitalBonusCampaign {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalBonusCampaignStatus) -> DigitalBonusCampaign {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case riskScore
+        case branchCode
+    }
+
+    public static func sorted(_ records: [DigitalBonusCampaign], by key: SortKey, ascending: Bool = true) -> [DigitalBonusCampaign] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalBonusCampaign]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

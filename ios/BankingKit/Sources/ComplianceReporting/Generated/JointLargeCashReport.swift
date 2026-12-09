@@ -6,119 +6,326 @@ import IBAN
 import AccountLedger
 
 public enum JointLargeCashReportStatus: String, Codable, CaseIterable, Sendable {
-    case archived
     case pending
-    case expired
-    case onHold
-    case rejected
+    case draft
+    case failed
     case inReview
+    case settled
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .expired, .rejected: return true
+        case .failed, .settled, .archived: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: JointLargeCashReport.
-public struct JointLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var interestRate: Double
+    public var limitAmount: Money
+    public var exchangeRate: Double
+    public var accountNumber: String
     public var merchantCategoryCode: Int64
     public var closedAt: Date?
-    public var tags: [String]
-    public var interestRate: Double
-    public var accountNumber: String
-    public var sequence: Int64
     public var reference: String
-    public var customerID: String
-    public var requiresReview: Bool
-    public var amount: Money
+    public var channel: String
+    public var effectiveAt: Date
+    public var riskScore: Double
+    public var feeAmount: Money
     public var status: JointLargeCashReportStatus
 
-    public init(id: String, merchantCategoryCode: Int64, closedAt: Date?, tags: [String], interestRate: Double, accountNumber: String, sequence: Int64, reference: String, customerID: String, requiresReview: Bool, amount: Money, status: JointLargeCashReportStatus) {
+    public init(id: String, interestRate: Double, limitAmount: Money, exchangeRate: Double, accountNumber: String, merchantCategoryCode: Int64, closedAt: Date?, reference: String, channel: String, effectiveAt: Date, riskScore: Double, feeAmount: Money, status: JointLargeCashReportStatus) {
         self.id = id
+        self.interestRate = interestRate
+        self.limitAmount = limitAmount
+        self.exchangeRate = exchangeRate
+        self.accountNumber = accountNumber
         self.merchantCategoryCode = merchantCategoryCode
         self.closedAt = closedAt
-        self.tags = tags
-        self.interestRate = interestRate
-        self.accountNumber = accountNumber
-        self.sequence = sequence
         self.reference = reference
-        self.customerID = customerID
-        self.requiresReview = requiresReview
-        self.amount = amount
+        self.channel = channel
+        self.effectiveAt = effectiveAt
+        self.riskScore = riskScore
+        self.feeAmount = feeAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case interestRate = "interest_rate"
+        case limitAmount = "limit_amount"
+        case exchangeRate = "exchange_rate"
+        case accountNumber = "account_number"
         case merchantCategoryCode = "merchant_category_code"
         case closedAt = "closed_at"
-        case tags = "tags"
-        case interestRate = "interest_rate"
-        case accountNumber = "account_number"
-        case sequence = "sequence"
         case reference = "reference"
-        case customerID = "customer_i_d"
-        case requiresReview = "requires_review"
-        case amount = "amount"
+        case channel = "channel"
+        case effectiveAt = "effective_at"
+        case riskScore = "risk_score"
+        case feeAmount = "fee_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "closed_at", "tags", "interest_rate", "account_number", "sequence", "reference", "customer_i_d", "requires_review", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "limit_amount", "exchange_rate", "account_number", "merchant_category_code", "closed_at", "reference", "channel", "effective_at", "risk_score", "fee_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(interestRate),
+            MoneyFormatter.format(limitAmount),
+            String(exchangeRate),
+            accountNumber,
             String(merchantCategoryCode),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            tags.joined(separator: "|"),
-            String(interestRate),
-            accountNumber,
-            String(sequence),
             reference,
-            customerID,
-            (requiresReview ? "Y" : "N"),
-            MoneyFormatter.format(amount),
+            channel,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(riskScore),
+            MoneyFormatter.format(feeAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointLargeCashReport \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(accountNumber) · \(String(sequence)) · \(reference)"
+        "JointLargeCashReport \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(accountNumber) · \(String(merchantCategoryCode)) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointLargeCashReport {
         JointLargeCashReport(
             id: "\(prefix)-\(seed)",
-            merchantCategoryCode: Int64(seed &* 11),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            tags: ["2", "\(seed)"],
-            interestRate: Double(seed % 103) / 100.0,
-            accountNumber: "\(prefix)-4-\(seed)",
-            sequence: Int64(seed &* 16),
+            interestRate: Double(seed % 100) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 102) / 100.0,
+            accountNumber: "\(prefix)-3-\(seed)",
+            merchantCategoryCode: Int64(seed &* 15),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
             reference: "\(prefix)-6-\(seed)",
-            customerID: "\(prefix)-7-\(seed)",
-            requiresReview: seed % 4 == 0,
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-7-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            riskScore: Double(seed % 109) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
             status: JointLargeCashReportStatus.allCases[seed % JointLargeCashReportStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointLargeCashReport) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointLargeCashReport {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> JointLargeCashReport {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> JointLargeCashReport {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> JointLargeCashReport {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> JointLargeCashReport {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointLargeCashReport {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> JointLargeCashReport {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> JointLargeCashReport {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> JointLargeCashReport {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> JointLargeCashReport {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> JointLargeCashReport {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> JointLargeCashReport {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointLargeCashReportStatus) -> JointLargeCashReport {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case limitAmount
+        case exchangeRate
+        case accountNumber
+        case merchantCategoryCode
+        case reference
+        case channel
+        case effectiveAt
+        case riskScore
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [JointLargeCashReport], by key: SortKey, ascending: Bool = true) -> [JointLargeCashReport] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointLargeCashReport]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

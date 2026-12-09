@@ -5,147 +5,293 @@ import BankingCore
 import AccountLedger
 
 public enum OvernightTransactionGroupStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case queued
-    case expired
-    case failed
     case reversed
-    case cancelled
-    case rejected
+    case approved
+    case pending
+    case active
+    case inReview
+    case expired
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .failed, .reversed, .cancelled, .rejected: return true
+        case .reversed, .expired, .settled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: OvernightTransactionGroup.
-public struct OvernightTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var customerID: String
     public var memo: String?
-    public var limitAmount: Money
-    public var postedAt: Date?
-    public var createdAt: Date
-    public var accountNumber: String
-    public var isPrimary: Bool
     public var effectiveAt: Date
-    public var approvedBy: String?
-    public var externalID: String
+    public var riskScore: Double
+    public var interestRate: Double
     public var parentID: String?
-    public var closedAt: Date?
-    public var sequence: Int64
+    public var amount: Money
+    public var exchangeRate: Double
+    public var branchCode: String
+    public var settlementDate: Date
     public var isReconciled: Bool
-    public var availableBalance: Money
     public var status: OvernightTransactionGroupStatus
 
-    public init(id: String, customerID: String, memo: String?, limitAmount: Money, postedAt: Date?, createdAt: Date, accountNumber: String, isPrimary: Bool, effectiveAt: Date, approvedBy: String?, externalID: String, parentID: String?, closedAt: Date?, sequence: Int64, isReconciled: Bool, availableBalance: Money, status: OvernightTransactionGroupStatus) {
+    public init(id: String, memo: String?, effectiveAt: Date, riskScore: Double, interestRate: Double, parentID: String?, amount: Money, exchangeRate: Double, branchCode: String, settlementDate: Date, isReconciled: Bool, status: OvernightTransactionGroupStatus) {
         self.id = id
-        self.customerID = customerID
         self.memo = memo
-        self.limitAmount = limitAmount
-        self.postedAt = postedAt
-        self.createdAt = createdAt
-        self.accountNumber = accountNumber
-        self.isPrimary = isPrimary
         self.effectiveAt = effectiveAt
-        self.approvedBy = approvedBy
-        self.externalID = externalID
+        self.riskScore = riskScore
+        self.interestRate = interestRate
         self.parentID = parentID
-        self.closedAt = closedAt
-        self.sequence = sequence
+        self.amount = amount
+        self.exchangeRate = exchangeRate
+        self.branchCode = branchCode
+        self.settlementDate = settlementDate
         self.isReconciled = isReconciled
-        self.availableBalance = availableBalance
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case customerID = "customer_i_d"
         case memo = "memo"
-        case limitAmount = "limit_amount"
-        case postedAt = "posted_at"
-        case createdAt = "created_at"
-        case accountNumber = "account_number"
-        case isPrimary = "is_primary"
         case effectiveAt = "effective_at"
-        case approvedBy = "approved_by"
-        case externalID = "external_i_d"
+        case riskScore = "risk_score"
+        case interestRate = "interest_rate"
         case parentID = "parent_i_d"
-        case closedAt = "closed_at"
-        case sequence = "sequence"
+        case amount = "amount"
+        case exchangeRate = "exchange_rate"
+        case branchCode = "branch_code"
+        case settlementDate = "settlement_date"
         case isReconciled = "is_reconciled"
-        case availableBalance = "available_balance"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "memo", "limit_amount", "posted_at", "created_at", "account_number", "is_primary", "effective_at", "approved_by", "external_i_d", "parent_i_d", "closed_at", "sequence", "is_reconciled", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "effective_at", "risk_score", "interest_rate", "parent_i_d", "amount", "exchange_rate", "branch_code", "settlement_date", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            customerID,
             (memo ?? ""),
-            MoneyFormatter.format(limitAmount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(createdAt.timeIntervalSince1970)),
-            accountNumber,
-            (isPrimary ? "Y" : "N"),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
-            externalID,
+            String(riskScore),
+            String(interestRate),
             (parentID ?? ""),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(sequence),
+            MoneyFormatter.format(amount),
+            String(exchangeRate),
+            branchCode,
+            String(Int(settlementDate.timeIntervalSince1970)),
             (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(availableBalance),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightTransactionGroup \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(accountNumber)"
+        "OvernightTransactionGroup \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(branchCode) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightTransactionGroup {
         OvernightTransactionGroup(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            accountNumber: "\(prefix)-5-\(seed)",
-            isPrimary: seed % 2 == 0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
-            sequence: Int64(seed &* 23),
-            isReconciled: seed % 3 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            riskScore: Double(seed % 102) / 100.0,
+            interestRate: Double(seed % 103) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 106) / 100.0,
+            branchCode: "\(prefix)-7-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            isReconciled: seed % 2 == 0,
             status: OvernightTransactionGroupStatus.allCases[seed % OvernightTransactionGroupStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightTransactionGroup) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightTransactionGroup {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> OvernightTransactionGroup {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> OvernightTransactionGroup {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> OvernightTransactionGroup {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> OvernightTransactionGroup {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> OvernightTransactionGroup {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> OvernightTransactionGroup {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> OvernightTransactionGroup {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> OvernightTransactionGroup {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> OvernightTransactionGroup {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightTransactionGroup {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightTransactionGroupStatus) -> OvernightTransactionGroup {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case riskScore
+        case interestRate
+        case amount
+        case exchangeRate
+        case branchCode
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [OvernightTransactionGroup], by key: SortKey, ascending: Bool = true) -> [OvernightTransactionGroup] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightTransactionGroup]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

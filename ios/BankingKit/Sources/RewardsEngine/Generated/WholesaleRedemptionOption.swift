@@ -5,73 +5,73 @@ import BankingCore
 import Payments
 
 public enum WholesaleRedemptionOptionStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case settled
-    case onHold
-    case inReview
-    case failed
-    case active
     case submitted
+    case archived
+    case reversed
+    case draft
+    case active
     case cancelled
+    case onHold
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .failed, .cancelled: return true
+        case .archived, .reversed, .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: WholesaleRedemptionOption.
-public struct WholesaleRedemptionOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesaleRedemptionOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var settlementDate: Date
-    public var currency: CurrencyCode
-    public var closedAt: Date?
-    public var parentID: String?
-    public var effectiveAt: Date
-    public var limitAmount: Money
-    public var createdAt: Date
-    public var accountNumber: String
+    public var sequence: Int64
     public var isPrimary: Bool
+    public var postedAt: Date?
+    public var requiresReview: Bool
+    public var productCode: String
     public var interestRate: Double
-    public var approvedBy: String?
+    public var availableBalance: Money
+    public var region: String
+    public var tags: [String]
+    public var externalID: String
+    public var reference: String
+    public var closedAt: Date?
     public var notes: [String]
     public var status: WholesaleRedemptionOptionStatus
 
-    public init(id: String, retryCount: Int64, settlementDate: Date, currency: CurrencyCode, closedAt: Date?, parentID: String?, effectiveAt: Date, limitAmount: Money, createdAt: Date, accountNumber: String, isPrimary: Bool, interestRate: Double, approvedBy: String?, notes: [String], status: WholesaleRedemptionOptionStatus) {
+    public init(id: String, sequence: Int64, isPrimary: Bool, postedAt: Date?, requiresReview: Bool, productCode: String, interestRate: Double, availableBalance: Money, region: String, tags: [String], externalID: String, reference: String, closedAt: Date?, notes: [String], status: WholesaleRedemptionOptionStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.settlementDate = settlementDate
-        self.currency = currency
-        self.closedAt = closedAt
-        self.parentID = parentID
-        self.effectiveAt = effectiveAt
-        self.limitAmount = limitAmount
-        self.createdAt = createdAt
-        self.accountNumber = accountNumber
+        self.sequence = sequence
         self.isPrimary = isPrimary
+        self.postedAt = postedAt
+        self.requiresReview = requiresReview
+        self.productCode = productCode
         self.interestRate = interestRate
-        self.approvedBy = approvedBy
+        self.availableBalance = availableBalance
+        self.region = region
+        self.tags = tags
+        self.externalID = externalID
+        self.reference = reference
+        self.closedAt = closedAt
         self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case settlementDate = "settlement_date"
-        case currency = "currency"
-        case closedAt = "closed_at"
-        case parentID = "parent_i_d"
-        case effectiveAt = "effective_at"
-        case limitAmount = "limit_amount"
-        case createdAt = "created_at"
-        case accountNumber = "account_number"
+        case sequence = "sequence"
         case isPrimary = "is_primary"
+        case postedAt = "posted_at"
+        case requiresReview = "requires_review"
+        case productCode = "product_code"
         case interestRate = "interest_rate"
-        case approvedBy = "approved_by"
+        case availableBalance = "available_balance"
+        case region = "region"
+        case tags = "tags"
+        case externalID = "external_i_d"
+        case reference = "reference"
+        case closedAt = "closed_at"
         case notes = "notes"
         case status = "status"
     }
@@ -79,61 +79,265 @@ public struct WholesaleRedemptionOption: Codable, Hashable, Sendable, Identifiab
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "settlement_date", "currency", "closed_at", "parent_i_d", "effective_at", "limit_amount", "created_at", "account_number", "is_primary", "interest_rate", "approved_by", "notes", "status"]
+    public static let csvHeader: [String] = ["id", "sequence", "is_primary", "posted_at", "requires_review", "product_code", "interest_rate", "available_balance", "region", "tags", "external_i_d", "reference", "closed_at", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            currency.rawValue,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (parentID ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(limitAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            accountNumber,
+            String(sequence),
             (isPrimary ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (requiresReview ? "Y" : "N"),
+            productCode,
             String(interestRate),
-            (approvedBy ?? ""),
+            MoneyFormatter.format(availableBalance),
+            region,
+            tags.joined(separator: "|"),
+            externalID,
+            reference,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "WholesaleRedemptionOption \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount))"
+        "WholesaleRedemptionOption \(id) [\(status.rawValue)] \(String(sequence)) · \(productCode) · \(MoneyFormatter.format(availableBalance)) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "WHO") -> WholesaleRedemptionOption {
         WholesaleRedemptionOption(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            accountNumber: "\(prefix)-8-\(seed)",
-            isPrimary: seed % 2 == 0,
-            interestRate: Double(seed % 110) / 100.0,
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            sequence: Int64(seed &* 11),
+            isPrimary: seed % 3 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            requiresReview: seed % 2 == 0,
+            productCode: "\(prefix)-4-\(seed)",
+            interestRate: Double(seed % 105) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            region: "\(prefix)-7-\(seed)",
+            tags: ["8", "\(seed)"],
+            externalID: "\(prefix)-9-\(seed)",
+            reference: "\(prefix)-10-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
             notes: ["12", "\(seed)"],
             status: WholesaleRedemptionOptionStatus.allCases[seed % WholesaleRedemptionOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesaleRedemptionOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesaleRedemptionOption {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.region = Redaction.mask(region)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.reference = Redaction.mask(reference)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesaleRedemptionOptionStatus) -> WholesaleRedemptionOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case productCode
+        case interestRate
+        case availableBalance
+        case region
+        case externalID
+        case reference
+    }
+
+    public static func sorted(_ records: [WholesaleRedemptionOption], by key: SortKey, ascending: Bool = true) -> [WholesaleRedemptionOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [WholesaleRedemptionOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

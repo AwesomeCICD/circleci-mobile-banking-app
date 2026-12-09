@@ -6,64 +6,75 @@ import IBAN
 import AccountLedger
 
 public enum CrossBorderSuspiciousActivityStatus: String, Codable, CaseIterable, Sendable {
-    case failed
     case pending
-    case settled
-    case active
-    case archived
+    case cancelled
+    case reversed
+    case onHold
+    case failed
+    case draft
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .settled, .archived: return true
+        case .cancelled, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: CrossBorderSuspiciousActivity.
-public struct CrossBorderSuspiciousActivity: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderSuspiciousActivity: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var riskScore: Double
     public var productCode: String
-    public var exchangeRate: Double
+    public var interestRate: Double
+    public var reference: String
+    public var region: String
+    public var closedAt: Date?
+    public var channel: String
     public var parentID: String?
-    public var customerID: String
     public var amount: Money
-    public var accountNumber: String
-    public var currency: CurrencyCode
+    public var customerID: String
+    public var isPrimary: Bool
     public var tags: [String]
     public var createdAt: Date
+    public var notes: [String]
     public var isReconciled: Bool
     public var status: CrossBorderSuspiciousActivityStatus
 
-    public init(id: String, riskScore: Double, productCode: String, exchangeRate: Double, parentID: String?, customerID: String, amount: Money, accountNumber: String, currency: CurrencyCode, tags: [String], createdAt: Date, isReconciled: Bool, status: CrossBorderSuspiciousActivityStatus) {
+    public init(id: String, productCode: String, interestRate: Double, reference: String, region: String, closedAt: Date?, channel: String, parentID: String?, amount: Money, customerID: String, isPrimary: Bool, tags: [String], createdAt: Date, notes: [String], isReconciled: Bool, status: CrossBorderSuspiciousActivityStatus) {
         self.id = id
-        self.riskScore = riskScore
         self.productCode = productCode
-        self.exchangeRate = exchangeRate
+        self.interestRate = interestRate
+        self.reference = reference
+        self.region = region
+        self.closedAt = closedAt
+        self.channel = channel
         self.parentID = parentID
-        self.customerID = customerID
         self.amount = amount
-        self.accountNumber = accountNumber
-        self.currency = currency
+        self.customerID = customerID
+        self.isPrimary = isPrimary
         self.tags = tags
         self.createdAt = createdAt
+        self.notes = notes
         self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case riskScore = "risk_score"
         case productCode = "product_code"
-        case exchangeRate = "exchange_rate"
+        case interestRate = "interest_rate"
+        case reference = "reference"
+        case region = "region"
+        case closedAt = "closed_at"
+        case channel = "channel"
         case parentID = "parent_i_d"
-        case customerID = "customer_i_d"
         case amount = "amount"
-        case accountNumber = "account_number"
-        case currency = "currency"
+        case customerID = "customer_i_d"
+        case isPrimary = "is_primary"
         case tags = "tags"
         case createdAt = "created_at"
+        case notes = "notes"
         case isReconciled = "is_reconciled"
         case status = "status"
     }
@@ -71,57 +82,277 @@ public struct CrossBorderSuspiciousActivity: Codable, Hashable, Sendable, Identi
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "risk_score", "product_code", "exchange_rate", "parent_i_d", "customer_i_d", "amount", "account_number", "currency", "tags", "created_at", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "product_code", "interest_rate", "reference", "region", "closed_at", "channel", "parent_i_d", "amount", "customer_i_d", "is_primary", "tags", "created_at", "notes", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(riskScore),
             productCode,
-            String(exchangeRate),
+            String(interestRate),
+            reference,
+            region,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            channel,
             (parentID ?? ""),
-            customerID,
             MoneyFormatter.format(amount),
-            accountNumber,
-            currency.rawValue,
+            customerID,
+            (isPrimary ? "Y" : "N"),
             tags.joined(separator: "|"),
             String(Int(createdAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
             (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderSuspiciousActivity \(id) [\(status.rawValue)] \(productCode) · \(customerID) · \(MoneyFormatter.format(amount)) · \(accountNumber)"
+        "CrossBorderSuspiciousActivity \(id) [\(status.rawValue)] \(productCode) · \(reference) · \(region) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderSuspiciousActivity {
         CrossBorderSuspiciousActivity(
             id: "\(prefix)-\(seed)",
-            riskScore: Double(seed % 100) / 100.0,
-            productCode: "\(prefix)-1-\(seed)",
-            exchangeRate: Double(seed % 102) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            customerID: "\(prefix)-4-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            accountNumber: "\(prefix)-6-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            tags: ["8", "\(seed)"],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            productCode: "\(prefix)-0-\(seed)",
+            interestRate: Double(seed % 101) / 100.0,
+            reference: "\(prefix)-2-\(seed)",
+            region: "\(prefix)-3-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            channel: "\(prefix)-5-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-8-\(seed)",
+            isPrimary: seed % 2 == 0,
+            tags: ["10", "\(seed)"],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            notes: ["12", "\(seed)"],
             isReconciled: seed % 3 == 0,
             status: CrossBorderSuspiciousActivityStatus.allCases[seed % CrossBorderSuspiciousActivityStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderSuspiciousActivity) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.reference = Redaction.mask(reference)
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.tags = Redaction.mask(tags)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderSuspiciousActivityStatus) -> CrossBorderSuspiciousActivity {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case interestRate
+        case reference
+        case region
+        case channel
+        case amount
+        case customerID
+        case createdAt
+    }
+
+    public static func sorted(_ records: [CrossBorderSuspiciousActivity], by key: SortKey, ascending: Bool = true) -> [CrossBorderSuspiciousActivity] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderSuspiciousActivity]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

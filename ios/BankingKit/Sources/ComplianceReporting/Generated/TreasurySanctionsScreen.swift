@@ -22,7 +22,7 @@ public enum TreasurySanctionsScreenStatus: String, Codable, CaseIterable, Sendab
 }
 
 /// ComplianceReporting record: TreasurySanctionsScreen.
-public struct TreasurySanctionsScreen: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct TreasurySanctionsScreen: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var exchangeRate: Double
     public var approvedBy: String?
@@ -116,6 +116,180 @@ public struct TreasurySanctionsScreen: Codable, Hashable, Sendable, Identifiable
             merchantCategoryCode: Int64(seed &* 20),
             status: TreasurySanctionsScreenStatus.allCases[seed % TreasurySanctionsScreenStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: TreasurySanctionsScreen) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> TreasurySanctionsScreen {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> TreasurySanctionsScreen {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> TreasurySanctionsScreen {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> TreasurySanctionsScreen {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> TreasurySanctionsScreen {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> TreasurySanctionsScreen {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> TreasurySanctionsScreen {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> TreasurySanctionsScreen {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> TreasurySanctionsScreen {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> TreasurySanctionsScreen {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> TreasurySanctionsScreen {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: TreasurySanctionsScreenStatus) -> TreasurySanctionsScreen {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case settlementDate
+        case feeAmount
+        case externalID
+        case createdAt
+        case sequence
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [TreasurySanctionsScreen], by key: SortKey, ascending: Bool = true) -> [TreasurySanctionsScreen] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [TreasurySanctionsScreen]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

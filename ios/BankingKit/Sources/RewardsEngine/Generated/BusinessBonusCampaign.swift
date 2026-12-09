@@ -5,114 +5,277 @@ import BankingCore
 import Payments
 
 public enum BusinessBonusCampaignStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case inReview
-    case approved
-    case failed
-    case queued
-    case pending
     case submitted
+    case inReview
+    case active
+    case onHold
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: BusinessBonusCampaign.
-public struct BusinessBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BusinessBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var interestRate: Double
+    public var requiresReview: Bool
+    public var postedAt: Date?
     public var exchangeRate: Double
-    public var limitAmount: Money
+    public var retryCount: Int64
+    public var channel: String
+    public var branchCode: String
     public var feeAmount: Money
-    public var externalID: String
-    public var settlementDate: Date
     public var productCode: String
-    public var tags: [String]
-    public var accountNumber: String
-    public var approvedBy: String?
     public var status: BusinessBonusCampaignStatus
 
-    public init(id: String, exchangeRate: Double, limitAmount: Money, feeAmount: Money, externalID: String, settlementDate: Date, productCode: String, tags: [String], accountNumber: String, approvedBy: String?, status: BusinessBonusCampaignStatus) {
+    public init(id: String, interestRate: Double, requiresReview: Bool, postedAt: Date?, exchangeRate: Double, retryCount: Int64, channel: String, branchCode: String, feeAmount: Money, productCode: String, status: BusinessBonusCampaignStatus) {
         self.id = id
+        self.interestRate = interestRate
+        self.requiresReview = requiresReview
+        self.postedAt = postedAt
         self.exchangeRate = exchangeRate
-        self.limitAmount = limitAmount
+        self.retryCount = retryCount
+        self.channel = channel
+        self.branchCode = branchCode
         self.feeAmount = feeAmount
-        self.externalID = externalID
-        self.settlementDate = settlementDate
         self.productCode = productCode
-        self.tags = tags
-        self.accountNumber = accountNumber
-        self.approvedBy = approvedBy
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case interestRate = "interest_rate"
+        case requiresReview = "requires_review"
+        case postedAt = "posted_at"
         case exchangeRate = "exchange_rate"
-        case limitAmount = "limit_amount"
+        case retryCount = "retry_count"
+        case channel = "channel"
+        case branchCode = "branch_code"
         case feeAmount = "fee_amount"
-        case externalID = "external_i_d"
-        case settlementDate = "settlement_date"
         case productCode = "product_code"
-        case tags = "tags"
-        case accountNumber = "account_number"
-        case approvedBy = "approved_by"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "limit_amount", "fee_amount", "external_i_d", "settlement_date", "product_code", "tags", "account_number", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "requires_review", "posted_at", "exchange_rate", "retry_count", "channel", "branch_code", "fee_amount", "product_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(interestRate),
+            (requiresReview ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(exchangeRate),
-            MoneyFormatter.format(limitAmount),
+            String(retryCount),
+            channel,
+            branchCode,
             MoneyFormatter.format(feeAmount),
-            externalID,
-            String(Int(settlementDate.timeIntervalSince1970)),
             productCode,
-            tags.joined(separator: "|"),
-            accountNumber,
-            (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BusinessBonusCampaign \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(feeAmount)) · \(externalID) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "BusinessBonusCampaign \(id) [\(status.rawValue)] \(String(retryCount)) · \(channel) · \(branchCode) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "BUS") -> BusinessBonusCampaign {
         BusinessBonusCampaign(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-3-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            productCode: "\(prefix)-5-\(seed)",
-            tags: ["6", "\(seed)"],
-            accountNumber: "\(prefix)-7-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            interestRate: Double(seed % 100) / 100.0,
+            requiresReview: seed % 3 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            exchangeRate: Double(seed % 103) / 100.0,
+            retryCount: Int64(seed &* 15),
+            channel: "\(prefix)-5-\(seed)",
+            branchCode: "\(prefix)-6-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-8-\(seed)",
             status: BusinessBonusCampaignStatus.allCases[seed % BusinessBonusCampaignStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BusinessBonusCampaign) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BusinessBonusCampaign {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> BusinessBonusCampaign {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BusinessBonusCampaign {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BusinessBonusCampaign {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> BusinessBonusCampaign {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BusinessBonusCampaign {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BusinessBonusCampaign {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> BusinessBonusCampaign {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BusinessBonusCampaign {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BusinessBonusCampaign {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: BusinessBonusCampaignStatus) -> BusinessBonusCampaign {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case exchangeRate
+        case retryCount
+        case channel
+        case branchCode
+        case feeAmount
+        case productCode
+    }
+
+    public static func sorted(_ records: [BusinessBonusCampaign], by key: SortKey, ascending: Bool = true) -> [BusinessBonusCampaign] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BusinessBonusCampaign]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

@@ -5,135 +5,374 @@ import BankingCore
 import Cards
 
 public enum WholesaleCategoryOverrideStatus: String, Codable, CaseIterable, Sendable {
+    case approved
+    case inReview
+    case rejected
+    case failed
+    case archived
+    case draft
+    case expired
     case queued
-    case cancelled
-    case submitted
-    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed: return true
+        case .rejected, .failed, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: WholesaleCategoryOverride.
-public struct WholesaleCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesaleCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var closedAt: Date?
     public var productCode: String
-    public var branchCode: String
-    public var channel: String
-    public var availableBalance: Money
     public var retryCount: Int64
-    public var customerID: String
-    public var exchangeRate: Double
-    public var feeAmount: Money
-    public var isPrimary: Bool
-    public var memo: String?
     public var accountNumber: String
     public var sequence: Int64
-    public var counterpartyIBAN: String
+    public var settlementDate: Date
+    public var channel: String
+    public var reference: String
+    public var isReconciled: Bool
+    public var approvedBy: String?
+    public var externalID: String
+    public var amount: Money
+    public var interestRate: Double
+    public var riskScore: Double
     public var status: WholesaleCategoryOverrideStatus
 
-    public init(id: String, productCode: String, branchCode: String, channel: String, availableBalance: Money, retryCount: Int64, customerID: String, exchangeRate: Double, feeAmount: Money, isPrimary: Bool, memo: String?, accountNumber: String, sequence: Int64, counterpartyIBAN: String, status: WholesaleCategoryOverrideStatus) {
+    public init(id: String, closedAt: Date?, productCode: String, retryCount: Int64, accountNumber: String, sequence: Int64, settlementDate: Date, channel: String, reference: String, isReconciled: Bool, approvedBy: String?, externalID: String, amount: Money, interestRate: Double, riskScore: Double, status: WholesaleCategoryOverrideStatus) {
         self.id = id
+        self.closedAt = closedAt
         self.productCode = productCode
-        self.branchCode = branchCode
-        self.channel = channel
-        self.availableBalance = availableBalance
         self.retryCount = retryCount
-        self.customerID = customerID
-        self.exchangeRate = exchangeRate
-        self.feeAmount = feeAmount
-        self.isPrimary = isPrimary
-        self.memo = memo
         self.accountNumber = accountNumber
         self.sequence = sequence
-        self.counterpartyIBAN = counterpartyIBAN
+        self.settlementDate = settlementDate
+        self.channel = channel
+        self.reference = reference
+        self.isReconciled = isReconciled
+        self.approvedBy = approvedBy
+        self.externalID = externalID
+        self.amount = amount
+        self.interestRate = interestRate
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case closedAt = "closed_at"
         case productCode = "product_code"
-        case branchCode = "branch_code"
-        case channel = "channel"
-        case availableBalance = "available_balance"
         case retryCount = "retry_count"
-        case customerID = "customer_i_d"
-        case exchangeRate = "exchange_rate"
-        case feeAmount = "fee_amount"
-        case isPrimary = "is_primary"
-        case memo = "memo"
         case accountNumber = "account_number"
         case sequence = "sequence"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case settlementDate = "settlement_date"
+        case channel = "channel"
+        case reference = "reference"
+        case isReconciled = "is_reconciled"
+        case approvedBy = "approved_by"
+        case externalID = "external_i_d"
+        case amount = "amount"
+        case interestRate = "interest_rate"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "product_code", "branch_code", "channel", "available_balance", "retry_count", "customer_i_d", "exchange_rate", "fee_amount", "is_primary", "memo", "account_number", "sequence", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "product_code", "retry_count", "account_number", "sequence", "settlement_date", "channel", "reference", "is_reconciled", "approved_by", "external_i_d", "amount", "interest_rate", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             productCode,
-            branchCode,
-            channel,
-            MoneyFormatter.format(availableBalance),
             String(retryCount),
-            customerID,
-            String(exchangeRate),
-            MoneyFormatter.format(feeAmount),
-            (isPrimary ? "Y" : "N"),
-            (memo ?? ""),
             accountNumber,
             String(sequence),
-            counterpartyIBAN,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            channel,
+            reference,
+            (isReconciled ? "Y" : "N"),
+            (approvedBy ?? ""),
+            externalID,
+            MoneyFormatter.format(amount),
+            String(interestRate),
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "WholesaleCategoryOverride \(id) [\(status.rawValue)] \(productCode) · \(branchCode) · \(channel) · \(MoneyFormatter.format(availableBalance))"
+        "WholesaleCategoryOverride \(id) [\(status.rawValue)] \(productCode) · \(String(retryCount)) · \(accountNumber) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "WHO") -> WholesaleCategoryOverride {
         WholesaleCategoryOverride(
             id: "\(prefix)-\(seed)",
-            productCode: "\(prefix)-0-\(seed)",
-            branchCode: "\(prefix)-1-\(seed)",
-            channel: "\(prefix)-2-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 15),
-            customerID: "\(prefix)-5-\(seed)",
-            exchangeRate: Double(seed % 106) / 100.0,
-            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            isPrimary: seed % 4 == 0,
-            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            accountNumber: "\(prefix)-10-\(seed)",
-            sequence: Int64(seed &* 22),
-            counterpartyIBAN: "\(prefix)-12-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            productCode: "\(prefix)-1-\(seed)",
+            retryCount: Int64(seed &* 13),
+            accountNumber: "\(prefix)-3-\(seed)",
+            sequence: Int64(seed &* 15),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            channel: "\(prefix)-6-\(seed)",
+            reference: "\(prefix)-7-\(seed)",
+            isReconciled: seed % 4 == 0,
+            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            externalID: "\(prefix)-10-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            interestRate: Double(seed % 112) / 100.0,
+            riskScore: Double(seed % 113) / 100.0,
             status: WholesaleCategoryOverrideStatus.allCases[seed % WholesaleCategoryOverrideStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesaleCategoryOverride) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesaleCategoryOverride {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.channel = Redaction.mask(channel)
+        copy.reference = Redaction.mask(reference)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesaleCategoryOverrideStatus) -> WholesaleCategoryOverride {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case retryCount
+        case accountNumber
+        case sequence
+        case settlementDate
+        case channel
+        case reference
+        case externalID
+        case amount
+        case interestRate
+        case riskScore
+    }
+
+    public static func sorted(_ records: [WholesaleCategoryOverride], by key: SortKey, ascending: Bool = true) -> [WholesaleCategoryOverride] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [WholesaleCategoryOverride]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

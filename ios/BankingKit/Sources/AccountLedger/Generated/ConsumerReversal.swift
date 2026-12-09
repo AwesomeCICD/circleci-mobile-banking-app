@@ -4,114 +4,280 @@ import Foundation
 import BankingCore
 
 public enum ConsumerReversalStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case draft
+    case pending
+    case approved
     case archived
     case rejected
-    case inReview
-    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived, .rejected, .failed: return true
+        case .archived, .rejected: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: ConsumerReversal.
-public struct ConsumerReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var approvedBy: String?
-    public var sequence: Int64
-    public var branchCode: String
-    public var reference: String
-    public var interestRate: Double
-    public var externalID: String
+    public var createdAt: Date
+    public var riskScore: Double
     public var closedAt: Date?
-    public var availableBalance: Money
-    public var merchantCategoryCode: Int64
+    public var requiresReview: Bool
+    public var memo: String?
+    public var productCode: String
+    public var isReconciled: Bool
+    public var limitAmount: Money
+    public var externalID: String
+    public var customerID: String
     public var status: ConsumerReversalStatus
 
-    public init(id: String, approvedBy: String?, sequence: Int64, branchCode: String, reference: String, interestRate: Double, externalID: String, closedAt: Date?, availableBalance: Money, merchantCategoryCode: Int64, status: ConsumerReversalStatus) {
+    public init(id: String, createdAt: Date, riskScore: Double, closedAt: Date?, requiresReview: Bool, memo: String?, productCode: String, isReconciled: Bool, limitAmount: Money, externalID: String, customerID: String, status: ConsumerReversalStatus) {
         self.id = id
-        self.approvedBy = approvedBy
-        self.sequence = sequence
-        self.branchCode = branchCode
-        self.reference = reference
-        self.interestRate = interestRate
-        self.externalID = externalID
+        self.createdAt = createdAt
+        self.riskScore = riskScore
         self.closedAt = closedAt
-        self.availableBalance = availableBalance
-        self.merchantCategoryCode = merchantCategoryCode
+        self.requiresReview = requiresReview
+        self.memo = memo
+        self.productCode = productCode
+        self.isReconciled = isReconciled
+        self.limitAmount = limitAmount
+        self.externalID = externalID
+        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case approvedBy = "approved_by"
-        case sequence = "sequence"
-        case branchCode = "branch_code"
-        case reference = "reference"
-        case interestRate = "interest_rate"
-        case externalID = "external_i_d"
+        case createdAt = "created_at"
+        case riskScore = "risk_score"
         case closedAt = "closed_at"
-        case availableBalance = "available_balance"
-        case merchantCategoryCode = "merchant_category_code"
+        case requiresReview = "requires_review"
+        case memo = "memo"
+        case productCode = "product_code"
+        case isReconciled = "is_reconciled"
+        case limitAmount = "limit_amount"
+        case externalID = "external_i_d"
+        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "approved_by", "sequence", "branch_code", "reference", "interest_rate", "external_i_d", "closed_at", "available_balance", "merchant_category_code", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "risk_score", "closed_at", "requires_review", "memo", "product_code", "is_reconciled", "limit_amount", "external_i_d", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (approvedBy ?? ""),
-            String(sequence),
-            branchCode,
-            reference,
-            String(interestRate),
-            externalID,
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(riskScore),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(availableBalance),
-            String(merchantCategoryCode),
+            (requiresReview ? "Y" : "N"),
+            (memo ?? ""),
+            productCode,
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(limitAmount),
+            externalID,
+            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerReversal \(id) [\(status.rawValue)] \(String(sequence)) · \(branchCode) · \(reference) · \(externalID)"
+        "ConsumerReversal \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(productCode) · \(MoneyFormatter.format(limitAmount)) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerReversal {
         ConsumerReversal(
             id: "\(prefix)-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            sequence: Int64(seed &* 12),
-            branchCode: "\(prefix)-2-\(seed)",
-            reference: "\(prefix)-3-\(seed)",
-            interestRate: Double(seed % 104) / 100.0,
-            externalID: "\(prefix)-5-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 19),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            riskScore: Double(seed % 101) / 100.0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            requiresReview: seed % 2 == 0,
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            productCode: "\(prefix)-5-\(seed)",
+            isReconciled: seed % 2 == 0,
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-8-\(seed)",
+            customerID: "\(prefix)-9-\(seed)",
             status: ConsumerReversalStatus.allCases[seed % ConsumerReversalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerReversal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerReversal {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ConsumerReversal {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> ConsumerReversal {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ConsumerReversal {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ConsumerReversal {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ConsumerReversal {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> ConsumerReversal {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ConsumerReversal {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ConsumerReversal {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ConsumerReversal {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> ConsumerReversal {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerReversalStatus) -> ConsumerReversal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case riskScore
+        case productCode
+        case limitAmount
+        case externalID
+        case customerID
+    }
+
+    public static func sorted(_ records: [ConsumerReversal], by key: SortKey, ascending: Bool = true) -> [ConsumerReversal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerReversal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

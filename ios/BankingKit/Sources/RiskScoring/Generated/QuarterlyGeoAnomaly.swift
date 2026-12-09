@@ -6,112 +6,355 @@ import Cards
 import Limits
 
 public enum QuarterlyGeoAnomalyStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
+    case pending
     case approved
-    case archived
-    case rejected
-    case failed
-    case onHold
+    case inReview
+    case cancelled
+    case queued
+    case reversed
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .failed: return true
+        case .cancelled, .reversed, .expired: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: QuarterlyGeoAnomaly.
-public struct QuarterlyGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var availableBalance: Money
-    public var tags: [String]
-    public var merchantCategoryCode: Int64
-    public var retryCount: Int64
-    public var isReconciled: Bool
-    public var accountNumber: String
-    public var requiresReview: Bool
     public var amount: Money
+    public var tags: [String]
+    public var memo: String?
+    public var merchantCategoryCode: Int64
+    public var externalID: String
     public var riskScore: Double
+    public var feeAmount: Money
+    public var requiresReview: Bool
+    public var approvedBy: String?
+    public var exchangeRate: Double
+    public var isPrimary: Bool
+    public var interestRate: Double
+    public var limitAmount: Money
     public var status: QuarterlyGeoAnomalyStatus
 
-    public init(id: String, availableBalance: Money, tags: [String], merchantCategoryCode: Int64, retryCount: Int64, isReconciled: Bool, accountNumber: String, requiresReview: Bool, amount: Money, riskScore: Double, status: QuarterlyGeoAnomalyStatus) {
+    public init(id: String, amount: Money, tags: [String], memo: String?, merchantCategoryCode: Int64, externalID: String, riskScore: Double, feeAmount: Money, requiresReview: Bool, approvedBy: String?, exchangeRate: Double, isPrimary: Bool, interestRate: Double, limitAmount: Money, status: QuarterlyGeoAnomalyStatus) {
         self.id = id
-        self.availableBalance = availableBalance
-        self.tags = tags
-        self.merchantCategoryCode = merchantCategoryCode
-        self.retryCount = retryCount
-        self.isReconciled = isReconciled
-        self.accountNumber = accountNumber
-        self.requiresReview = requiresReview
         self.amount = amount
+        self.tags = tags
+        self.memo = memo
+        self.merchantCategoryCode = merchantCategoryCode
+        self.externalID = externalID
         self.riskScore = riskScore
+        self.feeAmount = feeAmount
+        self.requiresReview = requiresReview
+        self.approvedBy = approvedBy
+        self.exchangeRate = exchangeRate
+        self.isPrimary = isPrimary
+        self.interestRate = interestRate
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case availableBalance = "available_balance"
-        case tags = "tags"
-        case merchantCategoryCode = "merchant_category_code"
-        case retryCount = "retry_count"
-        case isReconciled = "is_reconciled"
-        case accountNumber = "account_number"
-        case requiresReview = "requires_review"
         case amount = "amount"
+        case tags = "tags"
+        case memo = "memo"
+        case merchantCategoryCode = "merchant_category_code"
+        case externalID = "external_i_d"
         case riskScore = "risk_score"
+        case feeAmount = "fee_amount"
+        case requiresReview = "requires_review"
+        case approvedBy = "approved_by"
+        case exchangeRate = "exchange_rate"
+        case isPrimary = "is_primary"
+        case interestRate = "interest_rate"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "available_balance", "tags", "merchant_category_code", "retry_count", "is_reconciled", "account_number", "requires_review", "amount", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "tags", "memo", "merchant_category_code", "external_i_d", "risk_score", "fee_amount", "requires_review", "approved_by", "exchange_rate", "is_primary", "interest_rate", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(availableBalance),
-            tags.joined(separator: "|"),
-            String(merchantCategoryCode),
-            String(retryCount),
-            (isReconciled ? "Y" : "N"),
-            accountNumber,
-            (requiresReview ? "Y" : "N"),
             MoneyFormatter.format(amount),
+            tags.joined(separator: "|"),
+            (memo ?? ""),
+            String(merchantCategoryCode),
+            externalID,
             String(riskScore),
+            MoneyFormatter.format(feeAmount),
+            (requiresReview ? "Y" : "N"),
+            (approvedBy ?? ""),
+            String(exchangeRate),
+            (isPrimary ? "Y" : "N"),
+            String(interestRate),
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "QuarterlyGeoAnomaly \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(String(merchantCategoryCode)) · \(String(retryCount)) · \(accountNumber)"
+        "QuarterlyGeoAnomaly \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode)) · \(externalID) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "QUA") -> QuarterlyGeoAnomaly {
         QuarterlyGeoAnomaly(
             id: "\(prefix)-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
             tags: ["1", "\(seed)"],
-            merchantCategoryCode: Int64(seed &* 13),
-            retryCount: Int64(seed &* 14),
-            isReconciled: seed % 3 == 0,
-            accountNumber: "\(prefix)-5-\(seed)",
-            requiresReview: seed % 2 == 0,
-            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            riskScore: Double(seed % 108) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            merchantCategoryCode: Int64(seed &* 14),
+            externalID: "\(prefix)-4-\(seed)",
+            riskScore: Double(seed % 105) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            requiresReview: seed % 3 == 0,
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            exchangeRate: Double(seed % 109) / 100.0,
+            isPrimary: seed % 3 == 0,
+            interestRate: Double(seed % 111) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
             status: QuarterlyGeoAnomalyStatus.allCases[seed % QuarterlyGeoAnomalyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyGeoAnomaly) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        copy.externalID = Redaction.mask(externalID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyGeoAnomalyStatus) -> QuarterlyGeoAnomaly {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case merchantCategoryCode
+        case externalID
+        case riskScore
+        case feeAmount
+        case exchangeRate
+        case interestRate
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [QuarterlyGeoAnomaly], by key: SortKey, ascending: Bool = true) -> [QuarterlyGeoAnomaly] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [QuarterlyGeoAnomaly]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

@@ -5,110 +5,299 @@ import BankingCore
 import Cards
 
 public enum DigitalSettlementTermStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case rejected
-    case submitted
+    case queued
+    case reversed
+    case draft
+    case onHold
     case pending
+    case failed
+    case inReview
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected: return true
+        case .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: DigitalSettlementTerm.
-public struct DigitalSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var accountNumber: String
-    public var requiresReview: Bool
-    public var limitAmount: Money
-    public var isReconciled: Bool
-    public var region: String
+    public var effectiveAt: Date
+    public var customerID: String
     public var externalID: String
     public var reference: String
-    public var feeAmount: Money
+    public var retryCount: Int64
+    public var region: String
+    public var exchangeRate: Double
+    public var notes: [String]
+    public var createdAt: Date
+    public var limitAmount: Money
     public var status: DigitalSettlementTermStatus
 
-    public init(id: String, tags: [String], accountNumber: String, requiresReview: Bool, limitAmount: Money, isReconciled: Bool, region: String, externalID: String, reference: String, feeAmount: Money, status: DigitalSettlementTermStatus) {
+    public init(id: String, effectiveAt: Date, customerID: String, externalID: String, reference: String, retryCount: Int64, region: String, exchangeRate: Double, notes: [String], createdAt: Date, limitAmount: Money, status: DigitalSettlementTermStatus) {
         self.id = id
-        self.tags = tags
-        self.accountNumber = accountNumber
-        self.requiresReview = requiresReview
-        self.limitAmount = limitAmount
-        self.isReconciled = isReconciled
-        self.region = region
+        self.effectiveAt = effectiveAt
+        self.customerID = customerID
         self.externalID = externalID
         self.reference = reference
-        self.feeAmount = feeAmount
+        self.retryCount = retryCount
+        self.region = region
+        self.exchangeRate = exchangeRate
+        self.notes = notes
+        self.createdAt = createdAt
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case accountNumber = "account_number"
-        case requiresReview = "requires_review"
-        case limitAmount = "limit_amount"
-        case isReconciled = "is_reconciled"
-        case region = "region"
+        case effectiveAt = "effective_at"
+        case customerID = "customer_i_d"
         case externalID = "external_i_d"
         case reference = "reference"
-        case feeAmount = "fee_amount"
+        case retryCount = "retry_count"
+        case region = "region"
+        case exchangeRate = "exchange_rate"
+        case notes = "notes"
+        case createdAt = "created_at"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "account_number", "requires_review", "limit_amount", "is_reconciled", "region", "external_i_d", "reference", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "customer_i_d", "external_i_d", "reference", "retry_count", "region", "exchange_rate", "notes", "created_at", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            accountNumber,
-            (requiresReview ? "Y" : "N"),
-            MoneyFormatter.format(limitAmount),
-            (isReconciled ? "Y" : "N"),
-            region,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            customerID,
             externalID,
             reference,
-            MoneyFormatter.format(feeAmount),
+            String(retryCount),
+            region,
+            String(exchangeRate),
+            notes.joined(separator: "|"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalSettlementTerm \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(limitAmount)) · \(region) · \(externalID)"
+        "DigitalSettlementTerm \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(customerID) · \(externalID) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalSettlementTerm {
         DigitalSettlementTerm(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            accountNumber: "\(prefix)-1-\(seed)",
-            requiresReview: seed % 4 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            isReconciled: seed % 3 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            customerID: "\(prefix)-1-\(seed)",
+            externalID: "\(prefix)-2-\(seed)",
+            reference: "\(prefix)-3-\(seed)",
+            retryCount: Int64(seed &* 15),
             region: "\(prefix)-5-\(seed)",
-            externalID: "\(prefix)-6-\(seed)",
-            reference: "\(prefix)-7-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 106) / 100.0,
+            notes: ["7", "\(seed)"],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
             status: DigitalSettlementTermStatus.allCases[seed % DigitalSettlementTermStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalSettlementTerm) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalSettlementTerm {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.reference = Redaction.mask(reference)
+        copy.region = Redaction.mask(region)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DigitalSettlementTerm {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DigitalSettlementTerm {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DigitalSettlementTerm {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DigitalSettlementTerm {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DigitalSettlementTerm {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DigitalSettlementTerm {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DigitalSettlementTerm {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DigitalSettlementTerm {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DigitalSettlementTerm {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DigitalSettlementTerm {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalSettlementTermStatus) -> DigitalSettlementTerm {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case customerID
+        case externalID
+        case reference
+        case retryCount
+        case region
+        case exchangeRate
+        case createdAt
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [DigitalSettlementTerm], by key: SortKey, ascending: Bool = true) -> [DigitalSettlementTerm] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalSettlementTerm]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

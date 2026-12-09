@@ -4,130 +4,299 @@ import Foundation
 import BankingCore
 
 public enum InterimNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case reversed
-    case settled
-    case approved
-    case pending
-    case draft
+    case onHold
     case expired
-    case inReview
+    case archived
+    case failed
+    case approved
+    case submitted
+    case draft
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled, .expired: return true
+        case .expired, .archived, .failed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: InterimNotificationSetting.
-public struct InterimNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InterimNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var currency: CurrencyCode
-    public var accountNumber: String
-    public var isReconciled: Bool
-    public var retryCount: Int64
-    public var merchantCategoryCode: Int64
-    public var feeAmount: Money
-    public var channel: String
-    public var exchangeRate: Double
-    public var effectiveAt: Date
+    public var availableBalance: Money
+    public var sequence: Int64
+    public var settlementDate: Date
     public var memo: String?
-    public var createdAt: Date
-    public var riskScore: Double
+    public var notes: [String]
+    public var reference: String
+    public var channel: String
+    public var interestRate: Double
+    public var effectiveAt: Date
+    public var amount: Money
     public var status: InterimNotificationSettingStatus
 
-    public init(id: String, currency: CurrencyCode, accountNumber: String, isReconciled: Bool, retryCount: Int64, merchantCategoryCode: Int64, feeAmount: Money, channel: String, exchangeRate: Double, effectiveAt: Date, memo: String?, createdAt: Date, riskScore: Double, status: InterimNotificationSettingStatus) {
+    public init(id: String, availableBalance: Money, sequence: Int64, settlementDate: Date, memo: String?, notes: [String], reference: String, channel: String, interestRate: Double, effectiveAt: Date, amount: Money, status: InterimNotificationSettingStatus) {
         self.id = id
-        self.currency = currency
-        self.accountNumber = accountNumber
-        self.isReconciled = isReconciled
-        self.retryCount = retryCount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.feeAmount = feeAmount
-        self.channel = channel
-        self.exchangeRate = exchangeRate
-        self.effectiveAt = effectiveAt
+        self.availableBalance = availableBalance
+        self.sequence = sequence
+        self.settlementDate = settlementDate
         self.memo = memo
-        self.createdAt = createdAt
-        self.riskScore = riskScore
+        self.notes = notes
+        self.reference = reference
+        self.channel = channel
+        self.interestRate = interestRate
+        self.effectiveAt = effectiveAt
+        self.amount = amount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case currency = "currency"
-        case accountNumber = "account_number"
-        case isReconciled = "is_reconciled"
-        case retryCount = "retry_count"
-        case merchantCategoryCode = "merchant_category_code"
-        case feeAmount = "fee_amount"
-        case channel = "channel"
-        case exchangeRate = "exchange_rate"
-        case effectiveAt = "effective_at"
+        case availableBalance = "available_balance"
+        case sequence = "sequence"
+        case settlementDate = "settlement_date"
         case memo = "memo"
-        case createdAt = "created_at"
-        case riskScore = "risk_score"
+        case notes = "notes"
+        case reference = "reference"
+        case channel = "channel"
+        case interestRate = "interest_rate"
+        case effectiveAt = "effective_at"
+        case amount = "amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "currency", "account_number", "is_reconciled", "retry_count", "merchant_category_code", "fee_amount", "channel", "exchange_rate", "effective_at", "memo", "created_at", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "available_balance", "sequence", "settlement_date", "memo", "notes", "reference", "channel", "interest_rate", "effective_at", "amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            currency.rawValue,
-            accountNumber,
-            (isReconciled ? "Y" : "N"),
-            String(retryCount),
-            String(merchantCategoryCode),
-            MoneyFormatter.format(feeAmount),
-            channel,
-            String(exchangeRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            MoneyFormatter.format(availableBalance),
+            String(sequence),
+            String(Int(settlementDate.timeIntervalSince1970)),
             (memo ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(riskScore),
+            notes.joined(separator: "|"),
+            reference,
+            channel,
+            String(interestRate),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            MoneyFormatter.format(amount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InterimNotificationSetting \(id) [\(status.rawValue)] \(accountNumber) · \(String(retryCount)) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(feeAmount))"
+        "InterimNotificationSetting \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(String(sequence)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "INT") -> InterimNotificationSetting {
         InterimNotificationSetting(
             id: "\(prefix)-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            accountNumber: "\(prefix)-1-\(seed)",
-            isReconciled: seed % 4 == 0,
-            retryCount: Int64(seed &* 14),
-            merchantCategoryCode: Int64(seed &* 15),
-            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 12),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            notes: ["4", "\(seed)"],
+            reference: "\(prefix)-5-\(seed)",
             channel: "\(prefix)-6-\(seed)",
-            exchangeRate: Double(seed % 107) / 100.0,
+            interestRate: Double(seed % 107) / 100.0,
             effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            riskScore: Double(seed % 111) / 100.0,
+            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
             status: InterimNotificationSettingStatus.allCases[seed % InterimNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InterimNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InterimNotificationSetting {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        copy.reference = Redaction.mask(reference)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> InterimNotificationSetting {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> InterimNotificationSetting {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InterimNotificationSetting {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InterimNotificationSetting {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> InterimNotificationSetting {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InterimNotificationSetting {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> InterimNotificationSetting {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InterimNotificationSetting {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InterimNotificationSetting {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InterimNotificationSetting {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withStatus(_ value: InterimNotificationSettingStatus) -> InterimNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case sequence
+        case settlementDate
+        case reference
+        case channel
+        case interestRate
+        case effectiveAt
+        case amount
+    }
+
+    public static func sorted(_ records: [InterimNotificationSetting], by key: SortKey, ascending: Bool = true) -> [InterimNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InterimNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

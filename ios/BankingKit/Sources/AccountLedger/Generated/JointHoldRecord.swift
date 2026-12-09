@@ -4,111 +4,311 @@ import Foundation
 import BankingCore
 
 public enum JointHoldRecordStatus: String, Codable, CaseIterable, Sendable {
-    case queued
+    case draft
     case onHold
+    case queued
+    case expired
+    case archived
+    case active
     case rejected
-    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed: return true
+        case .expired, .archived, .rejected: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: JointHoldRecord.
-public struct JointHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var closedAt: Date?
-    public var availableBalance: Money
-    public var isReconciled: Bool
+    public var riskScore: Double
+    public var merchantCategoryCode: Int64
+    public var settlementDate: Date
+    public var approvedBy: String?
+    public var accountNumber: String
+    public var tags: [String]
+    public var limitAmount: Money
     public var memo: String?
-    public var channel: String
-    public var parentID: String?
-    public var branchCode: String
-    public var feeAmount: Money
-    public var retryCount: Int64
+    public var counterpartyIBAN: String
+    public var isPrimary: Bool
+    public var interestRate: Double
     public var status: JointHoldRecordStatus
 
-    public init(id: String, closedAt: Date?, availableBalance: Money, isReconciled: Bool, memo: String?, channel: String, parentID: String?, branchCode: String, feeAmount: Money, retryCount: Int64, status: JointHoldRecordStatus) {
+    public init(id: String, riskScore: Double, merchantCategoryCode: Int64, settlementDate: Date, approvedBy: String?, accountNumber: String, tags: [String], limitAmount: Money, memo: String?, counterpartyIBAN: String, isPrimary: Bool, interestRate: Double, status: JointHoldRecordStatus) {
         self.id = id
-        self.closedAt = closedAt
-        self.availableBalance = availableBalance
-        self.isReconciled = isReconciled
+        self.riskScore = riskScore
+        self.merchantCategoryCode = merchantCategoryCode
+        self.settlementDate = settlementDate
+        self.approvedBy = approvedBy
+        self.accountNumber = accountNumber
+        self.tags = tags
+        self.limitAmount = limitAmount
         self.memo = memo
-        self.channel = channel
-        self.parentID = parentID
-        self.branchCode = branchCode
-        self.feeAmount = feeAmount
-        self.retryCount = retryCount
+        self.counterpartyIBAN = counterpartyIBAN
+        self.isPrimary = isPrimary
+        self.interestRate = interestRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case closedAt = "closed_at"
-        case availableBalance = "available_balance"
-        case isReconciled = "is_reconciled"
+        case riskScore = "risk_score"
+        case merchantCategoryCode = "merchant_category_code"
+        case settlementDate = "settlement_date"
+        case approvedBy = "approved_by"
+        case accountNumber = "account_number"
+        case tags = "tags"
+        case limitAmount = "limit_amount"
         case memo = "memo"
-        case channel = "channel"
-        case parentID = "parent_i_d"
-        case branchCode = "branch_code"
-        case feeAmount = "fee_amount"
-        case retryCount = "retry_count"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isPrimary = "is_primary"
+        case interestRate = "interest_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "available_balance", "is_reconciled", "memo", "channel", "parent_i_d", "branch_code", "fee_amount", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "risk_score", "merchant_category_code", "settlement_date", "approved_by", "account_number", "tags", "limit_amount", "memo", "counterparty_i_b_a_n", "is_primary", "interest_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(availableBalance),
-            (isReconciled ? "Y" : "N"),
+            String(riskScore),
+            String(merchantCategoryCode),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            accountNumber,
+            tags.joined(separator: "|"),
+            MoneyFormatter.format(limitAmount),
             (memo ?? ""),
-            channel,
-            (parentID ?? ""),
-            branchCode,
-            MoneyFormatter.format(feeAmount),
-            String(retryCount),
+            counterpartyIBAN,
+            (isPrimary ? "Y" : "N"),
+            String(interestRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointHoldRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(channel) · \(branchCode) · \(MoneyFormatter.format(feeAmount))"
+        "JointHoldRecord \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(accountNumber) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointHoldRecord {
         JointHoldRecord(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            isReconciled: seed % 4 == 0,
-            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            channel: "\(prefix)-4-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            branchCode: "\(prefix)-6-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 19),
+            riskScore: Double(seed % 100) / 100.0,
+            merchantCategoryCode: Int64(seed &* 12),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            accountNumber: "\(prefix)-4-\(seed)",
+            tags: ["5", "\(seed)"],
+            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
+            isPrimary: seed % 2 == 0,
+            interestRate: Double(seed % 110) / 100.0,
             status: JointHoldRecordStatus.allCases[seed % JointHoldRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointHoldRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointHoldRecord {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> JointHoldRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointHoldRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> JointHoldRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> JointHoldRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> JointHoldRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> JointHoldRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> JointHoldRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> JointHoldRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> JointHoldRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> JointHoldRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> JointHoldRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointHoldRecordStatus) -> JointHoldRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case merchantCategoryCode
+        case settlementDate
+        case accountNumber
+        case limitAmount
+        case counterpartyIBAN
+        case interestRate
+    }
+
+    public static func sorted(_ records: [JointHoldRecord], by key: SortKey, ascending: Bool = true) -> [JointHoldRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [JointHoldRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

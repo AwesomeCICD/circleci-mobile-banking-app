@@ -5,130 +5,276 @@ import BankingCore
 import Cards
 
 public enum EscrowCategoryOverrideStatus: String, Codable, CaseIterable, Sendable {
+    case approved
     case pending
     case reversed
-    case approved
-    case failed
-    case active
+    case expired
     case rejected
-    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .failed, .rejected: return true
+        case .reversed, .expired, .rejected: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: EscrowCategoryOverride.
-public struct EscrowCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var createdAt: Date
-    public var parentID: String?
-    public var customerID: String
-    public var branchCode: String
-    public var limitAmount: Money
-    public var sequence: Int64
-    public var feeAmount: Money
-    public var approvedBy: String?
-    public var effectiveAt: Date
+    public var tags: [String]
+    public var retryCount: Int64
     public var counterpartyIBAN: String
+    public var riskScore: Double
+    public var limitAmount: Money
+    public var interestRate: Double
+    public var reference: String
     public var isReconciled: Bool
+    public var notes: [String]
     public var status: EscrowCategoryOverrideStatus
 
-    public init(id: String, interestRate: Double, createdAt: Date, parentID: String?, customerID: String, branchCode: String, limitAmount: Money, sequence: Int64, feeAmount: Money, approvedBy: String?, effectiveAt: Date, counterpartyIBAN: String, isReconciled: Bool, status: EscrowCategoryOverrideStatus) {
+    public init(id: String, tags: [String], retryCount: Int64, counterpartyIBAN: String, riskScore: Double, limitAmount: Money, interestRate: Double, reference: String, isReconciled: Bool, notes: [String], status: EscrowCategoryOverrideStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.createdAt = createdAt
-        self.parentID = parentID
-        self.customerID = customerID
-        self.branchCode = branchCode
-        self.limitAmount = limitAmount
-        self.sequence = sequence
-        self.feeAmount = feeAmount
-        self.approvedBy = approvedBy
-        self.effectiveAt = effectiveAt
+        self.tags = tags
+        self.retryCount = retryCount
         self.counterpartyIBAN = counterpartyIBAN
+        self.riskScore = riskScore
+        self.limitAmount = limitAmount
+        self.interestRate = interestRate
+        self.reference = reference
         self.isReconciled = isReconciled
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case createdAt = "created_at"
-        case parentID = "parent_i_d"
-        case customerID = "customer_i_d"
-        case branchCode = "branch_code"
-        case limitAmount = "limit_amount"
-        case sequence = "sequence"
-        case feeAmount = "fee_amount"
-        case approvedBy = "approved_by"
-        case effectiveAt = "effective_at"
+        case tags = "tags"
+        case retryCount = "retry_count"
         case counterpartyIBAN = "counterparty_i_b_a_n"
+        case riskScore = "risk_score"
+        case limitAmount = "limit_amount"
+        case interestRate = "interest_rate"
+        case reference = "reference"
         case isReconciled = "is_reconciled"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "created_at", "parent_i_d", "customer_i_d", "branch_code", "limit_amount", "sequence", "fee_amount", "approved_by", "effective_at", "counterparty_i_b_a_n", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "tags", "retry_count", "counterparty_i_b_a_n", "risk_score", "limit_amount", "interest_rate", "reference", "is_reconciled", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            String(Int(createdAt.timeIntervalSince1970)),
-            (parentID ?? ""),
-            customerID,
-            branchCode,
-            MoneyFormatter.format(limitAmount),
-            String(sequence),
-            MoneyFormatter.format(feeAmount),
-            (approvedBy ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            tags.joined(separator: "|"),
+            String(retryCount),
             counterpartyIBAN,
+            String(riskScore),
+            MoneyFormatter.format(limitAmount),
+            String(interestRate),
+            reference,
             (isReconciled ? "Y" : "N"),
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowCategoryOverride \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID) · \(branchCode) · \(MoneyFormatter.format(limitAmount))"
+        "EscrowCategoryOverride \(id) [\(status.rawValue)] \(String(retryCount)) · \(counterpartyIBAN) · \(MoneyFormatter.format(limitAmount)) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowCategoryOverride {
         EscrowCategoryOverride(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            customerID: "\(prefix)-3-\(seed)",
-            branchCode: "\(prefix)-4-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 17),
-            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            counterpartyIBAN: "\(prefix)-10-\(seed)",
-            isReconciled: seed % 4 == 0,
+            tags: ["0", "\(seed)"],
+            retryCount: Int64(seed &* 12),
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            riskScore: Double(seed % 103) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            interestRate: Double(seed % 105) / 100.0,
+            reference: "\(prefix)-6-\(seed)",
+            isReconciled: seed % 3 == 0,
+            notes: ["8", "\(seed)"],
             status: EscrowCategoryOverrideStatus.allCases[seed % EscrowCategoryOverrideStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowCategoryOverride) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowCategoryOverride {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.reference = Redaction.mask(reference)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> EscrowCategoryOverride {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> EscrowCategoryOverride {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> EscrowCategoryOverride {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> EscrowCategoryOverride {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> EscrowCategoryOverride {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> EscrowCategoryOverride {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> EscrowCategoryOverride {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> EscrowCategoryOverride {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> EscrowCategoryOverride {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowCategoryOverrideStatus) -> EscrowCategoryOverride {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case counterpartyIBAN
+        case riskScore
+        case limitAmount
+        case interestRate
+        case reference
+    }
+
+    public static func sorted(_ records: [EscrowCategoryOverride], by key: SortKey, ascending: Bool = true) -> [EscrowCategoryOverride] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowCategoryOverride]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

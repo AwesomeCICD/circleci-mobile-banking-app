@@ -4,136 +4,364 @@ import Foundation
 import BankingCore
 
 public enum DigitalBalanceSnapshotStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case approved
+    case queued
+    case failed
     case reversed
-    case archived
+    case settled
+    case active
     case rejected
-    case draft
+    case approved
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed, .archived, .rejected: return true
+        case .failed, .reversed, .settled, .rejected, .archived: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: DigitalBalanceSnapshot.
-public struct DigitalBalanceSnapshot: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalBalanceSnapshot: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var accountNumber: String
-    public var feeAmount: Money
-    public var amount: Money
+    public var exchangeRate: Double
+    public var sequence: Int64
+    public var riskScore: Double
+    public var availableBalance: Money
     public var postedAt: Date?
     public var interestRate: Double
-    public var closedAt: Date?
-    public var requiresReview: Bool
-    public var availableBalance: Money
-    public var currency: CurrencyCode
-    public var externalID: String
+    public var effectiveAt: Date
     public var customerID: String
-    public var branchCode: String
+    public var createdAt: Date
+    public var limitAmount: Money
+    public var parentID: String?
+    public var externalID: String
+    public var amount: Money
     public var status: DigitalBalanceSnapshotStatus
 
-    public init(id: String, tags: [String], accountNumber: String, feeAmount: Money, amount: Money, postedAt: Date?, interestRate: Double, closedAt: Date?, requiresReview: Bool, availableBalance: Money, currency: CurrencyCode, externalID: String, customerID: String, branchCode: String, status: DigitalBalanceSnapshotStatus) {
+    public init(id: String, exchangeRate: Double, sequence: Int64, riskScore: Double, availableBalance: Money, postedAt: Date?, interestRate: Double, effectiveAt: Date, customerID: String, createdAt: Date, limitAmount: Money, parentID: String?, externalID: String, amount: Money, status: DigitalBalanceSnapshotStatus) {
         self.id = id
-        self.tags = tags
-        self.accountNumber = accountNumber
-        self.feeAmount = feeAmount
-        self.amount = amount
+        self.exchangeRate = exchangeRate
+        self.sequence = sequence
+        self.riskScore = riskScore
+        self.availableBalance = availableBalance
         self.postedAt = postedAt
         self.interestRate = interestRate
-        self.closedAt = closedAt
-        self.requiresReview = requiresReview
-        self.availableBalance = availableBalance
-        self.currency = currency
-        self.externalID = externalID
+        self.effectiveAt = effectiveAt
         self.customerID = customerID
-        self.branchCode = branchCode
+        self.createdAt = createdAt
+        self.limitAmount = limitAmount
+        self.parentID = parentID
+        self.externalID = externalID
+        self.amount = amount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case accountNumber = "account_number"
-        case feeAmount = "fee_amount"
-        case amount = "amount"
+        case exchangeRate = "exchange_rate"
+        case sequence = "sequence"
+        case riskScore = "risk_score"
+        case availableBalance = "available_balance"
         case postedAt = "posted_at"
         case interestRate = "interest_rate"
-        case closedAt = "closed_at"
-        case requiresReview = "requires_review"
-        case availableBalance = "available_balance"
-        case currency = "currency"
-        case externalID = "external_i_d"
+        case effectiveAt = "effective_at"
         case customerID = "customer_i_d"
-        case branchCode = "branch_code"
+        case createdAt = "created_at"
+        case limitAmount = "limit_amount"
+        case parentID = "parent_i_d"
+        case externalID = "external_i_d"
+        case amount = "amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "account_number", "fee_amount", "amount", "posted_at", "interest_rate", "closed_at", "requires_review", "available_balance", "currency", "external_i_d", "customer_i_d", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "sequence", "risk_score", "available_balance", "posted_at", "interest_rate", "effective_at", "customer_i_d", "created_at", "limit_amount", "parent_i_d", "external_i_d", "amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            accountNumber,
-            MoneyFormatter.format(feeAmount),
-            MoneyFormatter.format(amount),
+            String(exchangeRate),
+            String(sequence),
+            String(riskScore),
+            MoneyFormatter.format(availableBalance),
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(interestRate),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (requiresReview ? "Y" : "N"),
-            MoneyFormatter.format(availableBalance),
-            currency.rawValue,
-            externalID,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             customerID,
-            branchCode,
+            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(limitAmount),
+            (parentID ?? ""),
+            externalID,
+            MoneyFormatter.format(amount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalBalanceSnapshot \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(availableBalance))"
+        "DigitalBalanceSnapshot \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalBalanceSnapshot {
         DigitalBalanceSnapshot(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            accountNumber: "\(prefix)-1-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 100) / 100.0,
+            sequence: Int64(seed &* 12),
+            riskScore: Double(seed % 102) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
             postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
             interestRate: Double(seed % 105) / 100.0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            requiresReview: seed % 3 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            externalID: "\(prefix)-10-\(seed)",
-            customerID: "\(prefix)-11-\(seed)",
-            branchCode: "\(prefix)-12-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            customerID: "\(prefix)-7-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            externalID: "\(prefix)-11-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
             status: DigitalBalanceSnapshotStatus.allCases[seed % DigitalBalanceSnapshotStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalBalanceSnapshot) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalBalanceSnapshotStatus) -> DigitalBalanceSnapshot {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case sequence
+        case riskScore
+        case availableBalance
+        case interestRate
+        case effectiveAt
+        case customerID
+        case createdAt
+        case limitAmount
+        case externalID
+        case amount
+    }
+
+    public static func sorted(_ records: [DigitalBalanceSnapshot], by key: SortKey, ascending: Bool = true) -> [DigitalBalanceSnapshot] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalBalanceSnapshot]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

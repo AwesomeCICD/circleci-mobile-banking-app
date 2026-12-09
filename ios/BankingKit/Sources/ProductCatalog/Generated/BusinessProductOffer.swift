@@ -23,7 +23,7 @@ public enum BusinessProductOfferStatus: String, Codable, CaseIterable, Sendable 
 }
 
 /// ProductCatalog record: BusinessProductOffer.
-public struct BusinessProductOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BusinessProductOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var region: String
     public var riskScore: Double
@@ -118,6 +118,181 @@ public struct BusinessProductOffer: Codable, Hashable, Sendable, Identifiable, V
             settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
             status: BusinessProductOfferStatus.allCases[seed % BusinessProductOfferStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BusinessProductOffer) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BusinessProductOffer {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.reference = Redaction.mask(reference)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BusinessProductOffer {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BusinessProductOffer {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> BusinessProductOffer {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BusinessProductOffer {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> BusinessProductOffer {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BusinessProductOffer {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BusinessProductOffer {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BusinessProductOffer {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BusinessProductOffer {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BusinessProductOffer {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withStatus(_ value: BusinessProductOfferStatus) -> BusinessProductOffer {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case riskScore
+        case customerID
+        case createdAt
+        case reference
+        case accountNumber
+        case channel
+        case retryCount
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [BusinessProductOffer], by key: SortKey, ascending: Bool = true) -> [BusinessProductOffer] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BusinessProductOffer]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

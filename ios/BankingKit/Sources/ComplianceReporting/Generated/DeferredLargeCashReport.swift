@@ -6,129 +6,310 @@ import IBAN
 import AccountLedger
 
 public enum DeferredLargeCashReportStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case reversed
-    case approved
-    case active
     case pending
-    case archived
     case failed
+    case inReview
+    case archived
+    case onHold
+    case rejected
+    case approved
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .archived, .failed: return true
+        case .failed, .archived, .rejected, .reversed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: DeferredLargeCashReport.
-public struct DeferredLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var feeAmount: Money
-    public var postedAt: Date?
-    public var requiresReview: Bool
+    public var externalID: String
+    public var approvedBy: String?
     public var riskScore: Double
-    public var availableBalance: Money
-    public var isPrimary: Bool
-    public var interestRate: Double
-    public var customerID: String
     public var effectiveAt: Date
+    public var channel: String
+    public var retryCount: Int64
+    public var accountNumber: String
+    public var merchantCategoryCode: Int64
     public var createdAt: Date
-    public var tags: [String]
+    public var parentID: String?
+    public var isReconciled: Bool
     public var status: DeferredLargeCashReportStatus
 
-    public init(id: String, retryCount: Int64, feeAmount: Money, postedAt: Date?, requiresReview: Bool, riskScore: Double, availableBalance: Money, isPrimary: Bool, interestRate: Double, customerID: String, effectiveAt: Date, createdAt: Date, tags: [String], status: DeferredLargeCashReportStatus) {
+    public init(id: String, externalID: String, approvedBy: String?, riskScore: Double, effectiveAt: Date, channel: String, retryCount: Int64, accountNumber: String, merchantCategoryCode: Int64, createdAt: Date, parentID: String?, isReconciled: Bool, status: DeferredLargeCashReportStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.feeAmount = feeAmount
-        self.postedAt = postedAt
-        self.requiresReview = requiresReview
+        self.externalID = externalID
+        self.approvedBy = approvedBy
         self.riskScore = riskScore
-        self.availableBalance = availableBalance
-        self.isPrimary = isPrimary
-        self.interestRate = interestRate
-        self.customerID = customerID
         self.effectiveAt = effectiveAt
+        self.channel = channel
+        self.retryCount = retryCount
+        self.accountNumber = accountNumber
+        self.merchantCategoryCode = merchantCategoryCode
         self.createdAt = createdAt
-        self.tags = tags
+        self.parentID = parentID
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case feeAmount = "fee_amount"
-        case postedAt = "posted_at"
-        case requiresReview = "requires_review"
+        case externalID = "external_i_d"
+        case approvedBy = "approved_by"
         case riskScore = "risk_score"
-        case availableBalance = "available_balance"
-        case isPrimary = "is_primary"
-        case interestRate = "interest_rate"
-        case customerID = "customer_i_d"
         case effectiveAt = "effective_at"
+        case channel = "channel"
+        case retryCount = "retry_count"
+        case accountNumber = "account_number"
+        case merchantCategoryCode = "merchant_category_code"
         case createdAt = "created_at"
-        case tags = "tags"
+        case parentID = "parent_i_d"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "fee_amount", "posted_at", "requires_review", "risk_score", "available_balance", "is_primary", "interest_rate", "customer_i_d", "effective_at", "created_at", "tags", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "approved_by", "risk_score", "effective_at", "channel", "retry_count", "account_number", "merchant_category_code", "created_at", "parent_i_d", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            MoneyFormatter.format(feeAmount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (requiresReview ? "Y" : "N"),
+            externalID,
+            (approvedBy ?? ""),
             String(riskScore),
-            MoneyFormatter.format(availableBalance),
-            (isPrimary ? "Y" : "N"),
-            String(interestRate),
-            customerID,
             String(Int(effectiveAt.timeIntervalSince1970)),
+            channel,
+            String(retryCount),
+            accountNumber,
+            String(merchantCategoryCode),
             String(Int(createdAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
+            (parentID ?? ""),
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredLargeCashReport \(id) [\(status.rawValue)] \(String(retryCount)) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(availableBalance)) · \(customerID)"
+        "DeferredLargeCashReport \(id) [\(status.rawValue)] \(externalID) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(channel) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredLargeCashReport {
         DeferredLargeCashReport(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            requiresReview: seed % 2 == 0,
-            riskScore: Double(seed % 104) / 100.0,
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            isPrimary: seed % 2 == 0,
-            interestRate: Double(seed % 107) / 100.0,
-            customerID: "\(prefix)-8-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            tags: ["11", "\(seed)"],
+            externalID: "\(prefix)-0-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            riskScore: Double(seed % 102) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            channel: "\(prefix)-4-\(seed)",
+            retryCount: Int64(seed &* 16),
+            accountNumber: "\(prefix)-6-\(seed)",
+            merchantCategoryCode: Int64(seed &* 18),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            isReconciled: seed % 3 == 0,
             status: DeferredLargeCashReportStatus.allCases[seed % DeferredLargeCashReportStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredLargeCashReport) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredLargeCashReport {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.channel = Redaction.mask(channel)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DeferredLargeCashReport {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DeferredLargeCashReport {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DeferredLargeCashReport {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredLargeCashReport {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DeferredLargeCashReport {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DeferredLargeCashReport {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DeferredLargeCashReport {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DeferredLargeCashReport {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DeferredLargeCashReport {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DeferredLargeCashReport {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DeferredLargeCashReport {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredLargeCashReportStatus) -> DeferredLargeCashReport {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case riskScore
+        case effectiveAt
+        case channel
+        case retryCount
+        case accountNumber
+        case merchantCategoryCode
+        case createdAt
+    }
+
+    public static func sorted(_ records: [DeferredLargeCashReport], by key: SortKey, ascending: Bool = true) -> [DeferredLargeCashReport] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredLargeCashReport]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

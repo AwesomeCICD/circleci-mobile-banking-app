@@ -5,138 +5,343 @@ import BankingCore
 import Fees
 
 public enum RegionalEligibilityRuleStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case rejected
-    case draft
+    case pending
+    case onHold
+    case queued
     case archived
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .archived: return true
+        case .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: RegionalEligibilityRule.
-public struct RegionalEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var approvedBy: String?
-    public var retryCount: Int64
+    public var isPrimary: Bool
+    public var channel: String
     public var customerID: String
     public var isReconciled: Bool
-    public var notes: [String]
-    public var channel: String
-    public var sequence: Int64
+    public var productCode: String
+    public var retryCount: Int64
     public var requiresReview: Bool
-    public var settlementDate: Date
     public var branchCode: String
-    public var feeAmount: Money
-    public var createdAt: Date
-    public var tags: [String]
+    public var riskScore: Double
+    public var settlementDate: Date
+    public var availableBalance: Money
+    public var memo: String?
+    public var sequence: Int64
     public var status: RegionalEligibilityRuleStatus
 
-    public init(id: String, exchangeRate: Double, approvedBy: String?, retryCount: Int64, customerID: String, isReconciled: Bool, notes: [String], channel: String, sequence: Int64, requiresReview: Bool, settlementDate: Date, branchCode: String, feeAmount: Money, createdAt: Date, tags: [String], status: RegionalEligibilityRuleStatus) {
+    public init(id: String, isPrimary: Bool, channel: String, customerID: String, isReconciled: Bool, productCode: String, retryCount: Int64, requiresReview: Bool, branchCode: String, riskScore: Double, settlementDate: Date, availableBalance: Money, memo: String?, sequence: Int64, status: RegionalEligibilityRuleStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.approvedBy = approvedBy
-        self.retryCount = retryCount
+        self.isPrimary = isPrimary
+        self.channel = channel
         self.customerID = customerID
         self.isReconciled = isReconciled
-        self.notes = notes
-        self.channel = channel
-        self.sequence = sequence
+        self.productCode = productCode
+        self.retryCount = retryCount
         self.requiresReview = requiresReview
-        self.settlementDate = settlementDate
         self.branchCode = branchCode
-        self.feeAmount = feeAmount
-        self.createdAt = createdAt
-        self.tags = tags
+        self.riskScore = riskScore
+        self.settlementDate = settlementDate
+        self.availableBalance = availableBalance
+        self.memo = memo
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case approvedBy = "approved_by"
-        case retryCount = "retry_count"
+        case isPrimary = "is_primary"
+        case channel = "channel"
         case customerID = "customer_i_d"
         case isReconciled = "is_reconciled"
-        case notes = "notes"
-        case channel = "channel"
-        case sequence = "sequence"
+        case productCode = "product_code"
+        case retryCount = "retry_count"
         case requiresReview = "requires_review"
-        case settlementDate = "settlement_date"
         case branchCode = "branch_code"
-        case feeAmount = "fee_amount"
-        case createdAt = "created_at"
-        case tags = "tags"
+        case riskScore = "risk_score"
+        case settlementDate = "settlement_date"
+        case availableBalance = "available_balance"
+        case memo = "memo"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "approved_by", "retry_count", "customer_i_d", "is_reconciled", "notes", "channel", "sequence", "requires_review", "settlement_date", "branch_code", "fee_amount", "created_at", "tags", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "channel", "customer_i_d", "is_reconciled", "product_code", "retry_count", "requires_review", "branch_code", "risk_score", "settlement_date", "available_balance", "memo", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            (approvedBy ?? ""),
-            String(retryCount),
+            (isPrimary ? "Y" : "N"),
+            channel,
             customerID,
             (isReconciled ? "Y" : "N"),
-            notes.joined(separator: "|"),
-            channel,
-            String(sequence),
+            productCode,
+            String(retryCount),
             (requiresReview ? "Y" : "N"),
-            String(Int(settlementDate.timeIntervalSince1970)),
             branchCode,
-            MoneyFormatter.format(feeAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
+            String(riskScore),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            MoneyFormatter.format(availableBalance),
+            (memo ?? ""),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalEligibilityRule \(id) [\(status.rawValue)] \(String(retryCount)) · \(customerID) · \(channel) · \(String(sequence))"
+        "RegionalEligibilityRule \(id) [\(status.rawValue)] \(channel) · \(customerID) · \(productCode) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalEligibilityRule {
         RegionalEligibilityRule(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            retryCount: Int64(seed &* 13),
-            customerID: "\(prefix)-3-\(seed)",
-            isReconciled: seed % 3 == 0,
-            notes: ["5", "\(seed)"],
-            channel: "\(prefix)-6-\(seed)",
-            sequence: Int64(seed &* 18),
-            requiresReview: seed % 4 == 0,
+            isPrimary: seed % 2 == 0,
+            channel: "\(prefix)-1-\(seed)",
+            customerID: "\(prefix)-2-\(seed)",
+            isReconciled: seed % 2 == 0,
+            productCode: "\(prefix)-4-\(seed)",
+            retryCount: Int64(seed &* 16),
+            requiresReview: seed % 2 == 0,
+            branchCode: "\(prefix)-7-\(seed)",
+            riskScore: Double(seed % 108) / 100.0,
             settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            branchCode: "\(prefix)-10-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            tags: ["13", "\(seed)"],
+            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            sequence: Int64(seed &* 23),
             status: RegionalEligibilityRuleStatus.allCases[seed % RegionalEligibilityRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalEligibilityRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalEligibilityRule {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RegionalEligibilityRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RegionalEligibilityRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RegionalEligibilityRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RegionalEligibilityRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RegionalEligibilityRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RegionalEligibilityRule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RegionalEligibilityRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RegionalEligibilityRule {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RegionalEligibilityRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RegionalEligibilityRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RegionalEligibilityRule {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RegionalEligibilityRule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RegionalEligibilityRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalEligibilityRuleStatus) -> RegionalEligibilityRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case customerID
+        case productCode
+        case retryCount
+        case branchCode
+        case riskScore
+        case settlementDate
+        case availableBalance
+        case sequence
+    }
+
+    public static func sorted(_ records: [RegionalEligibilityRule], by key: SortKey, ascending: Bool = true) -> [RegionalEligibilityRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalEligibilityRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

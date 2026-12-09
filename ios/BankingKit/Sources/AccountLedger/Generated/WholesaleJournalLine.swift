@@ -4,113 +4,332 @@ import Foundation
 import BankingCore
 
 public enum WholesaleJournalLineStatus: String, Codable, CaseIterable, Sendable {
-    case failed
-    case onHold
-    case rejected
+    case submitted
+    case inReview
     case draft
-    case queued
-    case active
+    case cancelled
+    case expired
+    case reversed
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .rejected: return true
+        case .cancelled, .expired, .reversed, .archived: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: WholesaleJournalLine.
-public struct WholesaleJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesaleJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var memo: String?
-    public var createdAt: Date
-    public var retryCount: Int64
-    public var tags: [String]
-    public var postedAt: Date?
+    public var notes: [String]
     public var customerID: String
+    public var availableBalance: Money
+    public var limitAmount: Money
+    public var closedAt: Date?
+    public var createdAt: Date
+    public var interestRate: Double
+    public var requiresReview: Bool
+    public var exchangeRate: Double
     public var riskScore: Double
-    public var productCode: String
     public var accountNumber: String
+    public var memo: String?
     public var status: WholesaleJournalLineStatus
 
-    public init(id: String, memo: String?, createdAt: Date, retryCount: Int64, tags: [String], postedAt: Date?, customerID: String, riskScore: Double, productCode: String, accountNumber: String, status: WholesaleJournalLineStatus) {
+    public init(id: String, notes: [String], customerID: String, availableBalance: Money, limitAmount: Money, closedAt: Date?, createdAt: Date, interestRate: Double, requiresReview: Bool, exchangeRate: Double, riskScore: Double, accountNumber: String, memo: String?, status: WholesaleJournalLineStatus) {
         self.id = id
-        self.memo = memo
-        self.createdAt = createdAt
-        self.retryCount = retryCount
-        self.tags = tags
-        self.postedAt = postedAt
+        self.notes = notes
         self.customerID = customerID
+        self.availableBalance = availableBalance
+        self.limitAmount = limitAmount
+        self.closedAt = closedAt
+        self.createdAt = createdAt
+        self.interestRate = interestRate
+        self.requiresReview = requiresReview
+        self.exchangeRate = exchangeRate
         self.riskScore = riskScore
-        self.productCode = productCode
         self.accountNumber = accountNumber
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case memo = "memo"
-        case createdAt = "created_at"
-        case retryCount = "retry_count"
-        case tags = "tags"
-        case postedAt = "posted_at"
+        case notes = "notes"
         case customerID = "customer_i_d"
+        case availableBalance = "available_balance"
+        case limitAmount = "limit_amount"
+        case closedAt = "closed_at"
+        case createdAt = "created_at"
+        case interestRate = "interest_rate"
+        case requiresReview = "requires_review"
+        case exchangeRate = "exchange_rate"
         case riskScore = "risk_score"
-        case productCode = "product_code"
         case accountNumber = "account_number"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "memo", "created_at", "retry_count", "tags", "posted_at", "customer_i_d", "risk_score", "product_code", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "customer_i_d", "available_balance", "limit_amount", "closed_at", "created_at", "interest_rate", "requires_review", "exchange_rate", "risk_score", "account_number", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (memo ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(retryCount),
-            tags.joined(separator: "|"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            notes.joined(separator: "|"),
             customerID,
+            MoneyFormatter.format(availableBalance),
+            MoneyFormatter.format(limitAmount),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(interestRate),
+            (requiresReview ? "Y" : "N"),
+            String(exchangeRate),
             String(riskScore),
-            productCode,
             accountNumber,
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "WholesaleJournalLine \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(String(retryCount)) · \(customerID) · \(productCode)"
+        "WholesaleJournalLine \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "WHO") -> WholesaleJournalLine {
         WholesaleJournalLine(
             id: "\(prefix)-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            retryCount: Int64(seed &* 13),
-            tags: ["3", "\(seed)"],
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            customerID: "\(prefix)-5-\(seed)",
-            riskScore: Double(seed % 106) / 100.0,
-            productCode: "\(prefix)-7-\(seed)",
-            accountNumber: "\(prefix)-8-\(seed)",
+            notes: ["0", "\(seed)"],
+            customerID: "\(prefix)-1-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            interestRate: Double(seed % 106) / 100.0,
+            requiresReview: seed % 3 == 0,
+            exchangeRate: Double(seed % 108) / 100.0,
+            riskScore: Double(seed % 109) / 100.0,
+            accountNumber: "\(prefix)-10-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
             status: WholesaleJournalLineStatus.allCases[seed % WholesaleJournalLineStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesaleJournalLine) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesaleJournalLine {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> WholesaleJournalLine {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> WholesaleJournalLine {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> WholesaleJournalLine {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> WholesaleJournalLine {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> WholesaleJournalLine {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> WholesaleJournalLine {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> WholesaleJournalLine {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> WholesaleJournalLine {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> WholesaleJournalLine {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> WholesaleJournalLine {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> WholesaleJournalLine {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> WholesaleJournalLine {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesaleJournalLineStatus) -> WholesaleJournalLine {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case availableBalance
+        case limitAmount
+        case createdAt
+        case interestRate
+        case exchangeRate
+        case riskScore
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [WholesaleJournalLine], by key: SortKey, ascending: Bool = true) -> [WholesaleJournalLine] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [WholesaleJournalLine]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

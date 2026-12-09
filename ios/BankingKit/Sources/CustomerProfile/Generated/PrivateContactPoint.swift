@@ -22,7 +22,7 @@ public enum PrivateContactPointStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// CustomerProfile record: PrivateContactPoint.
-public struct PrivateContactPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateContactPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var exchangeRate: Double
     public var memo: String?
@@ -118,6 +118,166 @@ public struct PrivateContactPoint: Codable, Hashable, Sendable, Identifiable, Va
             counterpartyIBAN: "\(prefix)-9-\(seed)",
             status: PrivateContactPointStatus.allCases[seed % PrivateContactPointStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateContactPoint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateContactPoint {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        copy.parentID = Redaction.mask(parentID)
+        copy.channel = Redaction.mask(channel)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> PrivateContactPoint {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PrivateContactPoint {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PrivateContactPoint {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> PrivateContactPoint {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PrivateContactPoint {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PrivateContactPoint {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PrivateContactPoint {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PrivateContactPoint {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PrivateContactPoint {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PrivateContactPoint {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateContactPointStatus) -> PrivateContactPoint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case createdAt
+        case channel
+        case accountNumber
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [PrivateContactPoint], by key: SortKey, ascending: Bool = true) -> [PrivateContactPoint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateContactPoint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

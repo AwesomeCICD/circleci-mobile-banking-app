@@ -4,150 +4,285 @@ import Foundation
 import BankingCore
 
 public enum OvernightNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case rejected
-    case submitted
-    case queued
-    case archived
-    case cancelled
     case inReview
     case draft
+    case approved
+    case expired
+    case submitted
+    case cancelled
+    case failed
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .rejected, .archived, .cancelled: return true
+        case .expired, .cancelled, .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: OvernightNotificationSetting.
-public struct OvernightNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var approvedBy: String?
-    public var merchantCategoryCode: Int64
-    public var channel: String
-    public var interestRate: Double
-    public var requiresReview: Bool
     public var retryCount: Int64
-    public var sequence: Int64
-    public var feeAmount: Money
-    public var reference: String
-    public var externalID: String
-    public var accountNumber: String
-    public var createdAt: Date
+    public var region: String
+    public var limitAmount: Money
+    public var notes: [String]
+    public var merchantCategoryCode: Int64
+    public var settlementDate: Date
     public var branchCode: String
-    public var parentID: String?
-    public var tags: [String]
+    public var customerID: String
+    public var sequence: Int64
     public var status: OvernightNotificationSettingStatus
 
-    public init(id: String, approvedBy: String?, merchantCategoryCode: Int64, channel: String, interestRate: Double, requiresReview: Bool, retryCount: Int64, sequence: Int64, feeAmount: Money, reference: String, externalID: String, accountNumber: String, createdAt: Date, branchCode: String, parentID: String?, tags: [String], status: OvernightNotificationSettingStatus) {
+    public init(id: String, retryCount: Int64, region: String, limitAmount: Money, notes: [String], merchantCategoryCode: Int64, settlementDate: Date, branchCode: String, customerID: String, sequence: Int64, status: OvernightNotificationSettingStatus) {
         self.id = id
-        self.approvedBy = approvedBy
-        self.merchantCategoryCode = merchantCategoryCode
-        self.channel = channel
-        self.interestRate = interestRate
-        self.requiresReview = requiresReview
         self.retryCount = retryCount
-        self.sequence = sequence
-        self.feeAmount = feeAmount
-        self.reference = reference
-        self.externalID = externalID
-        self.accountNumber = accountNumber
-        self.createdAt = createdAt
+        self.region = region
+        self.limitAmount = limitAmount
+        self.notes = notes
+        self.merchantCategoryCode = merchantCategoryCode
+        self.settlementDate = settlementDate
         self.branchCode = branchCode
-        self.parentID = parentID
-        self.tags = tags
+        self.customerID = customerID
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case approvedBy = "approved_by"
-        case merchantCategoryCode = "merchant_category_code"
-        case channel = "channel"
-        case interestRate = "interest_rate"
-        case requiresReview = "requires_review"
         case retryCount = "retry_count"
-        case sequence = "sequence"
-        case feeAmount = "fee_amount"
-        case reference = "reference"
-        case externalID = "external_i_d"
-        case accountNumber = "account_number"
-        case createdAt = "created_at"
+        case region = "region"
+        case limitAmount = "limit_amount"
+        case notes = "notes"
+        case merchantCategoryCode = "merchant_category_code"
+        case settlementDate = "settlement_date"
         case branchCode = "branch_code"
-        case parentID = "parent_i_d"
-        case tags = "tags"
+        case customerID = "customer_i_d"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "approved_by", "merchant_category_code", "channel", "interest_rate", "requires_review", "retry_count", "sequence", "fee_amount", "reference", "external_i_d", "account_number", "created_at", "branch_code", "parent_i_d", "tags", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "region", "limit_amount", "notes", "merchant_category_code", "settlement_date", "branch_code", "customer_i_d", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (approvedBy ?? ""),
-            String(merchantCategoryCode),
-            channel,
-            String(interestRate),
-            (requiresReview ? "Y" : "N"),
             String(retryCount),
-            String(sequence),
-            MoneyFormatter.format(feeAmount),
-            reference,
-            externalID,
-            accountNumber,
-            String(Int(createdAt.timeIntervalSince1970)),
+            region,
+            MoneyFormatter.format(limitAmount),
+            notes.joined(separator: "|"),
+            String(merchantCategoryCode),
+            String(Int(settlementDate.timeIntervalSince1970)),
             branchCode,
-            (parentID ?? ""),
-            tags.joined(separator: "|"),
+            customerID,
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightNotificationSetting \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(channel) · \(String(retryCount)) · \(String(sequence))"
+        "OvernightNotificationSetting \(id) [\(status.rawValue)] \(String(retryCount)) · \(region) · \(MoneyFormatter.format(limitAmount)) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightNotificationSetting {
         OvernightNotificationSetting(
             id: "\(prefix)-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            merchantCategoryCode: Int64(seed &* 12),
-            channel: "\(prefix)-2-\(seed)",
-            interestRate: Double(seed % 103) / 100.0,
-            requiresReview: seed % 3 == 0,
-            retryCount: Int64(seed &* 16),
-            sequence: Int64(seed &* 17),
-            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
-            accountNumber: "\(prefix)-10-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            branchCode: "\(prefix)-12-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-13-\(seed)",
-            tags: ["14", "\(seed)"],
+            retryCount: Int64(seed &* 11),
+            region: "\(prefix)-1-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            notes: ["3", "\(seed)"],
+            merchantCategoryCode: Int64(seed &* 15),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            branchCode: "\(prefix)-6-\(seed)",
+            customerID: "\(prefix)-7-\(seed)",
+            sequence: Int64(seed &* 19),
             status: OvernightNotificationSettingStatus.allCases[seed % OvernightNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightNotificationSetting {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.notes = Redaction.mask(notes)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> OvernightNotificationSetting {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> OvernightNotificationSetting {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> OvernightNotificationSetting {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> OvernightNotificationSetting {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> OvernightNotificationSetting {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> OvernightNotificationSetting {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> OvernightNotificationSetting {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> OvernightNotificationSetting {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> OvernightNotificationSetting {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightNotificationSettingStatus) -> OvernightNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case region
+        case limitAmount
+        case merchantCategoryCode
+        case settlementDate
+        case branchCode
+        case customerID
+        case sequence
+    }
+
+    public static func sorted(_ records: [OvernightNotificationSetting], by key: SortKey, ascending: Bool = true) -> [OvernightNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

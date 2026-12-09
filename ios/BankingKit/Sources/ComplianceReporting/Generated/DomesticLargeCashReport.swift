@@ -7,127 +7,294 @@ import AccountLedger
 
 public enum DomesticLargeCashReportStatus: String, Codable, CaseIterable, Sendable {
     case archived
-    case cancelled
-    case settled
-    case draft
-    case inReview
-    case approved
-    case queued
+    case pending
+    case expired
+    case onHold
     case rejected
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled, .settled, .rejected: return true
+        case .archived, .expired, .rejected: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: DomesticLargeCashReport.
-public struct DomesticLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var parentID: String?
-    public var availableBalance: Money
-    public var postedAt: Date?
-    public var exchangeRate: Double
-    public var closedAt: Date?
-    public var customerID: String
-    public var sequence: Int64
-    public var approvedBy: String?
     public var merchantCategoryCode: Int64
-    public var counterpartyIBAN: String
+    public var closedAt: Date?
+    public var tags: [String]
+    public var interestRate: Double
+    public var accountNumber: String
+    public var sequence: Int64
+    public var reference: String
+    public var customerID: String
+    public var requiresReview: Bool
+    public var amount: Money
     public var status: DomesticLargeCashReportStatus
 
-    public init(id: String, retryCount: Int64, parentID: String?, availableBalance: Money, postedAt: Date?, exchangeRate: Double, closedAt: Date?, customerID: String, sequence: Int64, approvedBy: String?, merchantCategoryCode: Int64, counterpartyIBAN: String, status: DomesticLargeCashReportStatus) {
+    public init(id: String, merchantCategoryCode: Int64, closedAt: Date?, tags: [String], interestRate: Double, accountNumber: String, sequence: Int64, reference: String, customerID: String, requiresReview: Bool, amount: Money, status: DomesticLargeCashReportStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.parentID = parentID
-        self.availableBalance = availableBalance
-        self.postedAt = postedAt
-        self.exchangeRate = exchangeRate
-        self.closedAt = closedAt
-        self.customerID = customerID
-        self.sequence = sequence
-        self.approvedBy = approvedBy
         self.merchantCategoryCode = merchantCategoryCode
-        self.counterpartyIBAN = counterpartyIBAN
+        self.closedAt = closedAt
+        self.tags = tags
+        self.interestRate = interestRate
+        self.accountNumber = accountNumber
+        self.sequence = sequence
+        self.reference = reference
+        self.customerID = customerID
+        self.requiresReview = requiresReview
+        self.amount = amount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case parentID = "parent_i_d"
-        case availableBalance = "available_balance"
-        case postedAt = "posted_at"
-        case exchangeRate = "exchange_rate"
-        case closedAt = "closed_at"
-        case customerID = "customer_i_d"
-        case sequence = "sequence"
-        case approvedBy = "approved_by"
         case merchantCategoryCode = "merchant_category_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case closedAt = "closed_at"
+        case tags = "tags"
+        case interestRate = "interest_rate"
+        case accountNumber = "account_number"
+        case sequence = "sequence"
+        case reference = "reference"
+        case customerID = "customer_i_d"
+        case requiresReview = "requires_review"
+        case amount = "amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "parent_i_d", "available_balance", "posted_at", "exchange_rate", "closed_at", "customer_i_d", "sequence", "approved_by", "merchant_category_code", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "merchant_category_code", "closed_at", "tags", "interest_rate", "account_number", "sequence", "reference", "customer_i_d", "requires_review", "amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            (parentID ?? ""),
-            MoneyFormatter.format(availableBalance),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(exchangeRate),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            customerID,
-            String(sequence),
-            (approvedBy ?? ""),
             String(merchantCategoryCode),
-            counterpartyIBAN,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            tags.joined(separator: "|"),
+            String(interestRate),
+            accountNumber,
+            String(sequence),
+            reference,
+            customerID,
+            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(amount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticLargeCashReport \(id) [\(status.rawValue)] \(String(retryCount)) · \(MoneyFormatter.format(availableBalance)) · \(customerID) · \(String(sequence))"
+        "DomesticLargeCashReport \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(accountNumber) · \(String(sequence)) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticLargeCashReport {
         DomesticLargeCashReport(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            exchangeRate: Double(seed % 104) / 100.0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            customerID: "\(prefix)-6-\(seed)",
-            sequence: Int64(seed &* 18),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            merchantCategoryCode: Int64(seed &* 20),
-            counterpartyIBAN: "\(prefix)-10-\(seed)",
+            merchantCategoryCode: Int64(seed &* 11),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            tags: ["2", "\(seed)"],
+            interestRate: Double(seed % 103) / 100.0,
+            accountNumber: "\(prefix)-4-\(seed)",
+            sequence: Int64(seed &* 16),
+            reference: "\(prefix)-6-\(seed)",
+            customerID: "\(prefix)-7-\(seed)",
+            requiresReview: seed % 4 == 0,
+            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
             status: DomesticLargeCashReportStatus.allCases[seed % DomesticLargeCashReportStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticLargeCashReport) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticLargeCashReport {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DomesticLargeCashReport {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DomesticLargeCashReport {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DomesticLargeCashReport {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DomesticLargeCashReport {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DomesticLargeCashReport {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DomesticLargeCashReport {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DomesticLargeCashReport {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DomesticLargeCashReport {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DomesticLargeCashReport {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DomesticLargeCashReport {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticLargeCashReportStatus) -> DomesticLargeCashReport {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case interestRate
+        case accountNumber
+        case sequence
+        case reference
+        case customerID
+        case amount
+    }
+
+    public static func sorted(_ records: [DomesticLargeCashReport], by key: SortKey, ascending: Bool = true) -> [DomesticLargeCashReport] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticLargeCashReport]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

@@ -5,124 +5,333 @@ import BankingCore
 import Cards
 
 public enum BatchDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case failed
+    case approved
+    case onHold
     case active
-    case expired
+    case queued
     case inReview
-    case rejected
+    case expired
+    case pending
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .expired, .rejected: return true
+        case .expired, .failed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: BatchDescriptorRule.
-public struct BatchDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var postedAt: Date?
-    public var isReconciled: Bool
-    public var approvedBy: String?
-    public var riskScore: Double
-    public var merchantCategoryCode: Int64
-    public var exchangeRate: Double
-    public var customerID: String
-    public var parentID: String?
-    public var amount: Money
+    public var currency: CurrencyCode
+    public var settlementDate: Date
+    public var accountNumber: String
     public var limitAmount: Money
-    public var interestRate: Double
+    public var channel: String
+    public var parentID: String?
+    public var closedAt: Date?
+    public var requiresReview: Bool
+    public var merchantCategoryCode: Int64
+    public var approvedBy: String?
+    public var productCode: String
+    public var isReconciled: Bool
+    public var externalID: String
     public var status: BatchDescriptorRuleStatus
 
-    public init(id: String, postedAt: Date?, isReconciled: Bool, approvedBy: String?, riskScore: Double, merchantCategoryCode: Int64, exchangeRate: Double, customerID: String, parentID: String?, amount: Money, limitAmount: Money, interestRate: Double, status: BatchDescriptorRuleStatus) {
+    public init(id: String, currency: CurrencyCode, settlementDate: Date, accountNumber: String, limitAmount: Money, channel: String, parentID: String?, closedAt: Date?, requiresReview: Bool, merchantCategoryCode: Int64, approvedBy: String?, productCode: String, isReconciled: Bool, externalID: String, status: BatchDescriptorRuleStatus) {
         self.id = id
-        self.postedAt = postedAt
-        self.isReconciled = isReconciled
-        self.approvedBy = approvedBy
-        self.riskScore = riskScore
-        self.merchantCategoryCode = merchantCategoryCode
-        self.exchangeRate = exchangeRate
-        self.customerID = customerID
-        self.parentID = parentID
-        self.amount = amount
+        self.currency = currency
+        self.settlementDate = settlementDate
+        self.accountNumber = accountNumber
         self.limitAmount = limitAmount
-        self.interestRate = interestRate
+        self.channel = channel
+        self.parentID = parentID
+        self.closedAt = closedAt
+        self.requiresReview = requiresReview
+        self.merchantCategoryCode = merchantCategoryCode
+        self.approvedBy = approvedBy
+        self.productCode = productCode
+        self.isReconciled = isReconciled
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case postedAt = "posted_at"
-        case isReconciled = "is_reconciled"
-        case approvedBy = "approved_by"
-        case riskScore = "risk_score"
-        case merchantCategoryCode = "merchant_category_code"
-        case exchangeRate = "exchange_rate"
-        case customerID = "customer_i_d"
-        case parentID = "parent_i_d"
-        case amount = "amount"
+        case currency = "currency"
+        case settlementDate = "settlement_date"
+        case accountNumber = "account_number"
         case limitAmount = "limit_amount"
-        case interestRate = "interest_rate"
+        case channel = "channel"
+        case parentID = "parent_i_d"
+        case closedAt = "closed_at"
+        case requiresReview = "requires_review"
+        case merchantCategoryCode = "merchant_category_code"
+        case approvedBy = "approved_by"
+        case productCode = "product_code"
+        case isReconciled = "is_reconciled"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "posted_at", "is_reconciled", "approved_by", "risk_score", "merchant_category_code", "exchange_rate", "customer_i_d", "parent_i_d", "amount", "limit_amount", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "settlement_date", "account_number", "limit_amount", "channel", "parent_i_d", "closed_at", "requires_review", "merchant_category_code", "approved_by", "product_code", "is_reconciled", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isReconciled ? "Y" : "N"),
-            (approvedBy ?? ""),
-            String(riskScore),
-            String(merchantCategoryCode),
-            String(exchangeRate),
-            customerID,
-            (parentID ?? ""),
-            MoneyFormatter.format(amount),
+            currency.rawValue,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            accountNumber,
             MoneyFormatter.format(limitAmount),
-            String(interestRate),
+            channel,
+            (parentID ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (requiresReview ? "Y" : "N"),
+            String(merchantCategoryCode),
+            (approvedBy ?? ""),
+            productCode,
+            (isReconciled ? "Y" : "N"),
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchDescriptorRule \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(customerID) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(limitAmount))"
+        "BatchDescriptorRule \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(accountNumber) · \(MoneyFormatter.format(limitAmount)) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchDescriptorRule {
         BatchDescriptorRule(
             id: "\(prefix)-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            isReconciled: seed % 3 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            riskScore: Double(seed % 103) / 100.0,
-            merchantCategoryCode: Int64(seed &* 15),
-            exchangeRate: Double(seed % 105) / 100.0,
-            customerID: "\(prefix)-6-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 110) / 100.0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            accountNumber: "\(prefix)-2-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-4-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            requiresReview: seed % 3 == 0,
+            merchantCategoryCode: Int64(seed &* 19),
+            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            productCode: "\(prefix)-10-\(seed)",
+            isReconciled: seed % 4 == 0,
+            externalID: "\(prefix)-12-\(seed)",
             status: BatchDescriptorRuleStatus.allCases[seed % BatchDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchDescriptorRule {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> BatchDescriptorRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchDescriptorRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BatchDescriptorRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BatchDescriptorRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BatchDescriptorRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BatchDescriptorRule {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> BatchDescriptorRule {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchDescriptorRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchDescriptorRule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> BatchDescriptorRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BatchDescriptorRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> BatchDescriptorRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BatchDescriptorRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchDescriptorRuleStatus) -> BatchDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case accountNumber
+        case limitAmount
+        case channel
+        case merchantCategoryCode
+        case productCode
+        case externalID
+    }
+
+    public static func sorted(_ records: [BatchDescriptorRule], by key: SortKey, ascending: Bool = true) -> [BatchDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

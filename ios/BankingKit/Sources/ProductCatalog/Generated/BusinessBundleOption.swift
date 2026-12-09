@@ -5,146 +5,360 @@ import BankingCore
 import Fees
 
 public enum BusinessBundleOptionStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case reversed
-    case settled
-    case rejected
+    case cancelled
+    case failed
+    case onHold
+    case archived
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled, .rejected: return true
+        case .cancelled, .failed, .archived: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: BusinessBundleOption.
-public struct BusinessBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BusinessBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var parentID: String?
-    public var retryCount: Int64
-    public var merchantCategoryCode: Int64
-    public var reference: String
-    public var riskScore: Double
-    public var limitAmount: Money
-    public var exchangeRate: Double
-    public var channel: String
-    public var currency: CurrencyCode
-    public var branchCode: String
-    public var createdAt: Date
-    public var amount: Money
-    public var externalID: String
-    public var feeAmount: Money
+    public var postedAt: Date?
     public var availableBalance: Money
+    public var reference: String
+    public var customerID: String
+    public var accountNumber: String
+    public var requiresReview: Bool
+    public var exchangeRate: Double
+    public var currency: CurrencyCode
+    public var createdAt: Date
+    public var feeAmount: Money
+    public var productCode: String
+    public var riskScore: Double
+    public var approvedBy: String?
+    public var memo: String?
     public var status: BusinessBundleOptionStatus
 
-    public init(id: String, parentID: String?, retryCount: Int64, merchantCategoryCode: Int64, reference: String, riskScore: Double, limitAmount: Money, exchangeRate: Double, channel: String, currency: CurrencyCode, branchCode: String, createdAt: Date, amount: Money, externalID: String, feeAmount: Money, availableBalance: Money, status: BusinessBundleOptionStatus) {
+    public init(id: String, postedAt: Date?, availableBalance: Money, reference: String, customerID: String, accountNumber: String, requiresReview: Bool, exchangeRate: Double, currency: CurrencyCode, createdAt: Date, feeAmount: Money, productCode: String, riskScore: Double, approvedBy: String?, memo: String?, status: BusinessBundleOptionStatus) {
         self.id = id
-        self.parentID = parentID
-        self.retryCount = retryCount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.reference = reference
-        self.riskScore = riskScore
-        self.limitAmount = limitAmount
-        self.exchangeRate = exchangeRate
-        self.channel = channel
-        self.currency = currency
-        self.branchCode = branchCode
-        self.createdAt = createdAt
-        self.amount = amount
-        self.externalID = externalID
-        self.feeAmount = feeAmount
+        self.postedAt = postedAt
         self.availableBalance = availableBalance
+        self.reference = reference
+        self.customerID = customerID
+        self.accountNumber = accountNumber
+        self.requiresReview = requiresReview
+        self.exchangeRate = exchangeRate
+        self.currency = currency
+        self.createdAt = createdAt
+        self.feeAmount = feeAmount
+        self.productCode = productCode
+        self.riskScore = riskScore
+        self.approvedBy = approvedBy
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case parentID = "parent_i_d"
-        case retryCount = "retry_count"
-        case merchantCategoryCode = "merchant_category_code"
-        case reference = "reference"
-        case riskScore = "risk_score"
-        case limitAmount = "limit_amount"
-        case exchangeRate = "exchange_rate"
-        case channel = "channel"
-        case currency = "currency"
-        case branchCode = "branch_code"
-        case createdAt = "created_at"
-        case amount = "amount"
-        case externalID = "external_i_d"
-        case feeAmount = "fee_amount"
+        case postedAt = "posted_at"
         case availableBalance = "available_balance"
+        case reference = "reference"
+        case customerID = "customer_i_d"
+        case accountNumber = "account_number"
+        case requiresReview = "requires_review"
+        case exchangeRate = "exchange_rate"
+        case currency = "currency"
+        case createdAt = "created_at"
+        case feeAmount = "fee_amount"
+        case productCode = "product_code"
+        case riskScore = "risk_score"
+        case approvedBy = "approved_by"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "retry_count", "merchant_category_code", "reference", "risk_score", "limit_amount", "exchange_rate", "channel", "currency", "branch_code", "created_at", "amount", "external_i_d", "fee_amount", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "posted_at", "available_balance", "reference", "customer_i_d", "account_number", "requires_review", "exchange_rate", "currency", "created_at", "fee_amount", "product_code", "risk_score", "approved_by", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (parentID ?? ""),
-            String(retryCount),
-            String(merchantCategoryCode),
-            reference,
-            String(riskScore),
-            MoneyFormatter.format(limitAmount),
-            String(exchangeRate),
-            channel,
-            currency.rawValue,
-            branchCode,
-            String(Int(createdAt.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
-            externalID,
-            MoneyFormatter.format(feeAmount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             MoneyFormatter.format(availableBalance),
+            reference,
+            customerID,
+            accountNumber,
+            (requiresReview ? "Y" : "N"),
+            String(exchangeRate),
+            currency.rawValue,
+            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(feeAmount),
+            productCode,
+            String(riskScore),
+            (approvedBy ?? ""),
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BusinessBundleOption \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(merchantCategoryCode)) · \(reference) · \(MoneyFormatter.format(limitAmount))"
+        "BusinessBundleOption \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(reference) · \(customerID) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "BUS") -> BusinessBundleOption {
         BusinessBundleOption(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            retryCount: Int64(seed &* 12),
-            merchantCategoryCode: Int64(seed &* 13),
-            reference: "\(prefix)-3-\(seed)",
-            riskScore: Double(seed % 104) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-2-\(seed)",
+            customerID: "\(prefix)-3-\(seed)",
+            accountNumber: "\(prefix)-4-\(seed)",
+            requiresReview: seed % 4 == 0,
             exchangeRate: Double(seed % 106) / 100.0,
-            channel: "\(prefix)-7-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            branchCode: "\(prefix)-9-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-12-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
-            availableBalance: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            feeAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-10-\(seed)",
+            riskScore: Double(seed % 111) / 100.0,
+            approvedBy: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-13-\(seed)",
             status: BusinessBundleOptionStatus.allCases[seed % BusinessBundleOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BusinessBundleOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BusinessBundleOption {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.productCode = Redaction.mask(productCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BusinessBundleOption {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> BusinessBundleOption {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> BusinessBundleOption {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> BusinessBundleOption {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BusinessBundleOption {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BusinessBundleOption {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> BusinessBundleOption {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> BusinessBundleOption {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BusinessBundleOption {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BusinessBundleOption {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BusinessBundleOption {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BusinessBundleOption {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> BusinessBundleOption {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BusinessBundleOption {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: BusinessBundleOptionStatus) -> BusinessBundleOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case reference
+        case customerID
+        case accountNumber
+        case exchangeRate
+        case createdAt
+        case feeAmount
+        case productCode
+        case riskScore
+    }
+
+    public static func sorted(_ records: [BusinessBundleOption], by key: SortKey, ascending: Bool = true) -> [BusinessBundleOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [BusinessBundleOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

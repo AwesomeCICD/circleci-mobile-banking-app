@@ -5,114 +5,282 @@ import BankingCore
 import Payments
 
 public enum CrossBorderRedemptionOptionStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case queued
     case expired
-    case reversed
+    case pending
     case cancelled
-    case rejected
-    case approved
-    case active
+    case archived
+    case onHold
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed, .cancelled, .rejected: return true
+        case .expired, .cancelled, .archived: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: CrossBorderRedemptionOption.
-public struct CrossBorderRedemptionOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderRedemptionOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var externalID: String
-    public var isReconciled: Bool
     public var createdAt: Date
-    public var accountNumber: String
-    public var tags: [String]
-    public var channel: String
-    public var merchantCategoryCode: Int64
-    public var riskScore: Double
+    public var exchangeRate: Double
+    public var feeAmount: Money
+    public var interestRate: Double
+    public var customerID: String
+    public var region: String
+    public var availableBalance: Money
+    public var reference: String
+    public var postedAt: Date?
     public var status: CrossBorderRedemptionOptionStatus
 
-    public init(id: String, branchCode: String, externalID: String, isReconciled: Bool, createdAt: Date, accountNumber: String, tags: [String], channel: String, merchantCategoryCode: Int64, riskScore: Double, status: CrossBorderRedemptionOptionStatus) {
+    public init(id: String, createdAt: Date, exchangeRate: Double, feeAmount: Money, interestRate: Double, customerID: String, region: String, availableBalance: Money, reference: String, postedAt: Date?, status: CrossBorderRedemptionOptionStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.externalID = externalID
-        self.isReconciled = isReconciled
         self.createdAt = createdAt
-        self.accountNumber = accountNumber
-        self.tags = tags
-        self.channel = channel
-        self.merchantCategoryCode = merchantCategoryCode
-        self.riskScore = riskScore
+        self.exchangeRate = exchangeRate
+        self.feeAmount = feeAmount
+        self.interestRate = interestRate
+        self.customerID = customerID
+        self.region = region
+        self.availableBalance = availableBalance
+        self.reference = reference
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case externalID = "external_i_d"
-        case isReconciled = "is_reconciled"
         case createdAt = "created_at"
-        case accountNumber = "account_number"
-        case tags = "tags"
-        case channel = "channel"
-        case merchantCategoryCode = "merchant_category_code"
-        case riskScore = "risk_score"
+        case exchangeRate = "exchange_rate"
+        case feeAmount = "fee_amount"
+        case interestRate = "interest_rate"
+        case customerID = "customer_i_d"
+        case region = "region"
+        case availableBalance = "available_balance"
+        case reference = "reference"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "external_i_d", "is_reconciled", "created_at", "account_number", "tags", "channel", "merchant_category_code", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "exchange_rate", "fee_amount", "interest_rate", "customer_i_d", "region", "available_balance", "reference", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            externalID,
-            (isReconciled ? "Y" : "N"),
             String(Int(createdAt.timeIntervalSince1970)),
-            accountNumber,
-            tags.joined(separator: "|"),
-            channel,
-            String(merchantCategoryCode),
-            String(riskScore),
+            String(exchangeRate),
+            MoneyFormatter.format(feeAmount),
+            String(interestRate),
+            customerID,
+            region,
+            MoneyFormatter.format(availableBalance),
+            reference,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderRedemptionOption \(id) [\(status.rawValue)] \(branchCode) · \(externalID) · \(String(Int(createdAt.timeIntervalSince1970))) · \(accountNumber)"
+        "CrossBorderRedemptionOption \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(customerID) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderRedemptionOption {
         CrossBorderRedemptionOption(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            externalID: "\(prefix)-1-\(seed)",
-            isReconciled: seed % 4 == 0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            accountNumber: "\(prefix)-4-\(seed)",
-            tags: ["5", "\(seed)"],
-            channel: "\(prefix)-6-\(seed)",
-            merchantCategoryCode: Int64(seed &* 18),
-            riskScore: Double(seed % 108) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            exchangeRate: Double(seed % 101) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            interestRate: Double(seed % 103) / 100.0,
+            customerID: "\(prefix)-4-\(seed)",
+            region: "\(prefix)-5-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-7-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
             status: CrossBorderRedemptionOptionStatus.allCases[seed % CrossBorderRedemptionOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderRedemptionOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderRedemptionOption {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CrossBorderRedemptionOption {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CrossBorderRedemptionOption {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> CrossBorderRedemptionOption {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CrossBorderRedemptionOption {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderRedemptionOption {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CrossBorderRedemptionOption {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CrossBorderRedemptionOption {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CrossBorderRedemptionOption {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CrossBorderRedemptionOption {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderRedemptionOptionStatus) -> CrossBorderRedemptionOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case exchangeRate
+        case feeAmount
+        case interestRate
+        case customerID
+        case region
+        case availableBalance
+        case reference
+    }
+
+    public static func sorted(_ records: [CrossBorderRedemptionOption], by key: SortKey, ascending: Bool = true) -> [CrossBorderRedemptionOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderRedemptionOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

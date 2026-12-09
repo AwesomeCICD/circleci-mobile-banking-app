@@ -6,126 +6,352 @@ import BankingCore
 public enum DeferredHoldRecordStatus: String, Codable, CaseIterable, Sendable {
     case reversed
     case queued
-    case settled
     case inReview
+    case expired
     case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled, .rejected: return true
+        case .reversed, .expired, .rejected: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: DeferredHoldRecord.
-public struct DeferredHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var riskScore: Double
-    public var productCode: String
-    public var isReconciled: Bool
-    public var branchCode: String
-    public var limitAmount: Money
-    public var externalID: String
-    public var exchangeRate: Double
-    public var retryCount: Int64
-    public var requiresReview: Bool
-    public var currency: CurrencyCode
-    public var channel: String
+    public var postedAt: Date?
     public var sequence: Int64
+    public var limitAmount: Money
+    public var riskScore: Double
+    public var createdAt: Date
+    public var accountNumber: String
+    public var channel: String
+    public var requiresReview: Bool
+    public var tags: [String]
+    public var currency: CurrencyCode
+    public var counterpartyIBAN: String
+    public var isPrimary: Bool
+    public var closedAt: Date?
+    public var interestRate: Double
     public var status: DeferredHoldRecordStatus
 
-    public init(id: String, riskScore: Double, productCode: String, isReconciled: Bool, branchCode: String, limitAmount: Money, externalID: String, exchangeRate: Double, retryCount: Int64, requiresReview: Bool, currency: CurrencyCode, channel: String, sequence: Int64, status: DeferredHoldRecordStatus) {
+    public init(id: String, postedAt: Date?, sequence: Int64, limitAmount: Money, riskScore: Double, createdAt: Date, accountNumber: String, channel: String, requiresReview: Bool, tags: [String], currency: CurrencyCode, counterpartyIBAN: String, isPrimary: Bool, closedAt: Date?, interestRate: Double, status: DeferredHoldRecordStatus) {
         self.id = id
-        self.riskScore = riskScore
-        self.productCode = productCode
-        self.isReconciled = isReconciled
-        self.branchCode = branchCode
-        self.limitAmount = limitAmount
-        self.externalID = externalID
-        self.exchangeRate = exchangeRate
-        self.retryCount = retryCount
-        self.requiresReview = requiresReview
-        self.currency = currency
-        self.channel = channel
+        self.postedAt = postedAt
         self.sequence = sequence
+        self.limitAmount = limitAmount
+        self.riskScore = riskScore
+        self.createdAt = createdAt
+        self.accountNumber = accountNumber
+        self.channel = channel
+        self.requiresReview = requiresReview
+        self.tags = tags
+        self.currency = currency
+        self.counterpartyIBAN = counterpartyIBAN
+        self.isPrimary = isPrimary
+        self.closedAt = closedAt
+        self.interestRate = interestRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case riskScore = "risk_score"
-        case productCode = "product_code"
-        case isReconciled = "is_reconciled"
-        case branchCode = "branch_code"
-        case limitAmount = "limit_amount"
-        case externalID = "external_i_d"
-        case exchangeRate = "exchange_rate"
-        case retryCount = "retry_count"
-        case requiresReview = "requires_review"
-        case currency = "currency"
-        case channel = "channel"
+        case postedAt = "posted_at"
         case sequence = "sequence"
+        case limitAmount = "limit_amount"
+        case riskScore = "risk_score"
+        case createdAt = "created_at"
+        case accountNumber = "account_number"
+        case channel = "channel"
+        case requiresReview = "requires_review"
+        case tags = "tags"
+        case currency = "currency"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isPrimary = "is_primary"
+        case closedAt = "closed_at"
+        case interestRate = "interest_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "risk_score", "product_code", "is_reconciled", "branch_code", "limit_amount", "external_i_d", "exchange_rate", "retry_count", "requires_review", "currency", "channel", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "posted_at", "sequence", "limit_amount", "risk_score", "created_at", "account_number", "channel", "requires_review", "tags", "currency", "counterparty_i_b_a_n", "is_primary", "closed_at", "interest_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(riskScore),
-            productCode,
-            (isReconciled ? "Y" : "N"),
-            branchCode,
-            MoneyFormatter.format(limitAmount),
-            externalID,
-            String(exchangeRate),
-            String(retryCount),
-            (requiresReview ? "Y" : "N"),
-            currency.rawValue,
-            channel,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(sequence),
+            MoneyFormatter.format(limitAmount),
+            String(riskScore),
+            String(Int(createdAt.timeIntervalSince1970)),
+            accountNumber,
+            channel,
+            (requiresReview ? "Y" : "N"),
+            tags.joined(separator: "|"),
+            currency.rawValue,
+            counterpartyIBAN,
+            (isPrimary ? "Y" : "N"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(interestRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredHoldRecord \(id) [\(status.rawValue)] \(productCode) · \(branchCode) · \(MoneyFormatter.format(limitAmount)) · \(externalID)"
+        "DeferredHoldRecord \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredHoldRecord {
         DeferredHoldRecord(
             id: "\(prefix)-\(seed)",
-            riskScore: Double(seed % 100) / 100.0,
-            productCode: "\(prefix)-1-\(seed)",
-            isReconciled: seed % 4 == 0,
-            branchCode: "\(prefix)-3-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-5-\(seed)",
-            exchangeRate: Double(seed % 106) / 100.0,
-            retryCount: Int64(seed &* 18),
-            requiresReview: seed % 4 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            sequence: Int64(seed &* 12),
+            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 103) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            accountNumber: "\(prefix)-5-\(seed)",
+            channel: "\(prefix)-6-\(seed)",
+            requiresReview: seed % 3 == 0,
+            tags: ["8", "\(seed)"],
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            channel: "\(prefix)-10-\(seed)",
-            sequence: Int64(seed &* 22),
+            counterpartyIBAN: "\(prefix)-10-\(seed)",
+            isPrimary: seed % 4 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
+            interestRate: Double(seed % 113) / 100.0,
             status: DeferredHoldRecordStatus.allCases[seed % DeferredHoldRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredHoldRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredHoldRecord {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DeferredHoldRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DeferredHoldRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DeferredHoldRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DeferredHoldRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DeferredHoldRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DeferredHoldRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DeferredHoldRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DeferredHoldRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DeferredHoldRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DeferredHoldRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DeferredHoldRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DeferredHoldRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DeferredHoldRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DeferredHoldRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredHoldRecordStatus) -> DeferredHoldRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case limitAmount
+        case riskScore
+        case createdAt
+        case accountNumber
+        case channel
+        case counterpartyIBAN
+        case interestRate
+    }
+
+    public static func sorted(_ records: [DeferredHoldRecord], by key: SortKey, ascending: Bool = true) -> [DeferredHoldRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredHoldRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

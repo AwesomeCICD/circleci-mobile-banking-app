@@ -6,149 +6,384 @@ import IBAN
 import AccountLedger
 
 public enum LegacyAuditTrailEntryStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case archived
-    case queued
-    case pending
-    case cancelled
     case draft
-    case rejected
-    case expired
+    case active
+    case onHold
+    case cancelled
+    case inReview
+    case pending
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled, .rejected, .expired: return true
+        case .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: LegacyAuditTrailEntry.
-public struct LegacyAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var customerID: String
-    public var retryCount: Int64
-    public var branchCode: String
-    public var merchantCategoryCode: Int64
-    public var currency: CurrencyCode
-    public var accountNumber: String
-    public var tags: [String]
-    public var limitAmount: Money
-    public var parentID: String?
-    public var externalID: String
+    public var amount: Money
+    public var isPrimary: Bool
+    public var feeAmount: Money
     public var channel: String
     public var interestRate: Double
-    public var effectiveAt: Date
-    public var isPrimary: Bool
-    public var postedAt: Date?
+    public var productCode: String
+    public var currency: CurrencyCode
+    public var accountNumber: String
+    public var sequence: Int64
+    public var region: String
+    public var notes: [String]
+    public var settlementDate: Date
+    public var requiresReview: Bool
+    public var createdAt: Date
+    public var limitAmount: Money
     public var status: LegacyAuditTrailEntryStatus
 
-    public init(id: String, customerID: String, retryCount: Int64, branchCode: String, merchantCategoryCode: Int64, currency: CurrencyCode, accountNumber: String, tags: [String], limitAmount: Money, parentID: String?, externalID: String, channel: String, interestRate: Double, effectiveAt: Date, isPrimary: Bool, postedAt: Date?, status: LegacyAuditTrailEntryStatus) {
+    public init(id: String, amount: Money, isPrimary: Bool, feeAmount: Money, channel: String, interestRate: Double, productCode: String, currency: CurrencyCode, accountNumber: String, sequence: Int64, region: String, notes: [String], settlementDate: Date, requiresReview: Bool, createdAt: Date, limitAmount: Money, status: LegacyAuditTrailEntryStatus) {
         self.id = id
-        self.customerID = customerID
-        self.retryCount = retryCount
-        self.branchCode = branchCode
-        self.merchantCategoryCode = merchantCategoryCode
-        self.currency = currency
-        self.accountNumber = accountNumber
-        self.tags = tags
-        self.limitAmount = limitAmount
-        self.parentID = parentID
-        self.externalID = externalID
+        self.amount = amount
+        self.isPrimary = isPrimary
+        self.feeAmount = feeAmount
         self.channel = channel
         self.interestRate = interestRate
-        self.effectiveAt = effectiveAt
-        self.isPrimary = isPrimary
-        self.postedAt = postedAt
+        self.productCode = productCode
+        self.currency = currency
+        self.accountNumber = accountNumber
+        self.sequence = sequence
+        self.region = region
+        self.notes = notes
+        self.settlementDate = settlementDate
+        self.requiresReview = requiresReview
+        self.createdAt = createdAt
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case customerID = "customer_i_d"
-        case retryCount = "retry_count"
-        case branchCode = "branch_code"
-        case merchantCategoryCode = "merchant_category_code"
-        case currency = "currency"
-        case accountNumber = "account_number"
-        case tags = "tags"
-        case limitAmount = "limit_amount"
-        case parentID = "parent_i_d"
-        case externalID = "external_i_d"
+        case amount = "amount"
+        case isPrimary = "is_primary"
+        case feeAmount = "fee_amount"
         case channel = "channel"
         case interestRate = "interest_rate"
-        case effectiveAt = "effective_at"
-        case isPrimary = "is_primary"
-        case postedAt = "posted_at"
+        case productCode = "product_code"
+        case currency = "currency"
+        case accountNumber = "account_number"
+        case sequence = "sequence"
+        case region = "region"
+        case notes = "notes"
+        case settlementDate = "settlement_date"
+        case requiresReview = "requires_review"
+        case createdAt = "created_at"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "retry_count", "branch_code", "merchant_category_code", "currency", "account_number", "tags", "limit_amount", "parent_i_d", "external_i_d", "channel", "interest_rate", "effective_at", "is_primary", "posted_at", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "is_primary", "fee_amount", "channel", "interest_rate", "product_code", "currency", "account_number", "sequence", "region", "notes", "settlement_date", "requires_review", "created_at", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            customerID,
-            String(retryCount),
-            branchCode,
-            String(merchantCategoryCode),
-            currency.rawValue,
-            accountNumber,
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(limitAmount),
-            (parentID ?? ""),
-            externalID,
+            MoneyFormatter.format(amount),
+            (isPrimary ? "Y" : "N"),
+            MoneyFormatter.format(feeAmount),
             channel,
             String(interestRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (isPrimary ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            productCode,
+            currency.rawValue,
+            accountNumber,
+            String(sequence),
+            region,
+            notes.joined(separator: "|"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacyAuditTrailEntry \(id) [\(status.rawValue)] \(customerID) · \(String(retryCount)) · \(branchCode) · \(String(merchantCategoryCode))"
+        "LegacyAuditTrailEntry \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(feeAmount)) · \(channel) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacyAuditTrailEntry {
         LegacyAuditTrailEntry(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            retryCount: Int64(seed &* 12),
-            branchCode: "\(prefix)-2-\(seed)",
-            merchantCategoryCode: Int64(seed &* 14),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            accountNumber: "\(prefix)-5-\(seed)",
-            tags: ["6", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
-            channel: "\(prefix)-10-\(seed)",
-            interestRate: Double(seed % 111) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
             isPrimary: seed % 3 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 104)) : nil,
+            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-3-\(seed)",
+            interestRate: Double(seed % 104) / 100.0,
+            productCode: "\(prefix)-5-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            accountNumber: "\(prefix)-7-\(seed)",
+            sequence: Int64(seed &* 19),
+            region: "\(prefix)-9-\(seed)",
+            notes: ["10", "\(seed)"],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            requiresReview: seed % 2 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
+            limitAmount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
             status: LegacyAuditTrailEntryStatus.allCases[seed % LegacyAuditTrailEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyAuditTrailEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.productCode = Redaction.mask(productCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.region = Redaction.mask(region)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyAuditTrailEntryStatus) -> LegacyAuditTrailEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case feeAmount
+        case channel
+        case interestRate
+        case productCode
+        case accountNumber
+        case sequence
+        case region
+        case settlementDate
+        case createdAt
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [LegacyAuditTrailEntry], by key: SortKey, ascending: Bool = true) -> [LegacyAuditTrailEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyAuditTrailEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

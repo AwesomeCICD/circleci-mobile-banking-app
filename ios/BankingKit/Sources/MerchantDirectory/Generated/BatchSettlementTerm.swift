@@ -5,118 +5,308 @@ import BankingCore
 import Cards
 
 public enum BatchSettlementTermStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case inReview
-    case reversed
-    case archived
-    case queued
-    case active
     case approved
     case cancelled
+    case reversed
+    case failed
+    case draft
+    case settled
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .archived, .cancelled: return true
+        case .cancelled, .reversed, .failed, .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: BatchSettlementTerm.
-public struct BatchSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var reference: String
     public var isPrimary: Bool
-    public var settlementDate: Date
-    public var closedAt: Date?
-    public var isReconciled: Bool
+    public var region: String
     public var riskScore: Double
-    public var requiresReview: Bool
+    public var createdAt: Date
+    public var counterpartyIBAN: String
     public var merchantCategoryCode: Int64
-    public var exchangeRate: Double
+    public var retryCount: Int64
+    public var limitAmount: Money
+    public var requiresReview: Bool
+    public var approvedBy: String?
+    public var postedAt: Date?
     public var status: BatchSettlementTermStatus
 
-    public init(id: String, tags: [String], reference: String, isPrimary: Bool, settlementDate: Date, closedAt: Date?, isReconciled: Bool, riskScore: Double, requiresReview: Bool, merchantCategoryCode: Int64, exchangeRate: Double, status: BatchSettlementTermStatus) {
+    public init(id: String, isPrimary: Bool, region: String, riskScore: Double, createdAt: Date, counterpartyIBAN: String, merchantCategoryCode: Int64, retryCount: Int64, limitAmount: Money, requiresReview: Bool, approvedBy: String?, postedAt: Date?, status: BatchSettlementTermStatus) {
         self.id = id
-        self.tags = tags
-        self.reference = reference
         self.isPrimary = isPrimary
-        self.settlementDate = settlementDate
-        self.closedAt = closedAt
-        self.isReconciled = isReconciled
+        self.region = region
         self.riskScore = riskScore
-        self.requiresReview = requiresReview
+        self.createdAt = createdAt
+        self.counterpartyIBAN = counterpartyIBAN
         self.merchantCategoryCode = merchantCategoryCode
-        self.exchangeRate = exchangeRate
+        self.retryCount = retryCount
+        self.limitAmount = limitAmount
+        self.requiresReview = requiresReview
+        self.approvedBy = approvedBy
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case reference = "reference"
         case isPrimary = "is_primary"
-        case settlementDate = "settlement_date"
-        case closedAt = "closed_at"
-        case isReconciled = "is_reconciled"
+        case region = "region"
         case riskScore = "risk_score"
-        case requiresReview = "requires_review"
+        case createdAt = "created_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case merchantCategoryCode = "merchant_category_code"
-        case exchangeRate = "exchange_rate"
+        case retryCount = "retry_count"
+        case limitAmount = "limit_amount"
+        case requiresReview = "requires_review"
+        case approvedBy = "approved_by"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "reference", "is_primary", "settlement_date", "closed_at", "is_reconciled", "risk_score", "requires_review", "merchant_category_code", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "region", "risk_score", "created_at", "counterparty_i_b_a_n", "merchant_category_code", "retry_count", "limit_amount", "requires_review", "approved_by", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            reference,
             (isPrimary ? "Y" : "N"),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isReconciled ? "Y" : "N"),
+            region,
             String(riskScore),
-            (requiresReview ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            counterpartyIBAN,
             String(merchantCategoryCode),
-            String(exchangeRate),
+            String(retryCount),
+            MoneyFormatter.format(limitAmount),
+            (requiresReview ? "Y" : "N"),
+            (approvedBy ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchSettlementTerm \(id) [\(status.rawValue)] \(reference) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(merchantCategoryCode))"
+        "BatchSettlementTerm \(id) [\(status.rawValue)] \(region) · \(String(Int(createdAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchSettlementTerm {
         BatchSettlementTerm(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            reference: "\(prefix)-1-\(seed)",
-            isPrimary: seed % 4 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            isReconciled: seed % 4 == 0,
-            riskScore: Double(seed % 106) / 100.0,
-            requiresReview: seed % 3 == 0,
-            merchantCategoryCode: Int64(seed &* 19),
-            exchangeRate: Double(seed % 109) / 100.0,
+            isPrimary: seed % 2 == 0,
+            region: "\(prefix)-1-\(seed)",
+            riskScore: Double(seed % 102) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
+            merchantCategoryCode: Int64(seed &* 16),
+            retryCount: Int64(seed &* 17),
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            requiresReview: seed % 4 == 0,
+            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
             status: BatchSettlementTermStatus.allCases[seed % BatchSettlementTermStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchSettlementTerm) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchSettlementTerm {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BatchSettlementTerm {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BatchSettlementTerm {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BatchSettlementTerm {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BatchSettlementTerm {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BatchSettlementTerm {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchSettlementTerm {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BatchSettlementTerm {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BatchSettlementTerm {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchSettlementTerm {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> BatchSettlementTerm {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BatchSettlementTerm {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchSettlementTermStatus) -> BatchSettlementTerm {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case riskScore
+        case createdAt
+        case counterpartyIBAN
+        case merchantCategoryCode
+        case retryCount
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [BatchSettlementTerm], by key: SortKey, ascending: Bool = true) -> [BatchSettlementTerm] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchSettlementTerm]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

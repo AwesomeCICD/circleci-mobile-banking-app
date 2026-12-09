@@ -6,146 +6,296 @@ import Cards
 import Limits
 
 public enum BranchVelocityCheckStatus: String, Codable, CaseIterable, Sendable {
+    case rejected
     case failed
-    case approved
+    case settled
     case submitted
-    case archived
-    case queued
-    case reversed
+    case approved
+    case cancelled
+    case onHold
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .archived, .reversed: return true
+        case .rejected, .failed, .settled, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: BranchVelocityCheck.
-public struct BranchVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BranchVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var closedAt: Date?
-    public var counterpartyIBAN: String
-    public var isReconciled: Bool
-    public var availableBalance: Money
-    public var amount: Money
-    public var limitAmount: Money
-    public var currency: CurrencyCode
-    public var exchangeRate: Double
-    public var region: String
-    public var tags: [String]
-    public var merchantCategoryCode: Int64
+    public var settlementDate: Date
     public var sequence: Int64
-    public var createdAt: Date
-    public var isPrimary: Bool
+    public var customerID: String
+    public var limitAmount: Money
     public var externalID: String
+    public var counterpartyIBAN: String
+    public var currency: CurrencyCode
+    public var memo: String?
+    public var amount: Money
+    public var accountNumber: String
     public var status: BranchVelocityCheckStatus
 
-    public init(id: String, closedAt: Date?, counterpartyIBAN: String, isReconciled: Bool, availableBalance: Money, amount: Money, limitAmount: Money, currency: CurrencyCode, exchangeRate: Double, region: String, tags: [String], merchantCategoryCode: Int64, sequence: Int64, createdAt: Date, isPrimary: Bool, externalID: String, status: BranchVelocityCheckStatus) {
+    public init(id: String, settlementDate: Date, sequence: Int64, customerID: String, limitAmount: Money, externalID: String, counterpartyIBAN: String, currency: CurrencyCode, memo: String?, amount: Money, accountNumber: String, status: BranchVelocityCheckStatus) {
         self.id = id
-        self.closedAt = closedAt
-        self.counterpartyIBAN = counterpartyIBAN
-        self.isReconciled = isReconciled
-        self.availableBalance = availableBalance
-        self.amount = amount
-        self.limitAmount = limitAmount
-        self.currency = currency
-        self.exchangeRate = exchangeRate
-        self.region = region
-        self.tags = tags
-        self.merchantCategoryCode = merchantCategoryCode
+        self.settlementDate = settlementDate
         self.sequence = sequence
-        self.createdAt = createdAt
-        self.isPrimary = isPrimary
+        self.customerID = customerID
+        self.limitAmount = limitAmount
         self.externalID = externalID
+        self.counterpartyIBAN = counterpartyIBAN
+        self.currency = currency
+        self.memo = memo
+        self.amount = amount
+        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case closedAt = "closed_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case isReconciled = "is_reconciled"
-        case availableBalance = "available_balance"
-        case amount = "amount"
-        case limitAmount = "limit_amount"
-        case currency = "currency"
-        case exchangeRate = "exchange_rate"
-        case region = "region"
-        case tags = "tags"
-        case merchantCategoryCode = "merchant_category_code"
+        case settlementDate = "settlement_date"
         case sequence = "sequence"
-        case createdAt = "created_at"
-        case isPrimary = "is_primary"
+        case customerID = "customer_i_d"
+        case limitAmount = "limit_amount"
         case externalID = "external_i_d"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case currency = "currency"
+        case memo = "memo"
+        case amount = "amount"
+        case accountNumber = "account_number"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "counterparty_i_b_a_n", "is_reconciled", "available_balance", "amount", "limit_amount", "currency", "exchange_rate", "region", "tags", "merchant_category_code", "sequence", "created_at", "is_primary", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "sequence", "customer_i_d", "limit_amount", "external_i_d", "counterparty_i_b_a_n", "currency", "memo", "amount", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            counterpartyIBAN,
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(availableBalance),
-            MoneyFormatter.format(amount),
-            MoneyFormatter.format(limitAmount),
-            currency.rawValue,
-            String(exchangeRate),
-            region,
-            tags.joined(separator: "|"),
-            String(merchantCategoryCode),
+            String(Int(settlementDate.timeIntervalSince1970)),
             String(sequence),
-            String(Int(createdAt.timeIntervalSince1970)),
-            (isPrimary ? "Y" : "N"),
+            customerID,
+            MoneyFormatter.format(limitAmount),
             externalID,
+            counterpartyIBAN,
+            currency.rawValue,
+            (memo ?? ""),
+            MoneyFormatter.format(amount),
+            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BranchVelocityCheck \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(limitAmount))"
+        "BranchVelocityCheck \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(sequence)) · \(customerID) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "BRA") -> BranchVelocityCheck {
         BranchVelocityCheck(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            isReconciled: seed % 4 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            sequence: Int64(seed &* 12),
+            customerID: "\(prefix)-2-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-4-\(seed)",
+            counterpartyIBAN: "\(prefix)-5-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            exchangeRate: Double(seed % 107) / 100.0,
-            region: "\(prefix)-8-\(seed)",
-            tags: ["9", "\(seed)"],
-            merchantCategoryCode: Int64(seed &* 21),
-            sequence: Int64(seed &* 22),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            isPrimary: seed % 3 == 0,
-            externalID: "\(prefix)-14-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-9-\(seed)",
             status: BranchVelocityCheckStatus.allCases[seed % BranchVelocityCheckStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BranchVelocityCheck) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BranchVelocityCheck {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BranchVelocityCheck {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BranchVelocityCheck {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> BranchVelocityCheck {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BranchVelocityCheck {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BranchVelocityCheck {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BranchVelocityCheck {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> BranchVelocityCheck {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BranchVelocityCheck {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BranchVelocityCheck {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BranchVelocityCheck {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: BranchVelocityCheckStatus) -> BranchVelocityCheck {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case sequence
+        case customerID
+        case limitAmount
+        case externalID
+        case counterpartyIBAN
+        case amount
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [BranchVelocityCheck], by key: SortKey, ascending: Bool = true) -> [BranchVelocityCheck] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BranchVelocityCheck]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

@@ -4,132 +4,353 @@ import Foundation
 import BankingCore
 
 public enum PrivatePostingBatchStatus: String, Codable, CaseIterable, Sendable {
-    case settled
+    case queued
+    case submitted
     case pending
-    case onHold
+    case settled
+    case reversed
+    case archived
     case rejected
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .rejected: return true
+        case .settled, .reversed, .archived, .rejected, .failed: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: PrivatePostingBatch.
-public struct PrivatePostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivatePostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var effectiveAt: Date
-    public var createdAt: Date
-    public var memo: String?
-    public var sequence: Int64
-    public var retryCount: Int64
-    public var accountNumber: String
-    public var customerID: String
     public var isPrimary: Bool
+    public var feeAmount: Money
+    public var amount: Money
+    public var counterpartyIBAN: String
     public var parentID: String?
+    public var memo: String?
+    public var tags: [String]
+    public var createdAt: Date
+    public var productCode: String
+    public var riskScore: Double
     public var externalID: String
-    public var region: String
-    public var settlementDate: Date
+    public var limitAmount: Money
+    public var sequence: Int64
     public var status: PrivatePostingBatchStatus
 
-    public init(id: String, amount: Money, effectiveAt: Date, createdAt: Date, memo: String?, sequence: Int64, retryCount: Int64, accountNumber: String, customerID: String, isPrimary: Bool, parentID: String?, externalID: String, region: String, settlementDate: Date, status: PrivatePostingBatchStatus) {
+    public init(id: String, isPrimary: Bool, feeAmount: Money, amount: Money, counterpartyIBAN: String, parentID: String?, memo: String?, tags: [String], createdAt: Date, productCode: String, riskScore: Double, externalID: String, limitAmount: Money, sequence: Int64, status: PrivatePostingBatchStatus) {
         self.id = id
-        self.amount = amount
-        self.effectiveAt = effectiveAt
-        self.createdAt = createdAt
-        self.memo = memo
-        self.sequence = sequence
-        self.retryCount = retryCount
-        self.accountNumber = accountNumber
-        self.customerID = customerID
         self.isPrimary = isPrimary
+        self.feeAmount = feeAmount
+        self.amount = amount
+        self.counterpartyIBAN = counterpartyIBAN
         self.parentID = parentID
+        self.memo = memo
+        self.tags = tags
+        self.createdAt = createdAt
+        self.productCode = productCode
+        self.riskScore = riskScore
         self.externalID = externalID
-        self.region = region
-        self.settlementDate = settlementDate
+        self.limitAmount = limitAmount
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case effectiveAt = "effective_at"
-        case createdAt = "created_at"
-        case memo = "memo"
-        case sequence = "sequence"
-        case retryCount = "retry_count"
-        case accountNumber = "account_number"
-        case customerID = "customer_i_d"
         case isPrimary = "is_primary"
+        case feeAmount = "fee_amount"
+        case amount = "amount"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case parentID = "parent_i_d"
+        case memo = "memo"
+        case tags = "tags"
+        case createdAt = "created_at"
+        case productCode = "product_code"
+        case riskScore = "risk_score"
         case externalID = "external_i_d"
-        case region = "region"
-        case settlementDate = "settlement_date"
+        case limitAmount = "limit_amount"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "effective_at", "created_at", "memo", "sequence", "retry_count", "account_number", "customer_i_d", "is_primary", "parent_i_d", "external_i_d", "region", "settlement_date", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "fee_amount", "amount", "counterparty_i_b_a_n", "parent_i_d", "memo", "tags", "created_at", "product_code", "risk_score", "external_i_d", "limit_amount", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(Int(createdAt.timeIntervalSince1970)),
-            (memo ?? ""),
-            String(sequence),
-            String(retryCount),
-            accountNumber,
-            customerID,
             (isPrimary ? "Y" : "N"),
+            MoneyFormatter.format(feeAmount),
+            MoneyFormatter.format(amount),
+            counterpartyIBAN,
             (parentID ?? ""),
+            (memo ?? ""),
+            tags.joined(separator: "|"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            productCode,
+            String(riskScore),
             externalID,
-            region,
-            String(Int(settlementDate.timeIntervalSince1970)),
+            MoneyFormatter.format(limitAmount),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivatePostingBatch \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(sequence))"
+        "PrivatePostingBatch \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(amount)) · \(counterpartyIBAN) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivatePostingBatch {
         PrivatePostingBatch(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            sequence: Int64(seed &* 15),
-            retryCount: Int64(seed &* 16),
-            accountNumber: "\(prefix)-6-\(seed)",
-            customerID: "\(prefix)-7-\(seed)",
-            isPrimary: seed % 4 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            isPrimary: seed % 2 == 0,
+            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            tags: ["6", "\(seed)"],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            productCode: "\(prefix)-8-\(seed)",
+            riskScore: Double(seed % 109) / 100.0,
             externalID: "\(prefix)-10-\(seed)",
-            region: "\(prefix)-11-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            limitAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 23),
             status: PrivatePostingBatchStatus.allCases[seed % PrivatePostingBatchStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivatePostingBatch) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivatePostingBatch {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivatePostingBatch {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PrivatePostingBatch {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> PrivatePostingBatch {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PrivatePostingBatch {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PrivatePostingBatch {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PrivatePostingBatch {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> PrivatePostingBatch {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PrivatePostingBatch {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PrivatePostingBatch {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PrivatePostingBatch {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PrivatePostingBatch {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PrivatePostingBatch {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PrivatePostingBatch {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivatePostingBatchStatus) -> PrivatePostingBatch {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case amount
+        case counterpartyIBAN
+        case createdAt
+        case productCode
+        case riskScore
+        case externalID
+        case limitAmount
+        case sequence
+    }
+
+    public static func sorted(_ records: [PrivatePostingBatch], by key: SortKey, ascending: Bool = true) -> [PrivatePostingBatch] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivatePostingBatch]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

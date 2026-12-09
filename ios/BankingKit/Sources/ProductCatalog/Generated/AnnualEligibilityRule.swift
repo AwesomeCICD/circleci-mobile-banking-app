@@ -5,134 +5,268 @@ import BankingCore
 import Fees
 
 public enum AnnualEligibilityRuleStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case reversed
     case active
+    case expired
+    case approved
+    case onHold
+    case archived
     case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed: return true
+        case .expired, .archived: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: AnnualEligibilityRule.
-public struct AnnualEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var postedAt: Date?
-    public var limitAmount: Money
-    public var sequence: Int64
-    public var externalID: String
-    public var requiresReview: Bool
-    public var tags: [String]
-    public var parentID: String?
-    public var memo: String?
-    public var feeAmount: Money
     public var reference: String
-    public var productCode: String
-    public var branchCode: String
+    public var tags: [String]
+    public var counterpartyIBAN: String
+    public var postedAt: Date?
+    public var feeAmount: Money
+    public var interestRate: Double
     public var isPrimary: Bool
+    public var settlementDate: Date
+    public var channel: String
     public var status: AnnualEligibilityRuleStatus
 
-    public init(id: String, postedAt: Date?, limitAmount: Money, sequence: Int64, externalID: String, requiresReview: Bool, tags: [String], parentID: String?, memo: String?, feeAmount: Money, reference: String, productCode: String, branchCode: String, isPrimary: Bool, status: AnnualEligibilityRuleStatus) {
+    public init(id: String, reference: String, tags: [String], counterpartyIBAN: String, postedAt: Date?, feeAmount: Money, interestRate: Double, isPrimary: Bool, settlementDate: Date, channel: String, status: AnnualEligibilityRuleStatus) {
         self.id = id
-        self.postedAt = postedAt
-        self.limitAmount = limitAmount
-        self.sequence = sequence
-        self.externalID = externalID
-        self.requiresReview = requiresReview
-        self.tags = tags
-        self.parentID = parentID
-        self.memo = memo
-        self.feeAmount = feeAmount
         self.reference = reference
-        self.productCode = productCode
-        self.branchCode = branchCode
+        self.tags = tags
+        self.counterpartyIBAN = counterpartyIBAN
+        self.postedAt = postedAt
+        self.feeAmount = feeAmount
+        self.interestRate = interestRate
         self.isPrimary = isPrimary
+        self.settlementDate = settlementDate
+        self.channel = channel
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case postedAt = "posted_at"
-        case limitAmount = "limit_amount"
-        case sequence = "sequence"
-        case externalID = "external_i_d"
-        case requiresReview = "requires_review"
-        case tags = "tags"
-        case parentID = "parent_i_d"
-        case memo = "memo"
-        case feeAmount = "fee_amount"
         case reference = "reference"
-        case productCode = "product_code"
-        case branchCode = "branch_code"
+        case tags = "tags"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case postedAt = "posted_at"
+        case feeAmount = "fee_amount"
+        case interestRate = "interest_rate"
         case isPrimary = "is_primary"
+        case settlementDate = "settlement_date"
+        case channel = "channel"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "posted_at", "limit_amount", "sequence", "external_i_d", "requires_review", "tags", "parent_i_d", "memo", "fee_amount", "reference", "product_code", "branch_code", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "reference", "tags", "counterparty_i_b_a_n", "posted_at", "fee_amount", "interest_rate", "is_primary", "settlement_date", "channel", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(limitAmount),
-            String(sequence),
-            externalID,
-            (requiresReview ? "Y" : "N"),
-            tags.joined(separator: "|"),
-            (parentID ?? ""),
-            (memo ?? ""),
-            MoneyFormatter.format(feeAmount),
             reference,
-            productCode,
-            branchCode,
+            tags.joined(separator: "|"),
+            counterpartyIBAN,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(feeAmount),
+            String(interestRate),
             (isPrimary ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            channel,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualEligibilityRule \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(sequence)) · \(externalID) · \(MoneyFormatter.format(feeAmount))"
+        "AnnualEligibilityRule \(id) [\(status.rawValue)] \(reference) · \(counterpartyIBAN) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualEligibilityRule {
         AnnualEligibilityRule(
             id: "\(prefix)-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 13),
-            externalID: "\(prefix)-3-\(seed)",
-            requiresReview: seed % 3 == 0,
-            tags: ["5", "\(seed)"],
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-9-\(seed)",
-            productCode: "\(prefix)-10-\(seed)",
-            branchCode: "\(prefix)-11-\(seed)",
+            reference: "\(prefix)-0-\(seed)",
+            tags: ["1", "\(seed)"],
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            interestRate: Double(seed % 105) / 100.0,
             isPrimary: seed % 2 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            channel: "\(prefix)-8-\(seed)",
             status: AnnualEligibilityRuleStatus.allCases[seed % AnnualEligibilityRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualEligibilityRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualEligibilityRule {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.tags = Redaction.mask(tags)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withReference(_ value: String) -> AnnualEligibilityRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> AnnualEligibilityRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> AnnualEligibilityRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> AnnualEligibilityRule {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> AnnualEligibilityRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> AnnualEligibilityRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> AnnualEligibilityRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> AnnualEligibilityRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> AnnualEligibilityRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualEligibilityRuleStatus) -> AnnualEligibilityRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case counterpartyIBAN
+        case feeAmount
+        case interestRate
+        case settlementDate
+        case channel
+    }
+
+    public static func sorted(_ records: [AnnualEligibilityRule], by key: SortKey, ascending: Bool = true) -> [AnnualEligibilityRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualEligibilityRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

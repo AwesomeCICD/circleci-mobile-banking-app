@@ -4,69 +4,59 @@ import Foundation
 import BankingCore
 
 public enum CrossBorderSegmentAssignmentStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case inReview
+    case failed
+    case queued
     case onHold
-    case archived
-    case reversed
-    case cancelled
-    case expired
+    case rejected
+    case inReview
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived, .reversed, .cancelled, .expired: return true
+        case .failed, .rejected, .settled: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: CrossBorderSegmentAssignment.
-public struct CrossBorderSegmentAssignment: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderSegmentAssignment: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var createdAt: Date
-    public var sequence: Int64
-    public var exchangeRate: Double
-    public var region: String
-    public var notes: [String]
-    public var customerID: String
-    public var merchantCategoryCode: Int64
-    public var reference: String
-    public var memo: String?
-    public var requiresReview: Bool
+    public var parentID: String?
+    public var settlementDate: Date
+    public var interestRate: Double
+    public var channel: String
+    public var feeAmount: Money
+    public var approvedBy: String?
+    public var currency: CurrencyCode
+    public var postedAt: Date?
     public var effectiveAt: Date
     public var status: CrossBorderSegmentAssignmentStatus
 
-    public init(id: String, retryCount: Int64, createdAt: Date, sequence: Int64, exchangeRate: Double, region: String, notes: [String], customerID: String, merchantCategoryCode: Int64, reference: String, memo: String?, requiresReview: Bool, effectiveAt: Date, status: CrossBorderSegmentAssignmentStatus) {
+    public init(id: String, parentID: String?, settlementDate: Date, interestRate: Double, channel: String, feeAmount: Money, approvedBy: String?, currency: CurrencyCode, postedAt: Date?, effectiveAt: Date, status: CrossBorderSegmentAssignmentStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.createdAt = createdAt
-        self.sequence = sequence
-        self.exchangeRate = exchangeRate
-        self.region = region
-        self.notes = notes
-        self.customerID = customerID
-        self.merchantCategoryCode = merchantCategoryCode
-        self.reference = reference
-        self.memo = memo
-        self.requiresReview = requiresReview
+        self.parentID = parentID
+        self.settlementDate = settlementDate
+        self.interestRate = interestRate
+        self.channel = channel
+        self.feeAmount = feeAmount
+        self.approvedBy = approvedBy
+        self.currency = currency
+        self.postedAt = postedAt
         self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case createdAt = "created_at"
-        case sequence = "sequence"
-        case exchangeRate = "exchange_rate"
-        case region = "region"
-        case notes = "notes"
-        case customerID = "customer_i_d"
-        case merchantCategoryCode = "merchant_category_code"
-        case reference = "reference"
-        case memo = "memo"
-        case requiresReview = "requires_review"
+        case parentID = "parent_i_d"
+        case settlementDate = "settlement_date"
+        case interestRate = "interest_rate"
+        case channel = "channel"
+        case feeAmount = "fee_amount"
+        case approvedBy = "approved_by"
+        case currency = "currency"
+        case postedAt = "posted_at"
         case effectiveAt = "effective_at"
         case status = "status"
     }
@@ -74,60 +64,203 @@ public struct CrossBorderSegmentAssignment: Codable, Hashable, Sendable, Identif
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "created_at", "sequence", "exchange_rate", "region", "notes", "customer_i_d", "merchant_category_code", "reference", "memo", "requires_review", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "settlement_date", "interest_rate", "channel", "fee_amount", "approved_by", "currency", "posted_at", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(sequence),
-            String(exchangeRate),
-            region,
-            notes.joined(separator: "|"),
-            customerID,
-            String(merchantCategoryCode),
-            reference,
-            (memo ?? ""),
-            (requiresReview ? "Y" : "N"),
+            (parentID ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(interestRate),
+            channel,
+            MoneyFormatter.format(feeAmount),
+            (approvedBy ?? ""),
+            currency.rawValue,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderSegmentAssignment \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(sequence)) · \(region)"
+        "CrossBorderSegmentAssignment \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(channel) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderSegmentAssignment {
         CrossBorderSegmentAssignment(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            sequence: Int64(seed &* 13),
-            exchangeRate: Double(seed % 103) / 100.0,
-            region: "\(prefix)-4-\(seed)",
-            notes: ["5", "\(seed)"],
-            customerID: "\(prefix)-6-\(seed)",
-            merchantCategoryCode: Int64(seed &* 18),
-            reference: "\(prefix)-8-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            requiresReview: seed % 3 == 0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            interestRate: Double(seed % 102) / 100.0,
+            channel: "\(prefix)-3-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             status: CrossBorderSegmentAssignmentStatus.allCases[seed % CrossBorderSegmentAssignmentStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderSegmentAssignment) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderSegmentAssignment {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.channel = Redaction.mask(channel)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CrossBorderSegmentAssignment {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CrossBorderSegmentAssignment {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CrossBorderSegmentAssignment {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> CrossBorderSegmentAssignment {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> CrossBorderSegmentAssignment {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CrossBorderSegmentAssignment {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CrossBorderSegmentAssignment {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CrossBorderSegmentAssignment {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CrossBorderSegmentAssignment {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderSegmentAssignmentStatus) -> CrossBorderSegmentAssignment {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case interestRate
+        case channel
+        case feeAmount
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [CrossBorderSegmentAssignment], by key: SortKey, ascending: Bool = true) -> [CrossBorderSegmentAssignment] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderSegmentAssignment]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

@@ -5,119 +5,271 @@ import BankingCore
 import Payments
 
 public enum BatchReferralCreditStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case reversed
-    case draft
     case active
+    case settled
     case cancelled
-    case failed
+    case reversed
+    case submitted
     case archived
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .cancelled, .failed, .archived: return true
+        case .settled, .cancelled, .reversed, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: BatchReferralCredit.
-public struct BatchReferralCredit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchReferralCredit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
-    public var memo: String?
-    public var customerID: String
+    public var notes: [String]
+    public var riskScore: Double
+    public var settlementDate: Date
+    public var currency: CurrencyCode
+    public var interestRate: Double
     public var requiresReview: Bool
-    public var parentID: String?
-    public var externalID: String
-    public var isPrimary: Bool
-    public var branchCode: String
+    public var amount: Money
+    public var memo: String?
     public var availableBalance: Money
-    public var accountNumber: String
     public var status: BatchReferralCreditStatus
 
-    public init(id: String, channel: String, memo: String?, customerID: String, requiresReview: Bool, parentID: String?, externalID: String, isPrimary: Bool, branchCode: String, availableBalance: Money, accountNumber: String, status: BatchReferralCreditStatus) {
+    public init(id: String, notes: [String], riskScore: Double, settlementDate: Date, currency: CurrencyCode, interestRate: Double, requiresReview: Bool, amount: Money, memo: String?, availableBalance: Money, status: BatchReferralCreditStatus) {
         self.id = id
-        self.channel = channel
-        self.memo = memo
-        self.customerID = customerID
+        self.notes = notes
+        self.riskScore = riskScore
+        self.settlementDate = settlementDate
+        self.currency = currency
+        self.interestRate = interestRate
         self.requiresReview = requiresReview
-        self.parentID = parentID
-        self.externalID = externalID
-        self.isPrimary = isPrimary
-        self.branchCode = branchCode
+        self.amount = amount
+        self.memo = memo
         self.availableBalance = availableBalance
-        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
-        case memo = "memo"
-        case customerID = "customer_i_d"
+        case notes = "notes"
+        case riskScore = "risk_score"
+        case settlementDate = "settlement_date"
+        case currency = "currency"
+        case interestRate = "interest_rate"
         case requiresReview = "requires_review"
-        case parentID = "parent_i_d"
-        case externalID = "external_i_d"
-        case isPrimary = "is_primary"
-        case branchCode = "branch_code"
+        case amount = "amount"
+        case memo = "memo"
         case availableBalance = "available_balance"
-        case accountNumber = "account_number"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "memo", "customer_i_d", "requires_review", "parent_i_d", "external_i_d", "is_primary", "branch_code", "available_balance", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "risk_score", "settlement_date", "currency", "interest_rate", "requires_review", "amount", "memo", "available_balance", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
-            (memo ?? ""),
-            customerID,
+            notes.joined(separator: "|"),
+            String(riskScore),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            currency.rawValue,
+            String(interestRate),
             (requiresReview ? "Y" : "N"),
-            (parentID ?? ""),
-            externalID,
-            (isPrimary ? "Y" : "N"),
-            branchCode,
+            MoneyFormatter.format(amount),
+            (memo ?? ""),
             MoneyFormatter.format(availableBalance),
-            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchReferralCredit \(id) [\(status.rawValue)] \(channel) · \(customerID) · \(externalID) · \(branchCode)"
+        "BatchReferralCredit \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchReferralCredit {
         BatchReferralCredit(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            customerID: "\(prefix)-2-\(seed)",
-            requiresReview: seed % 2 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            externalID: "\(prefix)-5-\(seed)",
-            isPrimary: seed % 2 == 0,
-            branchCode: "\(prefix)-7-\(seed)",
+            notes: ["0", "\(seed)"],
+            riskScore: Double(seed % 101) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            interestRate: Double(seed % 104) / 100.0,
+            requiresReview: seed % 4 == 0,
+            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
             availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            accountNumber: "\(prefix)-9-\(seed)",
             status: BatchReferralCreditStatus.allCases[seed % BatchReferralCreditStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchReferralCredit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchReferralCredit {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BatchReferralCredit {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BatchReferralCredit {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchReferralCredit {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> BatchReferralCredit {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> BatchReferralCredit {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchReferralCredit {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BatchReferralCredit {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BatchReferralCredit {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> BatchReferralCredit {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchReferralCreditStatus) -> BatchReferralCredit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case settlementDate
+        case interestRate
+        case amount
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [BatchReferralCredit], by key: SortKey, ascending: Bool = true) -> [BatchReferralCredit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchReferralCredit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

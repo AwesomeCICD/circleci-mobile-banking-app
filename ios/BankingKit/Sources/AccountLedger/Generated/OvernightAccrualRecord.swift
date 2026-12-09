@@ -4,133 +4,342 @@ import Foundation
 import BankingCore
 
 public enum OvernightAccrualRecordStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case settled
-    case expired
-    case active
-    case pending
-    case rejected
     case cancelled
     case queued
+    case rejected
+    case archived
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .expired, .rejected, .cancelled: return true
+        case .cancelled, .rejected, .archived, .reversed: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: OvernightAccrualRecord.
-public struct OvernightAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var riskScore: Double
-    public var limitAmount: Money
-    public var approvedBy: String?
-    public var merchantCategoryCode: Int64
-    public var channel: String
-    public var currency: CurrencyCode
-    public var branchCode: String
-    public var memo: String?
-    public var parentID: String?
-    public var retryCount: Int64
+    public var isReconciled: Bool
+    public var sequence: Int64
     public var productCode: String
+    public var channel: String
+    public var settlementDate: Date
+    public var requiresReview: Bool
+    public var notes: [String]
+    public var availableBalance: Money
+    public var approvedBy: String?
+    public var exchangeRate: Double
+    public var branchCode: String
+    public var customerID: String
+    public var accountNumber: String
     public var status: OvernightAccrualRecordStatus
 
-    public init(id: String, exchangeRate: Double, riskScore: Double, limitAmount: Money, approvedBy: String?, merchantCategoryCode: Int64, channel: String, currency: CurrencyCode, branchCode: String, memo: String?, parentID: String?, retryCount: Int64, productCode: String, status: OvernightAccrualRecordStatus) {
+    public init(id: String, isReconciled: Bool, sequence: Int64, productCode: String, channel: String, settlementDate: Date, requiresReview: Bool, notes: [String], availableBalance: Money, approvedBy: String?, exchangeRate: Double, branchCode: String, customerID: String, accountNumber: String, status: OvernightAccrualRecordStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.riskScore = riskScore
-        self.limitAmount = limitAmount
-        self.approvedBy = approvedBy
-        self.merchantCategoryCode = merchantCategoryCode
-        self.channel = channel
-        self.currency = currency
-        self.branchCode = branchCode
-        self.memo = memo
-        self.parentID = parentID
-        self.retryCount = retryCount
+        self.isReconciled = isReconciled
+        self.sequence = sequence
         self.productCode = productCode
+        self.channel = channel
+        self.settlementDate = settlementDate
+        self.requiresReview = requiresReview
+        self.notes = notes
+        self.availableBalance = availableBalance
+        self.approvedBy = approvedBy
+        self.exchangeRate = exchangeRate
+        self.branchCode = branchCode
+        self.customerID = customerID
+        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case riskScore = "risk_score"
-        case limitAmount = "limit_amount"
-        case approvedBy = "approved_by"
-        case merchantCategoryCode = "merchant_category_code"
-        case channel = "channel"
-        case currency = "currency"
-        case branchCode = "branch_code"
-        case memo = "memo"
-        case parentID = "parent_i_d"
-        case retryCount = "retry_count"
+        case isReconciled = "is_reconciled"
+        case sequence = "sequence"
         case productCode = "product_code"
+        case channel = "channel"
+        case settlementDate = "settlement_date"
+        case requiresReview = "requires_review"
+        case notes = "notes"
+        case availableBalance = "available_balance"
+        case approvedBy = "approved_by"
+        case exchangeRate = "exchange_rate"
+        case branchCode = "branch_code"
+        case customerID = "customer_i_d"
+        case accountNumber = "account_number"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "risk_score", "limit_amount", "approved_by", "merchant_category_code", "channel", "currency", "branch_code", "memo", "parent_i_d", "retry_count", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "sequence", "product_code", "channel", "settlement_date", "requires_review", "notes", "available_balance", "approved_by", "exchange_rate", "branch_code", "customer_i_d", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            String(riskScore),
-            MoneyFormatter.format(limitAmount),
-            (approvedBy ?? ""),
-            String(merchantCategoryCode),
-            channel,
-            currency.rawValue,
-            branchCode,
-            (memo ?? ""),
-            (parentID ?? ""),
-            String(retryCount),
+            (isReconciled ? "Y" : "N"),
+            String(sequence),
             productCode,
+            channel,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
+            notes.joined(separator: "|"),
+            MoneyFormatter.format(availableBalance),
+            (approvedBy ?? ""),
+            String(exchangeRate),
+            branchCode,
+            customerID,
+            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightAccrualRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(merchantCategoryCode)) · \(channel) · \(branchCode)"
+        "OvernightAccrualRecord \(id) [\(status.rawValue)] \(String(sequence)) · \(productCode) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightAccrualRecord {
         OvernightAccrualRecord(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            riskScore: Double(seed % 101) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            merchantCategoryCode: Int64(seed &* 15),
-            channel: "\(prefix)-5-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            branchCode: "\(prefix)-7-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            retryCount: Int64(seed &* 21),
-            productCode: "\(prefix)-11-\(seed)",
+            isReconciled: seed % 2 == 0,
+            sequence: Int64(seed &* 12),
+            productCode: "\(prefix)-2-\(seed)",
+            channel: "\(prefix)-3-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            requiresReview: seed % 4 == 0,
+            notes: ["6", "\(seed)"],
+            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            exchangeRate: Double(seed % 109) / 100.0,
+            branchCode: "\(prefix)-10-\(seed)",
+            customerID: "\(prefix)-11-\(seed)",
+            accountNumber: "\(prefix)-12-\(seed)",
             status: OvernightAccrualRecordStatus.allCases[seed % OvernightAccrualRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightAccrualRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightAccrualRecord {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.channel = Redaction.mask(channel)
+        copy.notes = Redaction.mask(notes)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightAccrualRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> OvernightAccrualRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> OvernightAccrualRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> OvernightAccrualRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> OvernightAccrualRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> OvernightAccrualRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> OvernightAccrualRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> OvernightAccrualRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> OvernightAccrualRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> OvernightAccrualRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> OvernightAccrualRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> OvernightAccrualRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> OvernightAccrualRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightAccrualRecordStatus) -> OvernightAccrualRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case productCode
+        case channel
+        case settlementDate
+        case availableBalance
+        case exchangeRate
+        case branchCode
+        case customerID
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [OvernightAccrualRecord], by key: SortKey, ascending: Bool = true) -> [OvernightAccrualRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightAccrualRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

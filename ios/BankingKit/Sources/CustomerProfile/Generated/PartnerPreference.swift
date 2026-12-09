@@ -4,54 +4,50 @@ import Foundation
 import BankingCore
 
 public enum PartnerPreferenceStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case pending
     case queued
-    case approved
-    case settled
     case onHold
-    case submitted
+    case rejected
+    case reversed
     case active
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .settled: return true
+        case .rejected, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: PartnerPreference.
-public struct PartnerPreference: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PartnerPreference: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var reference: String
-    public var customerID: String
-    public var settlementDate: Date
-    public var merchantCategoryCode: Int64
-    public var externalID: String
-    public var sequence: Int64
-    public var availableBalance: Money
-    public var postedAt: Date?
+    public var channel: String
     public var approvedBy: String?
-    public var createdAt: Date
-    public var effectiveAt: Date
+    public var customerID: String
+    public var merchantCategoryCode: Int64
+    public var counterpartyIBAN: String
+    public var sequence: Int64
+    public var settlementDate: Date
+    public var interestRate: Double
+    public var closedAt: Date?
+    public var limitAmount: Money
     public var isPrimary: Bool
     public var retryCount: Int64
     public var status: PartnerPreferenceStatus
 
-    public init(id: String, reference: String, customerID: String, settlementDate: Date, merchantCategoryCode: Int64, externalID: String, sequence: Int64, availableBalance: Money, postedAt: Date?, approvedBy: String?, createdAt: Date, effectiveAt: Date, isPrimary: Bool, retryCount: Int64, status: PartnerPreferenceStatus) {
+    public init(id: String, channel: String, approvedBy: String?, customerID: String, merchantCategoryCode: Int64, counterpartyIBAN: String, sequence: Int64, settlementDate: Date, interestRate: Double, closedAt: Date?, limitAmount: Money, isPrimary: Bool, retryCount: Int64, status: PartnerPreferenceStatus) {
         self.id = id
-        self.reference = reference
-        self.customerID = customerID
-        self.settlementDate = settlementDate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.externalID = externalID
-        self.sequence = sequence
-        self.availableBalance = availableBalance
-        self.postedAt = postedAt
+        self.channel = channel
         self.approvedBy = approvedBy
-        self.createdAt = createdAt
-        self.effectiveAt = effectiveAt
+        self.customerID = customerID
+        self.merchantCategoryCode = merchantCategoryCode
+        self.counterpartyIBAN = counterpartyIBAN
+        self.sequence = sequence
+        self.settlementDate = settlementDate
+        self.interestRate = interestRate
+        self.closedAt = closedAt
+        self.limitAmount = limitAmount
         self.isPrimary = isPrimary
         self.retryCount = retryCount
         self.status = status
@@ -59,17 +55,16 @@ public struct PartnerPreference: Codable, Hashable, Sendable, Identifiable, Vali
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case reference = "reference"
-        case customerID = "customer_i_d"
-        case settlementDate = "settlement_date"
-        case merchantCategoryCode = "merchant_category_code"
-        case externalID = "external_i_d"
-        case sequence = "sequence"
-        case availableBalance = "available_balance"
-        case postedAt = "posted_at"
+        case channel = "channel"
         case approvedBy = "approved_by"
-        case createdAt = "created_at"
-        case effectiveAt = "effective_at"
+        case customerID = "customer_i_d"
+        case merchantCategoryCode = "merchant_category_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case sequence = "sequence"
+        case settlementDate = "settlement_date"
+        case interestRate = "interest_rate"
+        case closedAt = "closed_at"
+        case limitAmount = "limit_amount"
         case isPrimary = "is_primary"
         case retryCount = "retry_count"
         case status = "status"
@@ -78,34 +73,34 @@ public struct PartnerPreference: Codable, Hashable, Sendable, Identifiable, Vali
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "customer_i_d", "settlement_date", "merchant_category_code", "external_i_d", "sequence", "available_balance", "posted_at", "approved_by", "created_at", "effective_at", "is_primary", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "approved_by", "customer_i_d", "merchant_category_code", "counterparty_i_b_a_n", "sequence", "settlement_date", "interest_rate", "closed_at", "limit_amount", "is_primary", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            reference,
-            customerID,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(merchantCategoryCode),
-            externalID,
-            String(sequence),
-            MoneyFormatter.format(availableBalance),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            channel,
             (approvedBy ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            customerID,
+            String(merchantCategoryCode),
+            counterpartyIBAN,
+            String(sequence),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(interestRate),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(limitAmount),
             (isPrimary ? "Y" : "N"),
             String(retryCount),
             status.rawValue,
@@ -113,27 +108,230 @@ public struct PartnerPreference: Codable, Hashable, Sendable, Identifiable, Vali
     }
 
     public var displaySummary: String {
-        "PartnerPreference \(id) [\(status.rawValue)] \(reference) · \(customerID) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(merchantCategoryCode))"
+        "PartnerPreference \(id) [\(status.rawValue)] \(channel) · \(customerID) · \(String(merchantCategoryCode)) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "PAR") -> PartnerPreference {
         PartnerPreference(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            customerID: "\(prefix)-1-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            channel: "\(prefix)-0-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            customerID: "\(prefix)-2-\(seed)",
             merchantCategoryCode: Int64(seed &* 14),
-            externalID: "\(prefix)-4-\(seed)",
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
             sequence: Int64(seed &* 16),
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            isPrimary: seed % 4 == 0,
-            retryCount: Int64(seed &* 23),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            interestRate: Double(seed % 107) / 100.0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            isPrimary: seed % 3 == 0,
+            retryCount: Int64(seed &* 22),
             status: PartnerPreferenceStatus.allCases[seed % PartnerPreferenceStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PartnerPreference) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PartnerPreference {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.customerID = Redaction.mask(customerID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PartnerPreference {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PartnerPreference {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PartnerPreference {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PartnerPreference {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PartnerPreference {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PartnerPreference {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PartnerPreference {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PartnerPreference {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PartnerPreference {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PartnerPreference {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PartnerPreference {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PartnerPreference {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: PartnerPreferenceStatus) -> PartnerPreference {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case customerID
+        case merchantCategoryCode
+        case counterpartyIBAN
+        case sequence
+        case settlementDate
+        case interestRate
+        case limitAmount
+        case retryCount
+    }
+
+    public static func sorted(_ records: [PartnerPreference], by key: SortKey, ascending: Bool = true) -> [PartnerPreference] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PartnerPreference]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

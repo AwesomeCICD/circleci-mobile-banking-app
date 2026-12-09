@@ -5,66 +5,66 @@ import BankingCore
 import Fees
 
 public enum EscrowSavingsTierStatus: String, Codable, CaseIterable, Sendable {
-    case approved
+    case inReview
     case rejected
-    case expired
+    case settled
     case archived
+    case cancelled
+    case active
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .expired, .archived: return true
+        case .rejected, .settled, .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: EscrowSavingsTier.
-public struct EscrowSavingsTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowSavingsTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var approvedBy: String?
-    public var notes: [String]
-    public var amount: Money
-    public var postedAt: Date?
-    public var retryCount: Int64
-    public var branchCode: String
-    public var region: String
-    public var counterpartyIBAN: String
-    public var currency: CurrencyCode
-    public var channel: String
     public var reference: String
+    public var customerID: String
+    public var retryCount: Int64
+    public var sequence: Int64
+    public var closedAt: Date?
+    public var merchantCategoryCode: Int64
+    public var branchCode: String
+    public var productCode: String
+    public var settlementDate: Date
+    public var externalID: String
     public var isReconciled: Bool
     public var status: EscrowSavingsTierStatus
 
-    public init(id: String, approvedBy: String?, notes: [String], amount: Money, postedAt: Date?, retryCount: Int64, branchCode: String, region: String, counterpartyIBAN: String, currency: CurrencyCode, channel: String, reference: String, isReconciled: Bool, status: EscrowSavingsTierStatus) {
+    public init(id: String, reference: String, customerID: String, retryCount: Int64, sequence: Int64, closedAt: Date?, merchantCategoryCode: Int64, branchCode: String, productCode: String, settlementDate: Date, externalID: String, isReconciled: Bool, status: EscrowSavingsTierStatus) {
         self.id = id
-        self.approvedBy = approvedBy
-        self.notes = notes
-        self.amount = amount
-        self.postedAt = postedAt
-        self.retryCount = retryCount
-        self.branchCode = branchCode
-        self.region = region
-        self.counterpartyIBAN = counterpartyIBAN
-        self.currency = currency
-        self.channel = channel
         self.reference = reference
+        self.customerID = customerID
+        self.retryCount = retryCount
+        self.sequence = sequence
+        self.closedAt = closedAt
+        self.merchantCategoryCode = merchantCategoryCode
+        self.branchCode = branchCode
+        self.productCode = productCode
+        self.settlementDate = settlementDate
+        self.externalID = externalID
         self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case approvedBy = "approved_by"
-        case notes = "notes"
-        case amount = "amount"
-        case postedAt = "posted_at"
-        case retryCount = "retry_count"
-        case branchCode = "branch_code"
-        case region = "region"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case currency = "currency"
-        case channel = "channel"
         case reference = "reference"
+        case customerID = "customer_i_d"
+        case retryCount = "retry_count"
+        case sequence = "sequence"
+        case closedAt = "closed_at"
+        case merchantCategoryCode = "merchant_category_code"
+        case branchCode = "branch_code"
+        case productCode = "product_code"
+        case settlementDate = "settlement_date"
+        case externalID = "external_i_d"
         case isReconciled = "is_reconciled"
         case status = "status"
     }
@@ -72,61 +72,246 @@ public struct EscrowSavingsTier: Codable, Hashable, Sendable, Identifiable, Vali
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "approved_by", "notes", "amount", "posted_at", "retry_count", "branch_code", "region", "counterparty_i_b_a_n", "currency", "channel", "reference", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "reference", "customer_i_d", "retry_count", "sequence", "closed_at", "merchant_category_code", "branch_code", "product_code", "settlement_date", "external_i_d", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (approvedBy ?? ""),
-            notes.joined(separator: "|"),
-            MoneyFormatter.format(amount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(retryCount),
-            branchCode,
-            region,
-            counterpartyIBAN,
-            currency.rawValue,
-            channel,
             reference,
+            customerID,
+            String(retryCount),
+            String(sequence),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(merchantCategoryCode),
+            branchCode,
+            productCode,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            externalID,
             (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowSavingsTier \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(retryCount)) · \(branchCode) · \(region)"
+        "EscrowSavingsTier \(id) [\(status.rawValue)] \(reference) · \(customerID) · \(String(retryCount)) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowSavingsTier {
         EscrowSavingsTier(
             id: "\(prefix)-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            notes: ["1", "\(seed)"],
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            retryCount: Int64(seed &* 15),
-            branchCode: "\(prefix)-5-\(seed)",
-            region: "\(prefix)-6-\(seed)",
-            counterpartyIBAN: "\(prefix)-7-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            channel: "\(prefix)-9-\(seed)",
-            reference: "\(prefix)-10-\(seed)",
-            isReconciled: seed % 4 == 0,
+            reference: "\(prefix)-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            retryCount: Int64(seed &* 13),
+            sequence: Int64(seed &* 14),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            merchantCategoryCode: Int64(seed &* 16),
+            branchCode: "\(prefix)-6-\(seed)",
+            productCode: "\(prefix)-7-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            externalID: "\(prefix)-9-\(seed)",
+            isReconciled: seed % 3 == 0,
             status: EscrowSavingsTierStatus.allCases[seed % EscrowSavingsTierStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowSavingsTier) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowSavingsTier {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withReference(_ value: String) -> EscrowSavingsTier {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> EscrowSavingsTier {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> EscrowSavingsTier {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> EscrowSavingsTier {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> EscrowSavingsTier {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> EscrowSavingsTier {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> EscrowSavingsTier {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> EscrowSavingsTier {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> EscrowSavingsTier {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> EscrowSavingsTier {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> EscrowSavingsTier {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowSavingsTierStatus) -> EscrowSavingsTier {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case customerID
+        case retryCount
+        case sequence
+        case merchantCategoryCode
+        case branchCode
+        case productCode
+        case settlementDate
+        case externalID
+    }
+
+    public static func sorted(_ records: [EscrowSavingsTier], by key: SortKey, ascending: Bool = true) -> [EscrowSavingsTier] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowSavingsTier]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

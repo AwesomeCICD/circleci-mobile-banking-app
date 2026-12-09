@@ -5,129 +5,348 @@ import BankingCore
 import Cards
 
 public enum RegionalCategoryOverrideStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case reversed
-    case rejected
-    case inReview
+    case failed
+    case queued
+    case expired
     case active
+    case pending
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .reversed, .rejected: return true
+        case .failed, .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: RegionalCategoryOverride.
-public struct RegionalCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var accountNumber: String
     public var branchCode: String
-    public var interestRate: Double
-    public var sequence: Int64
-    public var feeAmount: Money
-    public var memo: String?
-    public var createdAt: Date
-    public var reference: String
-    public var merchantCategoryCode: Int64
-    public var approvedBy: String?
-    public var riskScore: Double
     public var effectiveAt: Date
-    public var tags: [String]
+    public var memo: String?
+    public var feeAmount: Money
+    public var isPrimary: Bool
+    public var customerID: String
+    public var counterpartyIBAN: String
+    public var amount: Money
+    public var closedAt: Date?
+    public var exchangeRate: Double
+    public var interestRate: Double
+    public var createdAt: Date
     public var status: RegionalCategoryOverrideStatus
 
-    public init(id: String, branchCode: String, interestRate: Double, sequence: Int64, feeAmount: Money, memo: String?, createdAt: Date, reference: String, merchantCategoryCode: Int64, approvedBy: String?, riskScore: Double, effectiveAt: Date, tags: [String], status: RegionalCategoryOverrideStatus) {
+    public init(id: String, accountNumber: String, branchCode: String, effectiveAt: Date, memo: String?, feeAmount: Money, isPrimary: Bool, customerID: String, counterpartyIBAN: String, amount: Money, closedAt: Date?, exchangeRate: Double, interestRate: Double, createdAt: Date, status: RegionalCategoryOverrideStatus) {
         self.id = id
+        self.accountNumber = accountNumber
         self.branchCode = branchCode
-        self.interestRate = interestRate
-        self.sequence = sequence
-        self.feeAmount = feeAmount
-        self.memo = memo
-        self.createdAt = createdAt
-        self.reference = reference
-        self.merchantCategoryCode = merchantCategoryCode
-        self.approvedBy = approvedBy
-        self.riskScore = riskScore
         self.effectiveAt = effectiveAt
-        self.tags = tags
+        self.memo = memo
+        self.feeAmount = feeAmount
+        self.isPrimary = isPrimary
+        self.customerID = customerID
+        self.counterpartyIBAN = counterpartyIBAN
+        self.amount = amount
+        self.closedAt = closedAt
+        self.exchangeRate = exchangeRate
+        self.interestRate = interestRate
+        self.createdAt = createdAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case accountNumber = "account_number"
         case branchCode = "branch_code"
-        case interestRate = "interest_rate"
-        case sequence = "sequence"
-        case feeAmount = "fee_amount"
-        case memo = "memo"
-        case createdAt = "created_at"
-        case reference = "reference"
-        case merchantCategoryCode = "merchant_category_code"
-        case approvedBy = "approved_by"
-        case riskScore = "risk_score"
         case effectiveAt = "effective_at"
-        case tags = "tags"
+        case memo = "memo"
+        case feeAmount = "fee_amount"
+        case isPrimary = "is_primary"
+        case customerID = "customer_i_d"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case amount = "amount"
+        case closedAt = "closed_at"
+        case exchangeRate = "exchange_rate"
+        case interestRate = "interest_rate"
+        case createdAt = "created_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "interest_rate", "sequence", "fee_amount", "memo", "created_at", "reference", "merchant_category_code", "approved_by", "risk_score", "effective_at", "tags", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "branch_code", "effective_at", "memo", "fee_amount", "is_primary", "customer_i_d", "counterparty_i_b_a_n", "amount", "closed_at", "exchange_rate", "interest_rate", "created_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            accountNumber,
             branchCode,
-            String(interestRate),
-            String(sequence),
-            MoneyFormatter.format(feeAmount),
-            (memo ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
-            reference,
-            String(merchantCategoryCode),
-            (approvedBy ?? ""),
-            String(riskScore),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
+            (memo ?? ""),
+            MoneyFormatter.format(feeAmount),
+            (isPrimary ? "Y" : "N"),
+            customerID,
+            counterpartyIBAN,
+            MoneyFormatter.format(amount),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
+            String(interestRate),
+            String(Int(createdAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalCategoryOverride \(id) [\(status.rawValue)] \(branchCode) · \(String(sequence)) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "RegionalCategoryOverride \(id) [\(status.rawValue)] \(accountNumber) · \(branchCode) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalCategoryOverride {
         RegionalCategoryOverride(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            interestRate: Double(seed % 101) / 100.0,
-            sequence: Int64(seed &* 13),
-            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            reference: "\(prefix)-6-\(seed)",
-            merchantCategoryCode: Int64(seed &* 18),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            riskScore: Double(seed % 109) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            tags: ["11", "\(seed)"],
+            accountNumber: "\(prefix)-0-\(seed)",
+            branchCode: "\(prefix)-1-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            isPrimary: seed % 4 == 0,
+            customerID: "\(prefix)-6-\(seed)",
+            counterpartyIBAN: "\(prefix)-7-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
+            exchangeRate: Double(seed % 110) / 100.0,
+            interestRate: Double(seed % 111) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
             status: RegionalCategoryOverrideStatus.allCases[seed % RegionalCategoryOverrideStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalCategoryOverride) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalCategoryOverride {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.customerID = Redaction.mask(customerID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RegionalCategoryOverride {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RegionalCategoryOverride {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RegionalCategoryOverride {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RegionalCategoryOverride {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RegionalCategoryOverride {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RegionalCategoryOverride {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RegionalCategoryOverride {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RegionalCategoryOverride {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RegionalCategoryOverride {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RegionalCategoryOverride {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RegionalCategoryOverride {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RegionalCategoryOverride {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RegionalCategoryOverride {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalCategoryOverrideStatus) -> RegionalCategoryOverride {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case branchCode
+        case effectiveAt
+        case feeAmount
+        case customerID
+        case counterpartyIBAN
+        case amount
+        case exchangeRate
+        case interestRate
+        case createdAt
+    }
+
+    public static func sorted(_ records: [RegionalCategoryOverride], by key: SortKey, ascending: Bool = true) -> [RegionalCategoryOverride] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalCategoryOverride]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

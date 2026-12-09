@@ -5,132 +5,375 @@ import BankingCore
 import Payments
 
 public enum JointCashbackRuleStatus: String, Codable, CaseIterable, Sendable {
-    case approved
+    case cancelled
+    case submitted
     case settled
-    case reversed
+    case archived
+    case rejected
     case pending
+    case expired
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed: return true
+        case .cancelled, .settled, .archived, .rejected, .expired: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: JointCashbackRule.
-public struct JointCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var settlementDate: Date
-    public var feeAmount: Money
     public var counterpartyIBAN: String
-    public var region: String
-    public var postedAt: Date?
-    public var branchCode: String
+    public var tags: [String]
     public var reference: String
-    public var isReconciled: Bool
+    public var currency: CurrencyCode
+    public var settlementDate: Date
     public var requiresReview: Bool
-    public var exchangeRate: Double
+    public var limitAmount: Money
+    public var feeAmount: Money
     public var channel: String
-    public var parentID: String?
+    public var merchantCategoryCode: Int64
+    public var externalID: String
+    public var memo: String?
     public var effectiveAt: Date
+    public var approvedBy: String?
+    public var notes: [String]
     public var status: JointCashbackRuleStatus
 
-    public init(id: String, settlementDate: Date, feeAmount: Money, counterpartyIBAN: String, region: String, postedAt: Date?, branchCode: String, reference: String, isReconciled: Bool, requiresReview: Bool, exchangeRate: Double, channel: String, parentID: String?, effectiveAt: Date, status: JointCashbackRuleStatus) {
+    public init(id: String, counterpartyIBAN: String, tags: [String], reference: String, currency: CurrencyCode, settlementDate: Date, requiresReview: Bool, limitAmount: Money, feeAmount: Money, channel: String, merchantCategoryCode: Int64, externalID: String, memo: String?, effectiveAt: Date, approvedBy: String?, notes: [String], status: JointCashbackRuleStatus) {
         self.id = id
-        self.settlementDate = settlementDate
-        self.feeAmount = feeAmount
         self.counterpartyIBAN = counterpartyIBAN
-        self.region = region
-        self.postedAt = postedAt
-        self.branchCode = branchCode
+        self.tags = tags
         self.reference = reference
-        self.isReconciled = isReconciled
+        self.currency = currency
+        self.settlementDate = settlementDate
         self.requiresReview = requiresReview
-        self.exchangeRate = exchangeRate
+        self.limitAmount = limitAmount
+        self.feeAmount = feeAmount
         self.channel = channel
-        self.parentID = parentID
+        self.merchantCategoryCode = merchantCategoryCode
+        self.externalID = externalID
+        self.memo = memo
         self.effectiveAt = effectiveAt
+        self.approvedBy = approvedBy
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case settlementDate = "settlement_date"
-        case feeAmount = "fee_amount"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case region = "region"
-        case postedAt = "posted_at"
-        case branchCode = "branch_code"
+        case tags = "tags"
         case reference = "reference"
-        case isReconciled = "is_reconciled"
+        case currency = "currency"
+        case settlementDate = "settlement_date"
         case requiresReview = "requires_review"
-        case exchangeRate = "exchange_rate"
+        case limitAmount = "limit_amount"
+        case feeAmount = "fee_amount"
         case channel = "channel"
-        case parentID = "parent_i_d"
+        case merchantCategoryCode = "merchant_category_code"
+        case externalID = "external_i_d"
+        case memo = "memo"
         case effectiveAt = "effective_at"
+        case approvedBy = "approved_by"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "fee_amount", "counterparty_i_b_a_n", "region", "posted_at", "branch_code", "reference", "is_reconciled", "requires_review", "exchange_rate", "channel", "parent_i_d", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "tags", "reference", "currency", "settlement_date", "requires_review", "limit_amount", "fee_amount", "channel", "merchant_category_code", "external_i_d", "memo", "effective_at", "approved_by", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(feeAmount),
             counterpartyIBAN,
-            region,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            branchCode,
+            tags.joined(separator: "|"),
             reference,
-            (isReconciled ? "Y" : "N"),
+            currency.rawValue,
+            String(Int(settlementDate.timeIntervalSince1970)),
             (requiresReview ? "Y" : "N"),
-            String(exchangeRate),
+            MoneyFormatter.format(limitAmount),
+            MoneyFormatter.format(feeAmount),
             channel,
-            (parentID ?? ""),
+            String(merchantCategoryCode),
+            externalID,
+            (memo ?? ""),
             String(Int(effectiveAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointCashbackRule \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(counterpartyIBAN) · \(region)"
+        "JointCashbackRule \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(reference) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointCashbackRule {
         JointCashbackRule(
             id: "\(prefix)-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            region: "\(prefix)-3-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            branchCode: "\(prefix)-5-\(seed)",
-            reference: "\(prefix)-6-\(seed)",
-            isReconciled: seed % 3 == 0,
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            tags: ["1", "\(seed)"],
+            reference: "\(prefix)-2-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
             requiresReview: seed % 4 == 0,
-            exchangeRate: Double(seed % 109) / 100.0,
-            channel: "\(prefix)-10-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-8-\(seed)",
+            merchantCategoryCode: Int64(seed &* 20),
+            externalID: "\(prefix)-10-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
             effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            approvedBy: seed % 3 == 0 ? nil : "note-13-\(seed)",
+            notes: ["14", "\(seed)"],
             status: JointCashbackRuleStatus.allCases[seed % JointCashbackRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointCashbackRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointCashbackRule {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> JointCashbackRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> JointCashbackRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> JointCashbackRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> JointCashbackRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> JointCashbackRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> JointCashbackRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> JointCashbackRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> JointCashbackRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> JointCashbackRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointCashbackRule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> JointCashbackRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> JointCashbackRule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> JointCashbackRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> JointCashbackRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> JointCashbackRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointCashbackRuleStatus) -> JointCashbackRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case reference
+        case settlementDate
+        case limitAmount
+        case feeAmount
+        case channel
+        case merchantCategoryCode
+        case externalID
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [JointCashbackRule], by key: SortKey, ascending: Bool = true) -> [JointCashbackRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointCashbackRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

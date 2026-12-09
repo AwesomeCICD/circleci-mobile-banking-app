@@ -6,123 +6,311 @@ import IBAN
 import AccountLedger
 
 public enum BatchConsentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case expired
-    case inReview
-    case reversed
-    case active
-    case submitted
     case onHold
+    case reversed
+    case settled
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed: return true
+        case .reversed, .settled, .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: BatchConsentRecord.
-public struct BatchConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var settlementDate: Date
-    public var exchangeRate: Double
-    public var riskScore: Double
-    public var availableBalance: Money
+    public var retryCount: Int64
     public var effectiveAt: Date
-    public var interestRate: Double
+    public var feeAmount: Money
+    public var reference: String
     public var postedAt: Date?
+    public var region: String
+    public var merchantCategoryCode: Int64
+    public var amount: Money
+    public var isPrimary: Bool
+    public var riskScore: Double
     public var requiresReview: Bool
-    public var isReconciled: Bool
-    public var productCode: String
-    public var channel: String
     public var status: BatchConsentRecordStatus
 
-    public init(id: String, settlementDate: Date, exchangeRate: Double, riskScore: Double, availableBalance: Money, effectiveAt: Date, interestRate: Double, postedAt: Date?, requiresReview: Bool, isReconciled: Bool, productCode: String, channel: String, status: BatchConsentRecordStatus) {
+    public init(id: String, retryCount: Int64, effectiveAt: Date, feeAmount: Money, reference: String, postedAt: Date?, region: String, merchantCategoryCode: Int64, amount: Money, isPrimary: Bool, riskScore: Double, requiresReview: Bool, status: BatchConsentRecordStatus) {
         self.id = id
-        self.settlementDate = settlementDate
-        self.exchangeRate = exchangeRate
-        self.riskScore = riskScore
-        self.availableBalance = availableBalance
+        self.retryCount = retryCount
         self.effectiveAt = effectiveAt
-        self.interestRate = interestRate
+        self.feeAmount = feeAmount
+        self.reference = reference
         self.postedAt = postedAt
+        self.region = region
+        self.merchantCategoryCode = merchantCategoryCode
+        self.amount = amount
+        self.isPrimary = isPrimary
+        self.riskScore = riskScore
         self.requiresReview = requiresReview
-        self.isReconciled = isReconciled
-        self.productCode = productCode
-        self.channel = channel
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case settlementDate = "settlement_date"
-        case exchangeRate = "exchange_rate"
-        case riskScore = "risk_score"
-        case availableBalance = "available_balance"
+        case retryCount = "retry_count"
         case effectiveAt = "effective_at"
-        case interestRate = "interest_rate"
+        case feeAmount = "fee_amount"
+        case reference = "reference"
         case postedAt = "posted_at"
+        case region = "region"
+        case merchantCategoryCode = "merchant_category_code"
+        case amount = "amount"
+        case isPrimary = "is_primary"
+        case riskScore = "risk_score"
         case requiresReview = "requires_review"
-        case isReconciled = "is_reconciled"
-        case productCode = "product_code"
-        case channel = "channel"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "exchange_rate", "risk_score", "available_balance", "effective_at", "interest_rate", "posted_at", "requires_review", "is_reconciled", "product_code", "channel", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "effective_at", "fee_amount", "reference", "posted_at", "region", "merchant_category_code", "amount", "is_primary", "risk_score", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(exchangeRate),
-            String(riskScore),
-            MoneyFormatter.format(availableBalance),
+            String(retryCount),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            String(interestRate),
+            MoneyFormatter.format(feeAmount),
+            reference,
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            region,
+            String(merchantCategoryCode),
+            MoneyFormatter.format(amount),
+            (isPrimary ? "Y" : "N"),
+            String(riskScore),
             (requiresReview ? "Y" : "N"),
-            (isReconciled ? "Y" : "N"),
-            productCode,
-            channel,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchConsentRecord \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(productCode)"
+        "BatchConsentRecord \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchConsentRecord {
         BatchConsentRecord(
             id: "\(prefix)-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            exchangeRate: Double(seed % 101) / 100.0,
-            riskScore: Double(seed % 102) / 100.0,
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            interestRate: Double(seed % 105) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            retryCount: Int64(seed &* 11),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-3-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            region: "\(prefix)-5-\(seed)",
+            merchantCategoryCode: Int64(seed &* 17),
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            isPrimary: seed % 4 == 0,
+            riskScore: Double(seed % 109) / 100.0,
             requiresReview: seed % 3 == 0,
-            isReconciled: seed % 4 == 0,
-            productCode: "\(prefix)-9-\(seed)",
-            channel: "\(prefix)-10-\(seed)",
             status: BatchConsentRecordStatus.allCases[seed % BatchConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchConsentRecord {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BatchConsentRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchConsentRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BatchConsentRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> BatchConsentRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BatchConsentRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BatchConsentRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchConsentRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BatchConsentRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BatchConsentRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BatchConsentRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchConsentRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchConsentRecordStatus) -> BatchConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case effectiveAt
+        case feeAmount
+        case reference
+        case region
+        case merchantCategoryCode
+        case amount
+        case riskScore
+    }
+
+    public static func sorted(_ records: [BatchConsentRecord], by key: SortKey, ascending: Bool = true) -> [BatchConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [BatchConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

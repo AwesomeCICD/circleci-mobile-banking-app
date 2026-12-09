@@ -4,117 +4,313 @@ import Foundation
 import BankingCore
 
 public enum ScheduledReversalStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case archived
-    case approved
     case submitted
-    case failed
     case draft
+    case archived
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived, .failed: return true
+        case .archived, .reversed: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: ScheduledReversal.
-public struct ScheduledReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var merchantCategoryCode: Int64
     public var channel: String
-    public var memo: String?
-    public var notes: [String]
+    public var closedAt: Date?
+    public var isReconciled: Bool
+    public var createdAt: Date
+    public var branchCode: String
+    public var reference: String
+    public var counterpartyIBAN: String
     public var postedAt: Date?
-    public var settlementDate: Date
-    public var retryCount: Int64
-    public var limitAmount: Money
-    public var requiresReview: Bool
+    public var tags: [String]
+    public var memo: String?
+    public var productCode: String
+    public var feeAmount: Money
     public var status: ScheduledReversalStatus
 
-    public init(id: String, isPrimary: Bool, merchantCategoryCode: Int64, channel: String, memo: String?, notes: [String], postedAt: Date?, settlementDate: Date, retryCount: Int64, limitAmount: Money, requiresReview: Bool, status: ScheduledReversalStatus) {
+    public init(id: String, channel: String, closedAt: Date?, isReconciled: Bool, createdAt: Date, branchCode: String, reference: String, counterpartyIBAN: String, postedAt: Date?, tags: [String], memo: String?, productCode: String, feeAmount: Money, status: ScheduledReversalStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.merchantCategoryCode = merchantCategoryCode
         self.channel = channel
-        self.memo = memo
-        self.notes = notes
+        self.closedAt = closedAt
+        self.isReconciled = isReconciled
+        self.createdAt = createdAt
+        self.branchCode = branchCode
+        self.reference = reference
+        self.counterpartyIBAN = counterpartyIBAN
         self.postedAt = postedAt
-        self.settlementDate = settlementDate
-        self.retryCount = retryCount
-        self.limitAmount = limitAmount
-        self.requiresReview = requiresReview
+        self.tags = tags
+        self.memo = memo
+        self.productCode = productCode
+        self.feeAmount = feeAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case merchantCategoryCode = "merchant_category_code"
         case channel = "channel"
-        case memo = "memo"
-        case notes = "notes"
+        case closedAt = "closed_at"
+        case isReconciled = "is_reconciled"
+        case createdAt = "created_at"
+        case branchCode = "branch_code"
+        case reference = "reference"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case postedAt = "posted_at"
-        case settlementDate = "settlement_date"
-        case retryCount = "retry_count"
-        case limitAmount = "limit_amount"
-        case requiresReview = "requires_review"
+        case tags = "tags"
+        case memo = "memo"
+        case productCode = "product_code"
+        case feeAmount = "fee_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "merchant_category_code", "channel", "memo", "notes", "posted_at", "settlement_date", "retry_count", "limit_amount", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "closed_at", "is_reconciled", "created_at", "branch_code", "reference", "counterparty_i_b_a_n", "posted_at", "tags", "memo", "product_code", "fee_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            String(merchantCategoryCode),
             channel,
-            (memo ?? ""),
-            notes.joined(separator: "|"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (isReconciled ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            branchCode,
+            reference,
+            counterpartyIBAN,
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(retryCount),
-            MoneyFormatter.format(limitAmount),
-            (requiresReview ? "Y" : "N"),
+            tags.joined(separator: "|"),
+            (memo ?? ""),
+            productCode,
+            MoneyFormatter.format(feeAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledReversal \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(retryCount))"
+        "ScheduledReversal \(id) [\(status.rawValue)] \(channel) · \(String(Int(createdAt.timeIntervalSince1970))) · \(branchCode) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledReversal {
         ScheduledReversal(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            merchantCategoryCode: Int64(seed &* 12),
-            channel: "\(prefix)-2-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            notes: ["4", "\(seed)"],
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            retryCount: Int64(seed &* 18),
-            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            requiresReview: seed % 2 == 0,
+            channel: "\(prefix)-0-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            isReconciled: seed % 4 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            branchCode: "\(prefix)-4-\(seed)",
+            reference: "\(prefix)-5-\(seed)",
+            counterpartyIBAN: "\(prefix)-6-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            tags: ["8", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            productCode: "\(prefix)-10-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
             status: ScheduledReversalStatus.allCases[seed % ScheduledReversalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledReversal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledReversal {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.reference = Redaction.mask(reference)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> ScheduledReversal {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ScheduledReversal {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ScheduledReversal {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ScheduledReversal {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> ScheduledReversal {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> ScheduledReversal {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledReversal {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> ScheduledReversal {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> ScheduledReversal {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ScheduledReversal {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> ScheduledReversal {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> ScheduledReversal {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledReversalStatus) -> ScheduledReversal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case createdAt
+        case branchCode
+        case reference
+        case counterpartyIBAN
+        case productCode
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [ScheduledReversal], by key: SortKey, ascending: Bool = true) -> [ScheduledReversal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledReversal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

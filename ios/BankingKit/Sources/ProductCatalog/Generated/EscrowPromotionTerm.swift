@@ -5,70 +5,57 @@ import BankingCore
 import Fees
 
 public enum EscrowPromotionTermStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case onHold
-    case queued
+    case active
     case archived
+    case reversed
     case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled: return true
+        case .archived, .reversed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: EscrowPromotionTerm.
-public struct EscrowPromotionTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowPromotionTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var channel: String
-    public var customerID: String
-    public var isReconciled: Bool
     public var productCode: String
-    public var retryCount: Int64
-    public var requiresReview: Bool
-    public var branchCode: String
+    public var externalID: String
+    public var customerID: String
+    public var channel: String
     public var riskScore: Double
-    public var settlementDate: Date
-    public var availableBalance: Money
-    public var memo: String?
+    public var currency: CurrencyCode
+    public var requiresReview: Bool
+    public var region: String
     public var sequence: Int64
     public var status: EscrowPromotionTermStatus
 
-    public init(id: String, isPrimary: Bool, channel: String, customerID: String, isReconciled: Bool, productCode: String, retryCount: Int64, requiresReview: Bool, branchCode: String, riskScore: Double, settlementDate: Date, availableBalance: Money, memo: String?, sequence: Int64, status: EscrowPromotionTermStatus) {
+    public init(id: String, productCode: String, externalID: String, customerID: String, channel: String, riskScore: Double, currency: CurrencyCode, requiresReview: Bool, region: String, sequence: Int64, status: EscrowPromotionTermStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.channel = channel
-        self.customerID = customerID
-        self.isReconciled = isReconciled
         self.productCode = productCode
-        self.retryCount = retryCount
-        self.requiresReview = requiresReview
-        self.branchCode = branchCode
+        self.externalID = externalID
+        self.customerID = customerID
+        self.channel = channel
         self.riskScore = riskScore
-        self.settlementDate = settlementDate
-        self.availableBalance = availableBalance
-        self.memo = memo
+        self.currency = currency
+        self.requiresReview = requiresReview
+        self.region = region
         self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case channel = "channel"
-        case customerID = "customer_i_d"
-        case isReconciled = "is_reconciled"
         case productCode = "product_code"
-        case retryCount = "retry_count"
-        case requiresReview = "requires_review"
-        case branchCode = "branch_code"
+        case externalID = "external_i_d"
+        case customerID = "customer_i_d"
+        case channel = "channel"
         case riskScore = "risk_score"
-        case settlementDate = "settlement_date"
-        case availableBalance = "available_balance"
-        case memo = "memo"
+        case currency = "currency"
+        case requiresReview = "requires_review"
+        case region = "region"
         case sequence = "sequence"
         case status = "status"
     }
@@ -76,62 +63,212 @@ public struct EscrowPromotionTerm: Codable, Hashable, Sendable, Identifiable, Va
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "channel", "customer_i_d", "is_reconciled", "product_code", "retry_count", "requires_review", "branch_code", "risk_score", "settlement_date", "available_balance", "memo", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "product_code", "external_i_d", "customer_i_d", "channel", "risk_score", "currency", "requires_review", "region", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            channel,
-            customerID,
-            (isReconciled ? "Y" : "N"),
             productCode,
-            String(retryCount),
-            (requiresReview ? "Y" : "N"),
-            branchCode,
+            externalID,
+            customerID,
+            channel,
             String(riskScore),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
-            (memo ?? ""),
+            currency.rawValue,
+            (requiresReview ? "Y" : "N"),
+            region,
             String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowPromotionTerm \(id) [\(status.rawValue)] \(channel) · \(customerID) · \(productCode) · \(String(retryCount))"
+        "EscrowPromotionTerm \(id) [\(status.rawValue)] \(productCode) · \(externalID) · \(customerID) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowPromotionTerm {
         EscrowPromotionTerm(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            channel: "\(prefix)-1-\(seed)",
+            productCode: "\(prefix)-0-\(seed)",
+            externalID: "\(prefix)-1-\(seed)",
             customerID: "\(prefix)-2-\(seed)",
-            isReconciled: seed % 2 == 0,
-            productCode: "\(prefix)-4-\(seed)",
-            retryCount: Int64(seed &* 16),
+            channel: "\(prefix)-3-\(seed)",
+            riskScore: Double(seed % 104) / 100.0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
             requiresReview: seed % 2 == 0,
-            branchCode: "\(prefix)-7-\(seed)",
-            riskScore: Double(seed % 108) / 100.0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            sequence: Int64(seed &* 23),
+            region: "\(prefix)-7-\(seed)",
+            sequence: Int64(seed &* 19),
             status: EscrowPromotionTermStatus.allCases[seed % EscrowPromotionTermStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowPromotionTerm) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowPromotionTerm {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> EscrowPromotionTerm {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> EscrowPromotionTerm {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> EscrowPromotionTerm {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> EscrowPromotionTerm {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> EscrowPromotionTerm {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> EscrowPromotionTerm {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> EscrowPromotionTerm {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> EscrowPromotionTerm {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> EscrowPromotionTerm {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowPromotionTermStatus) -> EscrowPromotionTerm {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case externalID
+        case customerID
+        case channel
+        case riskScore
+        case region
+        case sequence
+    }
+
+    public static func sorted(_ records: [EscrowPromotionTerm], by key: SortKey, ascending: Bool = true) -> [EscrowPromotionTerm] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowPromotionTerm]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

@@ -5,145 +5,317 @@ import BankingCore
 import Cards
 
 public enum DomesticOnboardingStepStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case active
-    case failed
-    case settled
+    case queued
+    case submitted
+    case expired
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed, .settled: return true
+        case .expired, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: DomesticOnboardingStep.
-public struct DomesticOnboardingStep: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticOnboardingStep: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var riskScore: Double
-    public var approvedBy: String?
-    public var feeAmount: Money
-    public var channel: String
-    public var counterpartyIBAN: String
-    public var availableBalance: Money
-    public var amount: Money
+    public var settlementDate: Date
     public var region: String
     public var merchantCategoryCode: Int64
-    public var reference: String
-    public var exchangeRate: Double
+    public var approvedBy: String?
+    public var limitAmount: Money
+    public var effectiveAt: Date
+    public var closedAt: Date?
     public var createdAt: Date
-    public var requiresReview: Bool
-    public var isPrimary: Bool
+    public var productCode: String
+    public var counterpartyIBAN: String
+    public var memo: String?
+    public var postedAt: Date?
     public var status: DomesticOnboardingStepStatus
 
-    public init(id: String, externalID: String, riskScore: Double, approvedBy: String?, feeAmount: Money, channel: String, counterpartyIBAN: String, availableBalance: Money, amount: Money, region: String, merchantCategoryCode: Int64, reference: String, exchangeRate: Double, createdAt: Date, requiresReview: Bool, isPrimary: Bool, status: DomesticOnboardingStepStatus) {
+    public init(id: String, settlementDate: Date, region: String, merchantCategoryCode: Int64, approvedBy: String?, limitAmount: Money, effectiveAt: Date, closedAt: Date?, createdAt: Date, productCode: String, counterpartyIBAN: String, memo: String?, postedAt: Date?, status: DomesticOnboardingStepStatus) {
         self.id = id
-        self.externalID = externalID
-        self.riskScore = riskScore
-        self.approvedBy = approvedBy
-        self.feeAmount = feeAmount
-        self.channel = channel
-        self.counterpartyIBAN = counterpartyIBAN
-        self.availableBalance = availableBalance
-        self.amount = amount
+        self.settlementDate = settlementDate
         self.region = region
         self.merchantCategoryCode = merchantCategoryCode
-        self.reference = reference
-        self.exchangeRate = exchangeRate
+        self.approvedBy = approvedBy
+        self.limitAmount = limitAmount
+        self.effectiveAt = effectiveAt
+        self.closedAt = closedAt
         self.createdAt = createdAt
-        self.requiresReview = requiresReview
-        self.isPrimary = isPrimary
+        self.productCode = productCode
+        self.counterpartyIBAN = counterpartyIBAN
+        self.memo = memo
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case riskScore = "risk_score"
-        case approvedBy = "approved_by"
-        case feeAmount = "fee_amount"
-        case channel = "channel"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case availableBalance = "available_balance"
-        case amount = "amount"
+        case settlementDate = "settlement_date"
         case region = "region"
         case merchantCategoryCode = "merchant_category_code"
-        case reference = "reference"
-        case exchangeRate = "exchange_rate"
+        case approvedBy = "approved_by"
+        case limitAmount = "limit_amount"
+        case effectiveAt = "effective_at"
+        case closedAt = "closed_at"
         case createdAt = "created_at"
-        case requiresReview = "requires_review"
-        case isPrimary = "is_primary"
+        case productCode = "product_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case memo = "memo"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "risk_score", "approved_by", "fee_amount", "channel", "counterparty_i_b_a_n", "available_balance", "amount", "region", "merchant_category_code", "reference", "exchange_rate", "created_at", "requires_review", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "region", "merchant_category_code", "approved_by", "limit_amount", "effective_at", "closed_at", "created_at", "product_code", "counterparty_i_b_a_n", "memo", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            String(riskScore),
-            (approvedBy ?? ""),
-            MoneyFormatter.format(feeAmount),
-            channel,
-            counterpartyIBAN,
-            MoneyFormatter.format(availableBalance),
-            MoneyFormatter.format(amount),
+            String(Int(settlementDate.timeIntervalSince1970)),
             region,
             String(merchantCategoryCode),
-            reference,
-            String(exchangeRate),
+            (approvedBy ?? ""),
+            MoneyFormatter.format(limitAmount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(Int(createdAt.timeIntervalSince1970)),
-            (requiresReview ? "Y" : "N"),
-            (isPrimary ? "Y" : "N"),
+            productCode,
+            counterpartyIBAN,
+            (memo ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticOnboardingStep \(id) [\(status.rawValue)] \(externalID) · \(MoneyFormatter.format(feeAmount)) · \(channel) · \(counterpartyIBAN)"
+        "DomesticOnboardingStep \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(region) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticOnboardingStep {
         DomesticOnboardingStep(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            riskScore: Double(seed % 101) / 100.0,
-            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-4-\(seed)",
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            region: "\(prefix)-8-\(seed)",
-            merchantCategoryCode: Int64(seed &* 20),
-            reference: "\(prefix)-10-\(seed)",
-            exchangeRate: Double(seed % 111) / 100.0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            requiresReview: seed % 3 == 0,
-            isPrimary: seed % 4 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            region: "\(prefix)-1-\(seed)",
+            merchantCategoryCode: Int64(seed &* 13),
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            productCode: "\(prefix)-8-\(seed)",
+            counterpartyIBAN: "\(prefix)-9-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
             status: DomesticOnboardingStepStatus.allCases[seed % DomesticOnboardingStepStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticOnboardingStep) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticOnboardingStep {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.productCode = Redaction.mask(productCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DomesticOnboardingStep {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DomesticOnboardingStep {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DomesticOnboardingStep {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DomesticOnboardingStep {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DomesticOnboardingStep {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DomesticOnboardingStep {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DomesticOnboardingStep {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DomesticOnboardingStep {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DomesticOnboardingStep {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DomesticOnboardingStep {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DomesticOnboardingStep {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DomesticOnboardingStep {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticOnboardingStepStatus) -> DomesticOnboardingStep {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case region
+        case merchantCategoryCode
+        case limitAmount
+        case effectiveAt
+        case createdAt
+        case productCode
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [DomesticOnboardingStep], by key: SortKey, ascending: Bool = true) -> [DomesticOnboardingStep] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticOnboardingStep]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

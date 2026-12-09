@@ -6,112 +6,295 @@ import IBAN
 import AccountLedger
 
 public enum RegionalAuditTrailEntryStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case inReview
-    case approved
-    case settled
-    case cancelled
+    case queued
+    case reversed
+    case expired
+    case rejected
     case active
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .cancelled: return true
+        case .reversed, .expired, .rejected: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: RegionalAuditTrailEntry.
-public struct RegionalAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
-    public var interestRate: Double
+    public var accountNumber: String
+    public var availableBalance: Money
+    public var postedAt: Date?
     public var region: String
-    public var productCode: String
-    public var notes: [String]
     public var isPrimary: Bool
-    public var memo: String?
+    public var sequence: Int64
+    public var notes: [String]
+    public var feeAmount: Money
+    public var retryCount: Int64
     public var counterpartyIBAN: String
-    public var currency: CurrencyCode
     public var status: RegionalAuditTrailEntryStatus
 
-    public init(id: String, channel: String, interestRate: Double, region: String, productCode: String, notes: [String], isPrimary: Bool, memo: String?, counterpartyIBAN: String, currency: CurrencyCode, status: RegionalAuditTrailEntryStatus) {
+    public init(id: String, accountNumber: String, availableBalance: Money, postedAt: Date?, region: String, isPrimary: Bool, sequence: Int64, notes: [String], feeAmount: Money, retryCount: Int64, counterpartyIBAN: String, status: RegionalAuditTrailEntryStatus) {
         self.id = id
-        self.channel = channel
-        self.interestRate = interestRate
+        self.accountNumber = accountNumber
+        self.availableBalance = availableBalance
+        self.postedAt = postedAt
         self.region = region
-        self.productCode = productCode
-        self.notes = notes
         self.isPrimary = isPrimary
-        self.memo = memo
+        self.sequence = sequence
+        self.notes = notes
+        self.feeAmount = feeAmount
+        self.retryCount = retryCount
         self.counterpartyIBAN = counterpartyIBAN
-        self.currency = currency
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
-        case interestRate = "interest_rate"
+        case accountNumber = "account_number"
+        case availableBalance = "available_balance"
+        case postedAt = "posted_at"
         case region = "region"
-        case productCode = "product_code"
-        case notes = "notes"
         case isPrimary = "is_primary"
-        case memo = "memo"
+        case sequence = "sequence"
+        case notes = "notes"
+        case feeAmount = "fee_amount"
+        case retryCount = "retry_count"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case currency = "currency"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "interest_rate", "region", "product_code", "notes", "is_primary", "memo", "counterparty_i_b_a_n", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "available_balance", "posted_at", "region", "is_primary", "sequence", "notes", "fee_amount", "retry_count", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
-            String(interestRate),
+            accountNumber,
+            MoneyFormatter.format(availableBalance),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             region,
-            productCode,
-            notes.joined(separator: "|"),
             (isPrimary ? "Y" : "N"),
-            (memo ?? ""),
+            String(sequence),
+            notes.joined(separator: "|"),
+            MoneyFormatter.format(feeAmount),
+            String(retryCount),
             counterpartyIBAN,
-            currency.rawValue,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalAuditTrailEntry \(id) [\(status.rawValue)] \(channel) · \(region) · \(productCode) · \(counterpartyIBAN)"
+        "RegionalAuditTrailEntry \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(availableBalance)) · \(region) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalAuditTrailEntry {
         RegionalAuditTrailEntry(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
-            interestRate: Double(seed % 101) / 100.0,
-            region: "\(prefix)-2-\(seed)",
-            productCode: "\(prefix)-3-\(seed)",
-            notes: ["4", "\(seed)"],
-            isPrimary: seed % 4 == 0,
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            counterpartyIBAN: "\(prefix)-7-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            accountNumber: "\(prefix)-0-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            region: "\(prefix)-3-\(seed)",
+            isPrimary: seed % 3 == 0,
+            sequence: Int64(seed &* 16),
+            notes: ["6", "\(seed)"],
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 19),
+            counterpartyIBAN: "\(prefix)-9-\(seed)",
             status: RegionalAuditTrailEntryStatus.allCases[seed % RegionalAuditTrailEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalAuditTrailEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.region = Redaction.mask(region)
+        copy.notes = Redaction.mask(notes)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalAuditTrailEntryStatus) -> RegionalAuditTrailEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case availableBalance
+        case region
+        case sequence
+        case feeAmount
+        case retryCount
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [RegionalAuditTrailEntry], by key: SortKey, ascending: Bool = true) -> [RegionalAuditTrailEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalAuditTrailEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

@@ -6,120 +6,392 @@ import Cards
 import Limits
 
 public enum RegionalGeoAnomalyStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case draft
+    case reversed
     case onHold
-    case expired
+    case active
+    case queued
+    case cancelled
     case submitted
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .expired: return true
+        case .reversed, .cancelled, .expired: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: RegionalGeoAnomaly.
-public struct RegionalGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var counterpartyIBAN: String
     public var sequence: Int64
-    public var currency: CurrencyCode
-    public var feeAmount: Money
+    public var reference: String
+    public var productCode: String
     public var customerID: String
-    public var effectiveAt: Date
-    public var tags: [String]
-    public var createdAt: Date
+    public var channel: String
+    public var externalID: String
+    public var merchantCategoryCode: Int64
+    public var amount: Money
+    public var currency: CurrencyCode
+    public var requiresReview: Bool
+    public var feeAmount: Money
+    public var branchCode: String
+    public var riskScore: Double
     public var postedAt: Date?
-    public var exchangeRate: Double
-    public var isPrimary: Bool
-    public var settlementDate: Date
     public var status: RegionalGeoAnomalyStatus
 
-    public init(id: String, sequence: Int64, currency: CurrencyCode, feeAmount: Money, customerID: String, effectiveAt: Date, tags: [String], createdAt: Date, postedAt: Date?, exchangeRate: Double, isPrimary: Bool, settlementDate: Date, status: RegionalGeoAnomalyStatus) {
+    public init(id: String, counterpartyIBAN: String, sequence: Int64, reference: String, productCode: String, customerID: String, channel: String, externalID: String, merchantCategoryCode: Int64, amount: Money, currency: CurrencyCode, requiresReview: Bool, feeAmount: Money, branchCode: String, riskScore: Double, postedAt: Date?, status: RegionalGeoAnomalyStatus) {
         self.id = id
+        self.counterpartyIBAN = counterpartyIBAN
         self.sequence = sequence
-        self.currency = currency
-        self.feeAmount = feeAmount
+        self.reference = reference
+        self.productCode = productCode
         self.customerID = customerID
-        self.effectiveAt = effectiveAt
-        self.tags = tags
-        self.createdAt = createdAt
+        self.channel = channel
+        self.externalID = externalID
+        self.merchantCategoryCode = merchantCategoryCode
+        self.amount = amount
+        self.currency = currency
+        self.requiresReview = requiresReview
+        self.feeAmount = feeAmount
+        self.branchCode = branchCode
+        self.riskScore = riskScore
         self.postedAt = postedAt
-        self.exchangeRate = exchangeRate
-        self.isPrimary = isPrimary
-        self.settlementDate = settlementDate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case sequence = "sequence"
-        case currency = "currency"
-        case feeAmount = "fee_amount"
+        case reference = "reference"
+        case productCode = "product_code"
         case customerID = "customer_i_d"
-        case effectiveAt = "effective_at"
-        case tags = "tags"
-        case createdAt = "created_at"
+        case channel = "channel"
+        case externalID = "external_i_d"
+        case merchantCategoryCode = "merchant_category_code"
+        case amount = "amount"
+        case currency = "currency"
+        case requiresReview = "requires_review"
+        case feeAmount = "fee_amount"
+        case branchCode = "branch_code"
+        case riskScore = "risk_score"
         case postedAt = "posted_at"
-        case exchangeRate = "exchange_rate"
-        case isPrimary = "is_primary"
-        case settlementDate = "settlement_date"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "sequence", "currency", "fee_amount", "customer_i_d", "effective_at", "tags", "created_at", "posted_at", "exchange_rate", "is_primary", "settlement_date", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "sequence", "reference", "product_code", "customer_i_d", "channel", "external_i_d", "merchant_category_code", "amount", "currency", "requires_review", "fee_amount", "branch_code", "risk_score", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            counterpartyIBAN,
             String(sequence),
-            currency.rawValue,
-            MoneyFormatter.format(feeAmount),
+            reference,
+            productCode,
             customerID,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
-            String(Int(createdAt.timeIntervalSince1970)),
+            channel,
+            externalID,
+            String(merchantCategoryCode),
+            MoneyFormatter.format(amount),
+            currency.rawValue,
+            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(feeAmount),
+            branchCode,
+            String(riskScore),
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(exchangeRate),
-            (isPrimary ? "Y" : "N"),
-            String(Int(settlementDate.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalGeoAnomaly \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(feeAmount)) · \(customerID) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "RegionalGeoAnomaly \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(sequence)) · \(reference) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalGeoAnomaly {
         RegionalGeoAnomaly(
             id: "\(prefix)-\(seed)",
-            sequence: Int64(seed &* 11),
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            sequence: Int64(seed &* 12),
+            reference: "\(prefix)-2-\(seed)",
+            productCode: "\(prefix)-3-\(seed)",
+            customerID: "\(prefix)-4-\(seed)",
+            channel: "\(prefix)-5-\(seed)",
+            externalID: "\(prefix)-6-\(seed)",
+            merchantCategoryCode: Int64(seed &* 18),
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            customerID: "\(prefix)-3-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            tags: ["5", "\(seed)"],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            exchangeRate: Double(seed % 108) / 100.0,
-            isPrimary: seed % 2 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            requiresReview: seed % 3 == 0,
+            feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-12-\(seed)",
+            riskScore: Double(seed % 113) / 100.0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 104)) : nil,
             status: RegionalGeoAnomalyStatus.allCases[seed % RegionalGeoAnomalyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalGeoAnomaly) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalGeoAnomaly {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.reference = Redaction.mask(reference)
+        copy.productCode = Redaction.mask(productCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalGeoAnomalyStatus) -> RegionalGeoAnomaly {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case sequence
+        case reference
+        case productCode
+        case customerID
+        case channel
+        case externalID
+        case merchantCategoryCode
+        case amount
+        case feeAmount
+        case branchCode
+        case riskScore
+    }
+
+    public static func sorted(_ records: [RegionalGeoAnomaly], by key: SortKey, ascending: Bool = true) -> [RegionalGeoAnomaly] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalGeoAnomaly]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

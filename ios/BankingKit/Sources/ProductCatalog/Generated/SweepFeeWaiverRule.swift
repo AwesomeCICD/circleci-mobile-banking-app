@@ -5,118 +5,339 @@ import BankingCore
 import Fees
 
 public enum SweepFeeWaiverRuleStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case queued
-    case rejected
     case settled
+    case failed
     case expired
+    case inReview
     case archived
+    case queued
+    case reversed
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .settled, .expired, .archived: return true
+        case .settled, .failed, .expired, .archived, .reversed: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: SweepFeeWaiverRule.
-public struct SweepFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var merchantCategoryCode: Int64
-    public var postedAt: Date?
-    public var interestRate: Double
+    public var effectiveAt: Date
     public var retryCount: Int64
-    public var tags: [String]
-    public var createdAt: Date
+    public var externalID: String
+    public var approvedBy: String?
     public var amount: Money
     public var region: String
-    public var effectiveAt: Date
-    public var availableBalance: Money
+    public var interestRate: Double
+    public var exchangeRate: Double
+    public var postedAt: Date?
+    public var riskScore: Double
+    public var currency: CurrencyCode
+    public var feeAmount: Money
     public var status: SweepFeeWaiverRuleStatus
 
-    public init(id: String, merchantCategoryCode: Int64, postedAt: Date?, interestRate: Double, retryCount: Int64, tags: [String], createdAt: Date, amount: Money, region: String, effectiveAt: Date, availableBalance: Money, status: SweepFeeWaiverRuleStatus) {
+    public init(id: String, effectiveAt: Date, retryCount: Int64, externalID: String, approvedBy: String?, amount: Money, region: String, interestRate: Double, exchangeRate: Double, postedAt: Date?, riskScore: Double, currency: CurrencyCode, feeAmount: Money, status: SweepFeeWaiverRuleStatus) {
         self.id = id
-        self.merchantCategoryCode = merchantCategoryCode
-        self.postedAt = postedAt
-        self.interestRate = interestRate
+        self.effectiveAt = effectiveAt
         self.retryCount = retryCount
-        self.tags = tags
-        self.createdAt = createdAt
+        self.externalID = externalID
+        self.approvedBy = approvedBy
         self.amount = amount
         self.region = region
-        self.effectiveAt = effectiveAt
-        self.availableBalance = availableBalance
+        self.interestRate = interestRate
+        self.exchangeRate = exchangeRate
+        self.postedAt = postedAt
+        self.riskScore = riskScore
+        self.currency = currency
+        self.feeAmount = feeAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case merchantCategoryCode = "merchant_category_code"
-        case postedAt = "posted_at"
-        case interestRate = "interest_rate"
+        case effectiveAt = "effective_at"
         case retryCount = "retry_count"
-        case tags = "tags"
-        case createdAt = "created_at"
+        case externalID = "external_i_d"
+        case approvedBy = "approved_by"
         case amount = "amount"
         case region = "region"
-        case effectiveAt = "effective_at"
-        case availableBalance = "available_balance"
+        case interestRate = "interest_rate"
+        case exchangeRate = "exchange_rate"
+        case postedAt = "posted_at"
+        case riskScore = "risk_score"
+        case currency = "currency"
+        case feeAmount = "fee_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "posted_at", "interest_rate", "retry_count", "tags", "created_at", "amount", "region", "effective_at", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "retry_count", "external_i_d", "approved_by", "amount", "region", "interest_rate", "exchange_rate", "posted_at", "risk_score", "currency", "fee_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(merchantCategoryCode),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(interestRate),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             String(retryCount),
-            tags.joined(separator: "|"),
-            String(Int(createdAt.timeIntervalSince1970)),
+            externalID,
+            (approvedBy ?? ""),
             MoneyFormatter.format(amount),
             region,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
+            String(interestRate),
+            String(exchangeRate),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(riskScore),
+            currency.rawValue,
+            MoneyFormatter.format(feeAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepFeeWaiverRule \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(String(retryCount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount))"
+        "SweepFeeWaiverRule \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(retryCount)) · \(externalID) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepFeeWaiverRule {
         SweepFeeWaiverRule(
             id: "\(prefix)-\(seed)",
-            merchantCategoryCode: Int64(seed &* 11),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            interestRate: Double(seed % 102) / 100.0,
-            retryCount: Int64(seed &* 14),
-            tags: ["4", "\(seed)"],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            region: "\(prefix)-7-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            retryCount: Int64(seed &* 12),
+            externalID: "\(prefix)-2-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            region: "\(prefix)-5-\(seed)",
+            interestRate: Double(seed % 106) / 100.0,
+            exchangeRate: Double(seed % 107) / 100.0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            riskScore: Double(seed % 109) / 100.0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
             status: SweepFeeWaiverRuleStatus.allCases[seed % SweepFeeWaiverRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepFeeWaiverRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepFeeWaiverRule {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepFeeWaiverRuleStatus) -> SweepFeeWaiverRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case retryCount
+        case externalID
+        case amount
+        case region
+        case interestRate
+        case exchangeRate
+        case riskScore
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [SweepFeeWaiverRule], by key: SortKey, ascending: Bool = true) -> [SweepFeeWaiverRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [SweepFeeWaiverRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

@@ -4,10 +4,11 @@ import Foundation
 import BankingCore
 
 public enum CrossBorderAccrualRecordStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
     case failed
+    case pending
+    case approved
     case settled
-    case active
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
@@ -18,112 +19,276 @@ public enum CrossBorderAccrualRecordStatus: String, Codable, CaseIterable, Senda
 }
 
 /// AccountLedger record: CrossBorderAccrualRecord.
-public struct CrossBorderAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var availableBalance: Money
-    public var requiresReview: Bool
-    public var channel: String
-    public var isPrimary: Bool
-    public var closedAt: Date?
+    public var tags: [String]
+    public var region: String
+    public var riskScore: Double
+    public var isReconciled: Bool
     public var settlementDate: Date
-    public var parentID: String?
-    public var limitAmount: Money
-    public var amount: Money
-    public var customerID: String
-    public var merchantCategoryCode: Int64
+    public var branchCode: String
     public var effectiveAt: Date
+    public var customerID: String
+    public var limitAmount: Money
+    public var merchantCategoryCode: Int64
     public var status: CrossBorderAccrualRecordStatus
 
-    public init(id: String, availableBalance: Money, requiresReview: Bool, channel: String, isPrimary: Bool, closedAt: Date?, settlementDate: Date, parentID: String?, limitAmount: Money, amount: Money, customerID: String, merchantCategoryCode: Int64, effectiveAt: Date, status: CrossBorderAccrualRecordStatus) {
+    public init(id: String, tags: [String], region: String, riskScore: Double, isReconciled: Bool, settlementDate: Date, branchCode: String, effectiveAt: Date, customerID: String, limitAmount: Money, merchantCategoryCode: Int64, status: CrossBorderAccrualRecordStatus) {
         self.id = id
-        self.availableBalance = availableBalance
-        self.requiresReview = requiresReview
-        self.channel = channel
-        self.isPrimary = isPrimary
-        self.closedAt = closedAt
+        self.tags = tags
+        self.region = region
+        self.riskScore = riskScore
+        self.isReconciled = isReconciled
         self.settlementDate = settlementDate
-        self.parentID = parentID
-        self.limitAmount = limitAmount
-        self.amount = amount
-        self.customerID = customerID
-        self.merchantCategoryCode = merchantCategoryCode
+        self.branchCode = branchCode
         self.effectiveAt = effectiveAt
+        self.customerID = customerID
+        self.limitAmount = limitAmount
+        self.merchantCategoryCode = merchantCategoryCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case availableBalance = "available_balance"
-        case requiresReview = "requires_review"
-        case channel = "channel"
-        case isPrimary = "is_primary"
-        case closedAt = "closed_at"
+        case tags = "tags"
+        case region = "region"
+        case riskScore = "risk_score"
+        case isReconciled = "is_reconciled"
         case settlementDate = "settlement_date"
-        case parentID = "parent_i_d"
-        case limitAmount = "limit_amount"
-        case amount = "amount"
-        case customerID = "customer_i_d"
-        case merchantCategoryCode = "merchant_category_code"
+        case branchCode = "branch_code"
         case effectiveAt = "effective_at"
+        case customerID = "customer_i_d"
+        case limitAmount = "limit_amount"
+        case merchantCategoryCode = "merchant_category_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "available_balance", "requires_review", "channel", "is_primary", "closed_at", "settlement_date", "parent_i_d", "limit_amount", "amount", "customer_i_d", "merchant_category_code", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "tags", "region", "risk_score", "is_reconciled", "settlement_date", "branch_code", "effective_at", "customer_i_d", "limit_amount", "merchant_category_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(availableBalance),
-            (requiresReview ? "Y" : "N"),
-            channel,
-            (isPrimary ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            tags.joined(separator: "|"),
+            region,
+            String(riskScore),
+            (isReconciled ? "Y" : "N"),
             String(Int(settlementDate.timeIntervalSince1970)),
-            (parentID ?? ""),
-            MoneyFormatter.format(limitAmount),
-            MoneyFormatter.format(amount),
-            customerID,
-            String(merchantCategoryCode),
+            branchCode,
             String(Int(effectiveAt.timeIntervalSince1970)),
+            customerID,
+            MoneyFormatter.format(limitAmount),
+            String(merchantCategoryCode),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderAccrualRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount))"
+        "CrossBorderAccrualRecord \(id) [\(status.rawValue)] \(region) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(branchCode) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderAccrualRecord {
         CrossBorderAccrualRecord(
             id: "\(prefix)-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            requiresReview: seed % 3 == 0,
-            channel: "\(prefix)-2-\(seed)",
-            isPrimary: seed % 2 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            customerID: "\(prefix)-9-\(seed)",
-            merchantCategoryCode: Int64(seed &* 21),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            tags: ["0", "\(seed)"],
+            region: "\(prefix)-1-\(seed)",
+            riskScore: Double(seed % 102) / 100.0,
+            isReconciled: seed % 2 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            branchCode: "\(prefix)-5-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            customerID: "\(prefix)-7-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 20),
             status: CrossBorderAccrualRecordStatus.allCases[seed % CrossBorderAccrualRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderAccrualRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.region = Redaction.mask(region)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderAccrualRecordStatus) -> CrossBorderAccrualRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case riskScore
+        case settlementDate
+        case branchCode
+        case effectiveAt
+        case customerID
+        case limitAmount
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [CrossBorderAccrualRecord], by key: SortKey, ascending: Bool = true) -> [CrossBorderAccrualRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderAccrualRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

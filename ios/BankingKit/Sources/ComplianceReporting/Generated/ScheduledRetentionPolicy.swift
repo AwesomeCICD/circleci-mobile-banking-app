@@ -6,146 +6,285 @@ import IBAN
 import AccountLedger
 
 public enum ScheduledRetentionPolicyStatus: String, Codable, CaseIterable, Sendable {
+    case queued
+    case rejected
     case draft
     case cancelled
-    case archived
-    case onHold
-    case settled
     case active
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .archived, .settled: return true
+        case .rejected, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: ScheduledRetentionPolicy.
-public struct ScheduledRetentionPolicy: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledRetentionPolicy: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var postedAt: Date?
-    public var isPrimary: Bool
-    public var merchantCategoryCode: Int64
+    public var interestRate: Double
+    public var createdAt: Date
     public var productCode: String
-    public var currency: CurrencyCode
-    public var amount: Money
-    public var isReconciled: Bool
-    public var customerID: String
+    public var approvedBy: String?
     public var externalID: String
     public var feeAmount: Money
-    public var availableBalance: Money
-    public var branchCode: String
-    public var interestRate: Double
-    public var effectiveAt: Date
+    public var limitAmount: Money
+    public var sequence: Int64
+    public var merchantCategoryCode: Int64
     public var status: ScheduledRetentionPolicyStatus
 
-    public init(id: String, region: String, postedAt: Date?, isPrimary: Bool, merchantCategoryCode: Int64, productCode: String, currency: CurrencyCode, amount: Money, isReconciled: Bool, customerID: String, externalID: String, feeAmount: Money, availableBalance: Money, branchCode: String, interestRate: Double, effectiveAt: Date, status: ScheduledRetentionPolicyStatus) {
+    public init(id: String, interestRate: Double, createdAt: Date, productCode: String, approvedBy: String?, externalID: String, feeAmount: Money, limitAmount: Money, sequence: Int64, merchantCategoryCode: Int64, status: ScheduledRetentionPolicyStatus) {
         self.id = id
-        self.region = region
-        self.postedAt = postedAt
-        self.isPrimary = isPrimary
-        self.merchantCategoryCode = merchantCategoryCode
+        self.interestRate = interestRate
+        self.createdAt = createdAt
         self.productCode = productCode
-        self.currency = currency
-        self.amount = amount
-        self.isReconciled = isReconciled
-        self.customerID = customerID
+        self.approvedBy = approvedBy
         self.externalID = externalID
         self.feeAmount = feeAmount
-        self.availableBalance = availableBalance
-        self.branchCode = branchCode
-        self.interestRate = interestRate
-        self.effectiveAt = effectiveAt
+        self.limitAmount = limitAmount
+        self.sequence = sequence
+        self.merchantCategoryCode = merchantCategoryCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case postedAt = "posted_at"
-        case isPrimary = "is_primary"
-        case merchantCategoryCode = "merchant_category_code"
+        case interestRate = "interest_rate"
+        case createdAt = "created_at"
         case productCode = "product_code"
-        case currency = "currency"
-        case amount = "amount"
-        case isReconciled = "is_reconciled"
-        case customerID = "customer_i_d"
+        case approvedBy = "approved_by"
         case externalID = "external_i_d"
         case feeAmount = "fee_amount"
-        case availableBalance = "available_balance"
-        case branchCode = "branch_code"
-        case interestRate = "interest_rate"
-        case effectiveAt = "effective_at"
+        case limitAmount = "limit_amount"
+        case sequence = "sequence"
+        case merchantCategoryCode = "merchant_category_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "posted_at", "is_primary", "merchant_category_code", "product_code", "currency", "amount", "is_reconciled", "customer_i_d", "external_i_d", "fee_amount", "available_balance", "branch_code", "interest_rate", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "created_at", "product_code", "approved_by", "external_i_d", "fee_amount", "limit_amount", "sequence", "merchant_category_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isPrimary ? "Y" : "N"),
-            String(merchantCategoryCode),
+            String(interestRate),
+            String(Int(createdAt.timeIntervalSince1970)),
             productCode,
-            currency.rawValue,
-            MoneyFormatter.format(amount),
-            (isReconciled ? "Y" : "N"),
-            customerID,
+            (approvedBy ?? ""),
             externalID,
             MoneyFormatter.format(feeAmount),
-            MoneyFormatter.format(availableBalance),
-            branchCode,
-            String(interestRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            MoneyFormatter.format(limitAmount),
+            String(sequence),
+            String(merchantCategoryCode),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledRetentionPolicy \(id) [\(status.rawValue)] \(region) · \(String(merchantCategoryCode)) · \(productCode) · \(MoneyFormatter.format(amount))"
+        "ScheduledRetentionPolicy \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(productCode) · \(externalID) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledRetentionPolicy {
         ScheduledRetentionPolicy(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            isPrimary: seed % 4 == 0,
-            merchantCategoryCode: Int64(seed &* 14),
-            productCode: "\(prefix)-4-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            isReconciled: seed % 3 == 0,
-            customerID: "\(prefix)-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            branchCode: "\(prefix)-12-\(seed)",
-            interestRate: Double(seed % 113) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 74)),
+            interestRate: Double(seed % 100) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            productCode: "\(prefix)-2-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            externalID: "\(prefix)-4-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 18),
+            merchantCategoryCode: Int64(seed &* 19),
             status: ScheduledRetentionPolicyStatus.allCases[seed % ScheduledRetentionPolicyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledRetentionPolicy) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledRetentionPolicy {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> ScheduledRetentionPolicy {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ScheduledRetentionPolicy {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> ScheduledRetentionPolicy {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> ScheduledRetentionPolicy {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ScheduledRetentionPolicy {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> ScheduledRetentionPolicy {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ScheduledRetentionPolicy {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> ScheduledRetentionPolicy {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> ScheduledRetentionPolicy {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledRetentionPolicyStatus) -> ScheduledRetentionPolicy {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case createdAt
+        case productCode
+        case externalID
+        case feeAmount
+        case limitAmount
+        case sequence
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [ScheduledRetentionPolicy], by key: SortKey, ascending: Bool = true) -> [ScheduledRetentionPolicy] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledRetentionPolicy]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

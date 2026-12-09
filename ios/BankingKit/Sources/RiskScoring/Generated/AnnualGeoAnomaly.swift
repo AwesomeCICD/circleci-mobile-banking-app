@@ -6,72 +6,63 @@ import Cards
 import Limits
 
 public enum AnnualGeoAnomalyStatus: String, Codable, CaseIterable, Sendable {
-    case settled
+    case onHold
     case queued
-    case rejected
-    case approved
+    case active
+    case failed
+    case archived
+    case expired
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .rejected: return true
+        case .failed, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: AnnualGeoAnomaly.
-public struct AnnualGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var currency: CurrencyCode
-    public var sequence: Int64
-    public var notes: [String]
+    public var memo: String?
+    public var amount: Money
     public var accountNumber: String
-    public var postedAt: Date?
-    public var closedAt: Date?
-    public var externalID: String
-    public var counterpartyIBAN: String
-    public var reference: String
-    public var approvedBy: String?
+    public var merchantCategoryCode: Int64
+    public var productCode: String
     public var retryCount: Int64
-    public var riskScore: Double
+    public var feeAmount: Money
+    public var requiresReview: Bool
+    public var customerID: String
     public var parentID: String?
     public var status: AnnualGeoAnomalyStatus
 
-    public init(id: String, branchCode: String, currency: CurrencyCode, sequence: Int64, notes: [String], accountNumber: String, postedAt: Date?, closedAt: Date?, externalID: String, counterpartyIBAN: String, reference: String, approvedBy: String?, retryCount: Int64, riskScore: Double, parentID: String?, status: AnnualGeoAnomalyStatus) {
+    public init(id: String, memo: String?, amount: Money, accountNumber: String, merchantCategoryCode: Int64, productCode: String, retryCount: Int64, feeAmount: Money, requiresReview: Bool, customerID: String, parentID: String?, status: AnnualGeoAnomalyStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.currency = currency
-        self.sequence = sequence
-        self.notes = notes
+        self.memo = memo
+        self.amount = amount
         self.accountNumber = accountNumber
-        self.postedAt = postedAt
-        self.closedAt = closedAt
-        self.externalID = externalID
-        self.counterpartyIBAN = counterpartyIBAN
-        self.reference = reference
-        self.approvedBy = approvedBy
+        self.merchantCategoryCode = merchantCategoryCode
+        self.productCode = productCode
         self.retryCount = retryCount
-        self.riskScore = riskScore
+        self.feeAmount = feeAmount
+        self.requiresReview = requiresReview
+        self.customerID = customerID
         self.parentID = parentID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case currency = "currency"
-        case sequence = "sequence"
-        case notes = "notes"
+        case memo = "memo"
+        case amount = "amount"
         case accountNumber = "account_number"
-        case postedAt = "posted_at"
-        case closedAt = "closed_at"
-        case externalID = "external_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case reference = "reference"
-        case approvedBy = "approved_by"
+        case merchantCategoryCode = "merchant_category_code"
+        case productCode = "product_code"
         case retryCount = "retry_count"
-        case riskScore = "risk_score"
+        case feeAmount = "fee_amount"
+        case requiresReview = "requires_review"
+        case customerID = "customer_i_d"
         case parentID = "parent_i_d"
         case status = "status"
     }
@@ -79,68 +70,233 @@ public struct AnnualGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Valid
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "currency", "sequence", "notes", "account_number", "posted_at", "closed_at", "external_i_d", "counterparty_i_b_a_n", "reference", "approved_by", "retry_count", "risk_score", "parent_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "amount", "account_number", "merchant_category_code", "product_code", "retry_count", "fee_amount", "requires_review", "customer_i_d", "parent_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            currency.rawValue,
-            String(sequence),
-            notes.joined(separator: "|"),
+            (memo ?? ""),
+            MoneyFormatter.format(amount),
             accountNumber,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            externalID,
-            counterpartyIBAN,
-            reference,
-            (approvedBy ?? ""),
+            String(merchantCategoryCode),
+            productCode,
             String(retryCount),
-            String(riskScore),
+            MoneyFormatter.format(feeAmount),
+            (requiresReview ? "Y" : "N"),
+            customerID,
             (parentID ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualGeoAnomaly \(id) [\(status.rawValue)] \(branchCode) · \(String(sequence)) · \(accountNumber) · \(externalID)"
+        "AnnualGeoAnomaly \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(accountNumber) · \(String(merchantCategoryCode)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualGeoAnomaly {
         AnnualGeoAnomaly(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            sequence: Int64(seed &* 13),
-            notes: ["3", "\(seed)"],
-            accountNumber: "\(prefix)-4-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            externalID: "\(prefix)-7-\(seed)",
-            counterpartyIBAN: "\(prefix)-8-\(seed)",
-            reference: "\(prefix)-9-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            retryCount: Int64(seed &* 22),
-            riskScore: Double(seed % 112) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-13-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-2-\(seed)",
+            merchantCategoryCode: Int64(seed &* 14),
+            productCode: "\(prefix)-4-\(seed)",
+            retryCount: Int64(seed &* 16),
+            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            requiresReview: seed % 3 == 0,
+            customerID: "\(prefix)-8-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
             status: AnnualGeoAnomalyStatus.allCases[seed % AnnualGeoAnomalyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualGeoAnomaly) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualGeoAnomaly {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.productCode = Redaction.mask(productCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> AnnualGeoAnomaly {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> AnnualGeoAnomaly {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> AnnualGeoAnomaly {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> AnnualGeoAnomaly {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> AnnualGeoAnomaly {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> AnnualGeoAnomaly {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> AnnualGeoAnomaly {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> AnnualGeoAnomaly {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> AnnualGeoAnomaly {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> AnnualGeoAnomaly {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualGeoAnomalyStatus) -> AnnualGeoAnomaly {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case accountNumber
+        case merchantCategoryCode
+        case productCode
+        case retryCount
+        case feeAmount
+        case customerID
+    }
+
+    public static func sorted(_ records: [AnnualGeoAnomaly], by key: SortKey, ascending: Bool = true) -> [AnnualGeoAnomaly] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualGeoAnomaly]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

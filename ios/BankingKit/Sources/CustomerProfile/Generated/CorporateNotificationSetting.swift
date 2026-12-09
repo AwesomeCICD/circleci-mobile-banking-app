@@ -4,146 +4,302 @@ import Foundation
 import BankingCore
 
 public enum CorporateNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
+    case submitted
+    case settled
     case inReview
-    case draft
-    case queued
-    case onHold
     case pending
-    case reversed
+    case rejected
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed: return true
+        case .settled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: CorporateNotificationSetting.
-public struct CorporateNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var postedAt: Date?
-    public var reference: String
-    public var currency: CurrencyCode
-    public var counterpartyIBAN: String
-    public var closedAt: Date?
-    public var effectiveAt: Date
-    public var tags: [String]
-    public var approvedBy: String?
-    public var notes: [String]
-    public var channel: String
-    public var merchantCategoryCode: Int64
-    public var riskScore: Double
+    public var retryCount: Int64
+    public var isPrimary: Bool
+    public var branchCode: String
+    public var interestRate: Double
     public var requiresReview: Bool
-    public var isReconciled: Bool
+    public var memo: String?
+    public var tags: [String]
+    public var parentID: String?
+    public var currency: CurrencyCode
+    public var amount: Money
+    public var riskScore: Double
     public var status: CorporateNotificationSettingStatus
 
-    public init(id: String, amount: Money, postedAt: Date?, reference: String, currency: CurrencyCode, counterpartyIBAN: String, closedAt: Date?, effectiveAt: Date, tags: [String], approvedBy: String?, notes: [String], channel: String, merchantCategoryCode: Int64, riskScore: Double, requiresReview: Bool, isReconciled: Bool, status: CorporateNotificationSettingStatus) {
+    public init(id: String, retryCount: Int64, isPrimary: Bool, branchCode: String, interestRate: Double, requiresReview: Bool, memo: String?, tags: [String], parentID: String?, currency: CurrencyCode, amount: Money, riskScore: Double, status: CorporateNotificationSettingStatus) {
         self.id = id
-        self.amount = amount
-        self.postedAt = postedAt
-        self.reference = reference
-        self.currency = currency
-        self.counterpartyIBAN = counterpartyIBAN
-        self.closedAt = closedAt
-        self.effectiveAt = effectiveAt
-        self.tags = tags
-        self.approvedBy = approvedBy
-        self.notes = notes
-        self.channel = channel
-        self.merchantCategoryCode = merchantCategoryCode
-        self.riskScore = riskScore
+        self.retryCount = retryCount
+        self.isPrimary = isPrimary
+        self.branchCode = branchCode
+        self.interestRate = interestRate
         self.requiresReview = requiresReview
-        self.isReconciled = isReconciled
+        self.memo = memo
+        self.tags = tags
+        self.parentID = parentID
+        self.currency = currency
+        self.amount = amount
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case postedAt = "posted_at"
-        case reference = "reference"
-        case currency = "currency"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case closedAt = "closed_at"
-        case effectiveAt = "effective_at"
-        case tags = "tags"
-        case approvedBy = "approved_by"
-        case notes = "notes"
-        case channel = "channel"
-        case merchantCategoryCode = "merchant_category_code"
-        case riskScore = "risk_score"
+        case retryCount = "retry_count"
+        case isPrimary = "is_primary"
+        case branchCode = "branch_code"
+        case interestRate = "interest_rate"
         case requiresReview = "requires_review"
-        case isReconciled = "is_reconciled"
+        case memo = "memo"
+        case tags = "tags"
+        case parentID = "parent_i_d"
+        case currency = "currency"
+        case amount = "amount"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "posted_at", "reference", "currency", "counterparty_i_b_a_n", "closed_at", "effective_at", "tags", "approved_by", "notes", "channel", "merchant_category_code", "risk_score", "requires_review", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "is_primary", "branch_code", "interest_rate", "requires_review", "memo", "tags", "parent_i_d", "currency", "amount", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            reference,
-            currency.rawValue,
-            counterpartyIBAN,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
-            (approvedBy ?? ""),
-            notes.joined(separator: "|"),
-            channel,
-            String(merchantCategoryCode),
-            String(riskScore),
+            String(retryCount),
+            (isPrimary ? "Y" : "N"),
+            branchCode,
+            String(interestRate),
             (requiresReview ? "Y" : "N"),
-            (isReconciled ? "Y" : "N"),
+            (memo ?? ""),
+            tags.joined(separator: "|"),
+            (parentID ?? ""),
+            currency.rawValue,
+            MoneyFormatter.format(amount),
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateNotificationSetting \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(reference) · \(counterpartyIBAN) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "CorporateNotificationSetting \(id) [\(status.rawValue)] \(String(retryCount)) · \(branchCode) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateNotificationSetting {
         CorporateNotificationSetting(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            reference: "\(prefix)-2-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            tags: ["7", "\(seed)"],
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            notes: ["9", "\(seed)"],
-            channel: "\(prefix)-10-\(seed)",
-            merchantCategoryCode: Int64(seed &* 22),
-            riskScore: Double(seed % 112) / 100.0,
+            retryCount: Int64(seed &* 11),
+            isPrimary: seed % 3 == 0,
+            branchCode: "\(prefix)-2-\(seed)",
+            interestRate: Double(seed % 103) / 100.0,
             requiresReview: seed % 3 == 0,
-            isReconciled: seed % 4 == 0,
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            tags: ["6", "\(seed)"],
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 110) / 100.0,
             status: CorporateNotificationSettingStatus.allCases[seed % CorporateNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateNotificationSetting {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CorporateNotificationSetting {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CorporateNotificationSetting {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CorporateNotificationSetting {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CorporateNotificationSetting {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CorporateNotificationSetting {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CorporateNotificationSetting {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CorporateNotificationSetting {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CorporateNotificationSetting {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CorporateNotificationSetting {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CorporateNotificationSetting {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> CorporateNotificationSetting {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateNotificationSettingStatus) -> CorporateNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case branchCode
+        case interestRate
+        case amount
+        case riskScore
+    }
+
+    public static func sorted(_ records: [CorporateNotificationSetting], by key: SortKey, ascending: Bool = true) -> [CorporateNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

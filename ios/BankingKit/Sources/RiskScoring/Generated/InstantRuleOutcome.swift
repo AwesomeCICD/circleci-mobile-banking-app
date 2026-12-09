@@ -6,132 +6,345 @@ import Cards
 import Limits
 
 public enum InstantRuleOutcomeStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case approved
+    case rejected
+    case settled
+    case submitted
+    case inReview
+    case active
     case onHold
-    case archived
-    case cancelled
-    case failed
-    case reversed
-    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived, .cancelled, .failed, .reversed: return true
+        case .rejected, .settled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: InstantRuleOutcome.
-public struct InstantRuleOutcome: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantRuleOutcome: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var amount: Money
-    public var currency: CurrencyCode
-    public var approvedBy: String?
     public var branchCode: String
-    public var createdAt: Date
-    public var closedAt: Date?
     public var channel: String
-    public var parentID: String?
     public var customerID: String
-    public var interestRate: Double
-    public var externalID: String
+    public var createdAt: Date
+    public var currency: CurrencyCode
+    public var isPrimary: Bool
+    public var riskScore: Double
+    public var amount: Money
+    public var approvedBy: String?
+    public var sequence: Int64
+    public var postedAt: Date?
+    public var exchangeRate: Double
+    public var reference: String
     public var status: InstantRuleOutcomeStatus
 
-    public init(id: String, region: String, amount: Money, currency: CurrencyCode, approvedBy: String?, branchCode: String, createdAt: Date, closedAt: Date?, channel: String, parentID: String?, customerID: String, interestRate: Double, externalID: String, status: InstantRuleOutcomeStatus) {
+    public init(id: String, branchCode: String, channel: String, customerID: String, createdAt: Date, currency: CurrencyCode, isPrimary: Bool, riskScore: Double, amount: Money, approvedBy: String?, sequence: Int64, postedAt: Date?, exchangeRate: Double, reference: String, status: InstantRuleOutcomeStatus) {
         self.id = id
-        self.region = region
-        self.amount = amount
-        self.currency = currency
-        self.approvedBy = approvedBy
         self.branchCode = branchCode
-        self.createdAt = createdAt
-        self.closedAt = closedAt
         self.channel = channel
-        self.parentID = parentID
         self.customerID = customerID
-        self.interestRate = interestRate
-        self.externalID = externalID
+        self.createdAt = createdAt
+        self.currency = currency
+        self.isPrimary = isPrimary
+        self.riskScore = riskScore
+        self.amount = amount
+        self.approvedBy = approvedBy
+        self.sequence = sequence
+        self.postedAt = postedAt
+        self.exchangeRate = exchangeRate
+        self.reference = reference
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case amount = "amount"
-        case currency = "currency"
-        case approvedBy = "approved_by"
         case branchCode = "branch_code"
-        case createdAt = "created_at"
-        case closedAt = "closed_at"
         case channel = "channel"
-        case parentID = "parent_i_d"
         case customerID = "customer_i_d"
-        case interestRate = "interest_rate"
-        case externalID = "external_i_d"
+        case createdAt = "created_at"
+        case currency = "currency"
+        case isPrimary = "is_primary"
+        case riskScore = "risk_score"
+        case amount = "amount"
+        case approvedBy = "approved_by"
+        case sequence = "sequence"
+        case postedAt = "posted_at"
+        case exchangeRate = "exchange_rate"
+        case reference = "reference"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "amount", "currency", "approved_by", "branch_code", "created_at", "closed_at", "channel", "parent_i_d", "customer_i_d", "interest_rate", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "branch_code", "channel", "customer_i_d", "created_at", "currency", "is_primary", "risk_score", "amount", "approved_by", "sequence", "posted_at", "exchange_rate", "reference", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            MoneyFormatter.format(amount),
-            currency.rawValue,
-            (approvedBy ?? ""),
             branchCode,
-            String(Int(createdAt.timeIntervalSince1970)),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             channel,
-            (parentID ?? ""),
             customerID,
-            String(interestRate),
-            externalID,
+            String(Int(createdAt.timeIntervalSince1970)),
+            currency.rawValue,
+            (isPrimary ? "Y" : "N"),
+            String(riskScore),
+            MoneyFormatter.format(amount),
+            (approvedBy ?? ""),
+            String(sequence),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
+            reference,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantRuleOutcome \(id) [\(status.rawValue)] \(region) · \(MoneyFormatter.format(amount)) · \(branchCode) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "InstantRuleOutcome \(id) [\(status.rawValue)] \(branchCode) · \(channel) · \(customerID) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantRuleOutcome {
         InstantRuleOutcome(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-0-\(seed)",
+            channel: "\(prefix)-1-\(seed)",
+            customerID: "\(prefix)-2-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            branchCode: "\(prefix)-4-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            channel: "\(prefix)-7-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            customerID: "\(prefix)-9-\(seed)",
-            interestRate: Double(seed % 110) / 100.0,
-            externalID: "\(prefix)-11-\(seed)",
+            isPrimary: seed % 4 == 0,
+            riskScore: Double(seed % 106) / 100.0,
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            sequence: Int64(seed &* 20),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            exchangeRate: Double(seed % 111) / 100.0,
+            reference: "\(prefix)-12-\(seed)",
             status: InstantRuleOutcomeStatus.allCases[seed % InstantRuleOutcomeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantRuleOutcome) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantRuleOutcome {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> InstantRuleOutcome {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> InstantRuleOutcome {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> InstantRuleOutcome {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InstantRuleOutcome {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantRuleOutcome {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InstantRuleOutcome {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> InstantRuleOutcome {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InstantRuleOutcome {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> InstantRuleOutcome {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> InstantRuleOutcome {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> InstantRuleOutcome {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InstantRuleOutcome {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InstantRuleOutcome {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantRuleOutcomeStatus) -> InstantRuleOutcome {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case branchCode
+        case channel
+        case customerID
+        case createdAt
+        case riskScore
+        case amount
+        case sequence
+        case exchangeRate
+        case reference
+    }
+
+    public static func sorted(_ records: [InstantRuleOutcome], by key: SortKey, ascending: Bool = true) -> [InstantRuleOutcome] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [InstantRuleOutcome]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

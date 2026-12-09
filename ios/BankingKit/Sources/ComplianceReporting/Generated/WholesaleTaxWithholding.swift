@@ -6,127 +6,263 @@ import IBAN
 import AccountLedger
 
 public enum WholesaleTaxWithholdingStatus: String, Codable, CaseIterable, Sendable {
+    case submitted
     case inReview
+    case approved
     case settled
-    case rejected
-    case pending
     case cancelled
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .rejected, .cancelled: return true
+        case .settled, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: WholesaleTaxWithholding.
-public struct WholesaleTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesaleTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var approvedBy: String?
-    public var sequence: Int64
-    public var currency: CurrencyCode
-    public var counterpartyIBAN: String
-    public var requiresReview: Bool
-    public var isPrimary: Bool
-    public var settlementDate: Date
+    public var channel: String
     public var interestRate: Double
-    public var closedAt: Date?
-    public var feeAmount: Money
-    public var riskScore: Double
+    public var region: String
+    public var productCode: String
+    public var notes: [String]
+    public var isPrimary: Bool
+    public var memo: String?
+    public var counterpartyIBAN: String
+    public var currency: CurrencyCode
     public var status: WholesaleTaxWithholdingStatus
 
-    public init(id: String, accountNumber: String, approvedBy: String?, sequence: Int64, currency: CurrencyCode, counterpartyIBAN: String, requiresReview: Bool, isPrimary: Bool, settlementDate: Date, interestRate: Double, closedAt: Date?, feeAmount: Money, riskScore: Double, status: WholesaleTaxWithholdingStatus) {
+    public init(id: String, channel: String, interestRate: Double, region: String, productCode: String, notes: [String], isPrimary: Bool, memo: String?, counterpartyIBAN: String, currency: CurrencyCode, status: WholesaleTaxWithholdingStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.approvedBy = approvedBy
-        self.sequence = sequence
-        self.currency = currency
-        self.counterpartyIBAN = counterpartyIBAN
-        self.requiresReview = requiresReview
-        self.isPrimary = isPrimary
-        self.settlementDate = settlementDate
+        self.channel = channel
         self.interestRate = interestRate
-        self.closedAt = closedAt
-        self.feeAmount = feeAmount
-        self.riskScore = riskScore
+        self.region = region
+        self.productCode = productCode
+        self.notes = notes
+        self.isPrimary = isPrimary
+        self.memo = memo
+        self.counterpartyIBAN = counterpartyIBAN
+        self.currency = currency
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case approvedBy = "approved_by"
-        case sequence = "sequence"
-        case currency = "currency"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case requiresReview = "requires_review"
-        case isPrimary = "is_primary"
-        case settlementDate = "settlement_date"
+        case channel = "channel"
         case interestRate = "interest_rate"
-        case closedAt = "closed_at"
-        case feeAmount = "fee_amount"
-        case riskScore = "risk_score"
+        case region = "region"
+        case productCode = "product_code"
+        case notes = "notes"
+        case isPrimary = "is_primary"
+        case memo = "memo"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case currency = "currency"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "approved_by", "sequence", "currency", "counterparty_i_b_a_n", "requires_review", "is_primary", "settlement_date", "interest_rate", "closed_at", "fee_amount", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "interest_rate", "region", "product_code", "notes", "is_primary", "memo", "counterparty_i_b_a_n", "currency", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            (approvedBy ?? ""),
-            String(sequence),
-            currency.rawValue,
-            counterpartyIBAN,
-            (requiresReview ? "Y" : "N"),
-            (isPrimary ? "Y" : "N"),
-            String(Int(settlementDate.timeIntervalSince1970)),
+            channel,
             String(interestRate),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(feeAmount),
-            String(riskScore),
+            region,
+            productCode,
+            notes.joined(separator: "|"),
+            (isPrimary ? "Y" : "N"),
+            (memo ?? ""),
+            counterpartyIBAN,
+            currency.rawValue,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "WholesaleTaxWithholding \(id) [\(status.rawValue)] \(accountNumber) · \(String(sequence)) · \(counterpartyIBAN) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "WholesaleTaxWithholding \(id) [\(status.rawValue)] \(channel) · \(region) · \(productCode) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "WHO") -> WholesaleTaxWithholding {
         WholesaleTaxWithholding(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            sequence: Int64(seed &* 13),
+            channel: "\(prefix)-0-\(seed)",
+            interestRate: Double(seed % 101) / 100.0,
+            region: "\(prefix)-2-\(seed)",
+            productCode: "\(prefix)-3-\(seed)",
+            notes: ["4", "\(seed)"],
+            isPrimary: seed % 4 == 0,
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            counterpartyIBAN: "\(prefix)-7-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            requiresReview: seed % 4 == 0,
-            isPrimary: seed % 2 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            interestRate: Double(seed % 108) / 100.0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            riskScore: Double(seed % 111) / 100.0,
             status: WholesaleTaxWithholdingStatus.allCases[seed % WholesaleTaxWithholdingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesaleTaxWithholding) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesaleTaxWithholding {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.region = Redaction.mask(region)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> WholesaleTaxWithholding {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> WholesaleTaxWithholding {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> WholesaleTaxWithholding {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> WholesaleTaxWithholding {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> WholesaleTaxWithholding {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> WholesaleTaxWithholding {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> WholesaleTaxWithholding {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> WholesaleTaxWithholding {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> WholesaleTaxWithholding {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesaleTaxWithholdingStatus) -> WholesaleTaxWithholding {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case interestRate
+        case region
+        case productCode
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [WholesaleTaxWithholding], by key: SortKey, ascending: Bool = true) -> [WholesaleTaxWithholding] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [WholesaleTaxWithholding]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

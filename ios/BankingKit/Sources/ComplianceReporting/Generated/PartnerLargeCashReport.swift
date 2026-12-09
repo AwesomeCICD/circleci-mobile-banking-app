@@ -6,67 +6,64 @@ import IBAN
 import AccountLedger
 
 public enum PartnerLargeCashReportStatus: String, Codable, CaseIterable, Sendable {
-    case expired
+    case submitted
+    case approved
+    case rejected
+    case settled
     case onHold
-    case inReview
-    case cancelled
+    case queued
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .cancelled: return true
+        case .rejected, .settled, .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: PartnerLargeCashReport.
-public struct PartnerLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PartnerLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
     public var riskScore: Double
-    public var requiresReview: Bool
-    public var isPrimary: Bool
-    public var customerID: String
-    public var productCode: String
-    public var notes: [String]
-    public var approvedBy: String?
-    public var settlementDate: Date
-    public var counterpartyIBAN: String
+    public var effectiveAt: Date
+    public var channel: String
     public var externalID: String
+    public var counterpartyIBAN: String
+    public var retryCount: Int64
+    public var customerID: String
     public var memo: String?
+    public var requiresReview: Bool
+    public var approvedBy: String?
     public var status: PartnerLargeCashReportStatus
 
-    public init(id: String, effectiveAt: Date, riskScore: Double, requiresReview: Bool, isPrimary: Bool, customerID: String, productCode: String, notes: [String], approvedBy: String?, settlementDate: Date, counterpartyIBAN: String, externalID: String, memo: String?, status: PartnerLargeCashReportStatus) {
+    public init(id: String, riskScore: Double, effectiveAt: Date, channel: String, externalID: String, counterpartyIBAN: String, retryCount: Int64, customerID: String, memo: String?, requiresReview: Bool, approvedBy: String?, status: PartnerLargeCashReportStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
         self.riskScore = riskScore
-        self.requiresReview = requiresReview
-        self.isPrimary = isPrimary
-        self.customerID = customerID
-        self.productCode = productCode
-        self.notes = notes
-        self.approvedBy = approvedBy
-        self.settlementDate = settlementDate
-        self.counterpartyIBAN = counterpartyIBAN
+        self.effectiveAt = effectiveAt
+        self.channel = channel
         self.externalID = externalID
+        self.counterpartyIBAN = counterpartyIBAN
+        self.retryCount = retryCount
+        self.customerID = customerID
         self.memo = memo
+        self.requiresReview = requiresReview
+        self.approvedBy = approvedBy
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
         case riskScore = "risk_score"
-        case requiresReview = "requires_review"
-        case isPrimary = "is_primary"
-        case customerID = "customer_i_d"
-        case productCode = "product_code"
-        case notes = "notes"
-        case approvedBy = "approved_by"
-        case settlementDate = "settlement_date"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case effectiveAt = "effective_at"
+        case channel = "channel"
         case externalID = "external_i_d"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case retryCount = "retry_count"
+        case customerID = "customer_i_d"
         case memo = "memo"
+        case requiresReview = "requires_review"
+        case approvedBy = "approved_by"
         case status = "status"
     }
 
@@ -74,58 +71,224 @@ public struct PartnerLargeCashReport: Codable, Hashable, Sendable, Identifiable,
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "risk_score", "requires_review", "is_primary", "customer_i_d", "product_code", "notes", "approved_by", "settlement_date", "counterparty_i_b_a_n", "external_i_d", "memo", "status"]
+    public static let csvHeader: [String] = ["id", "risk_score", "effective_at", "channel", "external_i_d", "counterparty_i_b_a_n", "retry_count", "customer_i_d", "memo", "requires_review", "approved_by", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
             String(riskScore),
-            (requiresReview ? "Y" : "N"),
-            (isPrimary ? "Y" : "N"),
-            customerID,
-            productCode,
-            notes.joined(separator: "|"),
-            (approvedBy ?? ""),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            counterpartyIBAN,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            channel,
             externalID,
+            counterpartyIBAN,
+            String(retryCount),
+            customerID,
             (memo ?? ""),
+            (requiresReview ? "Y" : "N"),
+            (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PartnerLargeCashReport \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(customerID) · \(productCode) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "PartnerLargeCashReport \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(channel) · \(externalID) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "PAR") -> PartnerLargeCashReport {
         PartnerLargeCashReport(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            riskScore: Double(seed % 101) / 100.0,
+            riskScore: Double(seed % 100) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            channel: "\(prefix)-2-\(seed)",
+            externalID: "\(prefix)-3-\(seed)",
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
+            retryCount: Int64(seed &* 16),
+            customerID: "\(prefix)-6-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
             requiresReview: seed % 4 == 0,
-            isPrimary: seed % 2 == 0,
-            customerID: "\(prefix)-4-\(seed)",
-            productCode: "\(prefix)-5-\(seed)",
-            notes: ["6", "\(seed)"],
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            counterpartyIBAN: "\(prefix)-9-\(seed)",
-            externalID: "\(prefix)-10-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
             status: PartnerLargeCashReportStatus.allCases[seed % PartnerLargeCashReportStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PartnerLargeCashReport) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PartnerLargeCashReport {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.customerID = Redaction.mask(customerID)
+        copy.memo = Redaction.mask(memo)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PartnerLargeCashReport {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PartnerLargeCashReport {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PartnerLargeCashReport {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PartnerLargeCashReport {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PartnerLargeCashReport {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PartnerLargeCashReport {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PartnerLargeCashReport {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PartnerLargeCashReport {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PartnerLargeCashReport {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PartnerLargeCashReport {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: PartnerLargeCashReportStatus) -> PartnerLargeCashReport {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case effectiveAt
+        case channel
+        case externalID
+        case counterpartyIBAN
+        case retryCount
+        case customerID
+    }
+
+    public static func sorted(_ records: [PartnerLargeCashReport], by key: SortKey, ascending: Bool = true) -> [PartnerLargeCashReport] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PartnerLargeCashReport]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

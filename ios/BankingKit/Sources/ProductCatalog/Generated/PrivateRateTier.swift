@@ -7,114 +7,303 @@ import Fees
 public enum PrivateRateTierStatus: String, Codable, CaseIterable, Sendable {
     case archived
     case active
-    case expired
+    case reversed
+    case failed
+    case draft
+    case cancelled
     case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .expired, .settled: return true
+        case .archived, .reversed, .failed, .cancelled, .settled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: PrivateRateTier.
-public struct PrivateRateTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateRateTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var sequence: Int64
-    public var isReconciled: Bool
-    public var settlementDate: Date
-    public var externalID: String
+    public var effectiveAt: Date
     public var region: String
-    public var exchangeRate: Double
+    public var approvedBy: String?
     public var postedAt: Date?
-    public var notes: [String]
-    public var productCode: String
-    public var retryCount: Int64
+    public var tags: [String]
+    public var exchangeRate: Double
+    public var memo: String?
+    public var externalID: String
+    public var closedAt: Date?
+    public var feeAmount: Money
+    public var sequence: Int64
     public var status: PrivateRateTierStatus
 
-    public init(id: String, sequence: Int64, isReconciled: Bool, settlementDate: Date, externalID: String, region: String, exchangeRate: Double, postedAt: Date?, notes: [String], productCode: String, retryCount: Int64, status: PrivateRateTierStatus) {
+    public init(id: String, effectiveAt: Date, region: String, approvedBy: String?, postedAt: Date?, tags: [String], exchangeRate: Double, memo: String?, externalID: String, closedAt: Date?, feeAmount: Money, sequence: Int64, status: PrivateRateTierStatus) {
         self.id = id
-        self.sequence = sequence
-        self.isReconciled = isReconciled
-        self.settlementDate = settlementDate
-        self.externalID = externalID
+        self.effectiveAt = effectiveAt
         self.region = region
-        self.exchangeRate = exchangeRate
+        self.approvedBy = approvedBy
         self.postedAt = postedAt
-        self.notes = notes
-        self.productCode = productCode
-        self.retryCount = retryCount
+        self.tags = tags
+        self.exchangeRate = exchangeRate
+        self.memo = memo
+        self.externalID = externalID
+        self.closedAt = closedAt
+        self.feeAmount = feeAmount
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case sequence = "sequence"
-        case isReconciled = "is_reconciled"
-        case settlementDate = "settlement_date"
-        case externalID = "external_i_d"
+        case effectiveAt = "effective_at"
         case region = "region"
-        case exchangeRate = "exchange_rate"
+        case approvedBy = "approved_by"
         case postedAt = "posted_at"
-        case notes = "notes"
-        case productCode = "product_code"
-        case retryCount = "retry_count"
+        case tags = "tags"
+        case exchangeRate = "exchange_rate"
+        case memo = "memo"
+        case externalID = "external_i_d"
+        case closedAt = "closed_at"
+        case feeAmount = "fee_amount"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "sequence", "is_reconciled", "settlement_date", "external_i_d", "region", "exchange_rate", "posted_at", "notes", "product_code", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "region", "approved_by", "posted_at", "tags", "exchange_rate", "memo", "external_i_d", "closed_at", "fee_amount", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(sequence),
-            (isReconciled ? "Y" : "N"),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            externalID,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             region,
-            String(exchangeRate),
+            (approvedBy ?? ""),
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            notes.joined(separator: "|"),
-            productCode,
-            String(retryCount),
+            tags.joined(separator: "|"),
+            String(exchangeRate),
+            (memo ?? ""),
+            externalID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(feeAmount),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateRateTier \(id) [\(status.rawValue)] \(String(sequence)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(externalID) · \(region)"
+        "PrivateRateTier \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region) · \(externalID) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateRateTier {
         PrivateRateTier(
             id: "\(prefix)-\(seed)",
-            sequence: Int64(seed &* 11),
-            isReconciled: seed % 3 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            externalID: "\(prefix)-3-\(seed)",
-            region: "\(prefix)-4-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            region: "\(prefix)-1-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            tags: ["4", "\(seed)"],
             exchangeRate: Double(seed % 105) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            notes: ["7", "\(seed)"],
-            productCode: "\(prefix)-8-\(seed)",
-            retryCount: Int64(seed &* 20),
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            externalID: "\(prefix)-7-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            feeAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 21),
             status: PrivateRateTierStatus.allCases[seed % PrivateRateTierStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateRateTier) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateRateTier {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PrivateRateTier {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PrivateRateTier {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PrivateRateTier {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PrivateRateTier {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> PrivateRateTier {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> PrivateRateTier {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PrivateRateTier {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PrivateRateTier {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PrivateRateTier {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PrivateRateTier {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PrivateRateTier {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateRateTierStatus) -> PrivateRateTier {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case region
+        case exchangeRate
+        case externalID
+        case feeAmount
+        case sequence
+    }
+
+    public static func sorted(_ records: [PrivateRateTier], by key: SortKey, ascending: Bool = true) -> [PrivateRateTier] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateRateTier]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

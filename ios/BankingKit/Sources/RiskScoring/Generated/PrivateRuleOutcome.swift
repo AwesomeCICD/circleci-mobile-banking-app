@@ -6,129 +6,275 @@ import Cards
 import Limits
 
 public enum PrivateRuleOutcomeStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case active
-    case failed
-    case expired
+    case inReview
+    case onHold
+    case rejected
+    case submitted
     case approved
+    case expired
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .expired: return true
+        case .rejected, .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: PrivateRuleOutcome.
-public struct PrivateRuleOutcome: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateRuleOutcome: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
-    public var postedAt: Date?
-    public var settlementDate: Date
-    public var notes: [String]
-    public var isReconciled: Bool
-    public var closedAt: Date?
-    public var interestRate: Double
-    public var merchantCategoryCode: Int64
+    public var createdAt: Date
     public var approvedBy: String?
-    public var externalID: String
-    public var productCode: String
-    public var counterpartyIBAN: String
+    public var closedAt: Date?
+    public var region: String
+    public var effectiveAt: Date
+    public var branchCode: String
+    public var retryCount: Int64
+    public var amount: Money
+    public var availableBalance: Money
     public var status: PrivateRuleOutcomeStatus
 
-    public init(id: String, channel: String, postedAt: Date?, settlementDate: Date, notes: [String], isReconciled: Bool, closedAt: Date?, interestRate: Double, merchantCategoryCode: Int64, approvedBy: String?, externalID: String, productCode: String, counterpartyIBAN: String, status: PrivateRuleOutcomeStatus) {
+    public init(id: String, createdAt: Date, approvedBy: String?, closedAt: Date?, region: String, effectiveAt: Date, branchCode: String, retryCount: Int64, amount: Money, availableBalance: Money, status: PrivateRuleOutcomeStatus) {
         self.id = id
-        self.channel = channel
-        self.postedAt = postedAt
-        self.settlementDate = settlementDate
-        self.notes = notes
-        self.isReconciled = isReconciled
-        self.closedAt = closedAt
-        self.interestRate = interestRate
-        self.merchantCategoryCode = merchantCategoryCode
+        self.createdAt = createdAt
         self.approvedBy = approvedBy
-        self.externalID = externalID
-        self.productCode = productCode
-        self.counterpartyIBAN = counterpartyIBAN
+        self.closedAt = closedAt
+        self.region = region
+        self.effectiveAt = effectiveAt
+        self.branchCode = branchCode
+        self.retryCount = retryCount
+        self.amount = amount
+        self.availableBalance = availableBalance
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
-        case postedAt = "posted_at"
-        case settlementDate = "settlement_date"
-        case notes = "notes"
-        case isReconciled = "is_reconciled"
-        case closedAt = "closed_at"
-        case interestRate = "interest_rate"
-        case merchantCategoryCode = "merchant_category_code"
+        case createdAt = "created_at"
         case approvedBy = "approved_by"
-        case externalID = "external_i_d"
-        case productCode = "product_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case closedAt = "closed_at"
+        case region = "region"
+        case effectiveAt = "effective_at"
+        case branchCode = "branch_code"
+        case retryCount = "retry_count"
+        case amount = "amount"
+        case availableBalance = "available_balance"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "posted_at", "settlement_date", "notes", "is_reconciled", "closed_at", "interest_rate", "merchant_category_code", "approved_by", "external_i_d", "product_code", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "approved_by", "closed_at", "region", "effective_at", "branch_code", "retry_count", "amount", "available_balance", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(settlementDate.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
-            (isReconciled ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(interestRate),
-            String(merchantCategoryCode),
+            String(Int(createdAt.timeIntervalSince1970)),
             (approvedBy ?? ""),
-            externalID,
-            productCode,
-            counterpartyIBAN,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            region,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            branchCode,
+            String(retryCount),
+            MoneyFormatter.format(amount),
+            MoneyFormatter.format(availableBalance),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateRuleOutcome \(id) [\(status.rawValue)] \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(externalID)"
+        "PrivateRuleOutcome \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(region) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateRuleOutcome {
         PrivateRuleOutcome(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            notes: ["3", "\(seed)"],
-            isReconciled: seed % 3 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            interestRate: Double(seed % 106) / 100.0,
-            merchantCategoryCode: Int64(seed &* 18),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
-            productCode: "\(prefix)-10-\(seed)",
-            counterpartyIBAN: "\(prefix)-11-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            region: "\(prefix)-3-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            branchCode: "\(prefix)-5-\(seed)",
+            retryCount: Int64(seed &* 17),
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
             status: PrivateRuleOutcomeStatus.allCases[seed % PrivateRuleOutcomeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateRuleOutcome) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateRuleOutcome {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.region = Redaction.mask(region)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PrivateRuleOutcome {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PrivateRuleOutcome {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PrivateRuleOutcome {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PrivateRuleOutcome {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PrivateRuleOutcome {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> PrivateRuleOutcome {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PrivateRuleOutcome {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> PrivateRuleOutcome {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> PrivateRuleOutcome {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateRuleOutcomeStatus) -> PrivateRuleOutcome {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case region
+        case effectiveAt
+        case branchCode
+        case retryCount
+        case amount
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [PrivateRuleOutcome], by key: SortKey, ascending: Bool = true) -> [PrivateRuleOutcome] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateRuleOutcome]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

@@ -4,141 +4,348 @@ import Foundation
 import BankingCore
 
 public enum DomesticBeneficiaryStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
     case failed
+    case pending
+    case queued
+    case submitted
     case inReview
-    case settled
-    case draft
     case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .settled, .reversed: return true
+        case .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: DomesticBeneficiary.
-public struct DomesticBeneficiary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticBeneficiary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var parentID: String?
-    public var customerID: String
-    public var retryCount: Int64
-    public var counterpartyIBAN: String
-    public var exchangeRate: Double
+    public var amount: Money
+    public var region: String
     public var memo: String?
-    public var closedAt: Date?
-    public var limitAmount: Money
-    public var isPrimary: Bool
     public var settlementDate: Date
+    public var interestRate: Double
+    public var requiresReview: Bool
+    public var currency: CurrencyCode
+    public var postedAt: Date?
     public var externalID: String
-    public var channel: String
-    public var createdAt: Date
-    public var reference: String
+    public var tags: [String]
+    public var effectiveAt: Date
+    public var approvedBy: String?
+    public var isReconciled: Bool
+    public var limitAmount: Money
     public var status: DomesticBeneficiaryStatus
 
-    public init(id: String, parentID: String?, customerID: String, retryCount: Int64, counterpartyIBAN: String, exchangeRate: Double, memo: String?, closedAt: Date?, limitAmount: Money, isPrimary: Bool, settlementDate: Date, externalID: String, channel: String, createdAt: Date, reference: String, status: DomesticBeneficiaryStatus) {
+    public init(id: String, amount: Money, region: String, memo: String?, settlementDate: Date, interestRate: Double, requiresReview: Bool, currency: CurrencyCode, postedAt: Date?, externalID: String, tags: [String], effectiveAt: Date, approvedBy: String?, isReconciled: Bool, limitAmount: Money, status: DomesticBeneficiaryStatus) {
         self.id = id
-        self.parentID = parentID
-        self.customerID = customerID
-        self.retryCount = retryCount
-        self.counterpartyIBAN = counterpartyIBAN
-        self.exchangeRate = exchangeRate
+        self.amount = amount
+        self.region = region
         self.memo = memo
-        self.closedAt = closedAt
-        self.limitAmount = limitAmount
-        self.isPrimary = isPrimary
         self.settlementDate = settlementDate
+        self.interestRate = interestRate
+        self.requiresReview = requiresReview
+        self.currency = currency
+        self.postedAt = postedAt
         self.externalID = externalID
-        self.channel = channel
-        self.createdAt = createdAt
-        self.reference = reference
+        self.tags = tags
+        self.effectiveAt = effectiveAt
+        self.approvedBy = approvedBy
+        self.isReconciled = isReconciled
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case parentID = "parent_i_d"
-        case customerID = "customer_i_d"
-        case retryCount = "retry_count"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case exchangeRate = "exchange_rate"
+        case amount = "amount"
+        case region = "region"
         case memo = "memo"
-        case closedAt = "closed_at"
-        case limitAmount = "limit_amount"
-        case isPrimary = "is_primary"
         case settlementDate = "settlement_date"
+        case interestRate = "interest_rate"
+        case requiresReview = "requires_review"
+        case currency = "currency"
+        case postedAt = "posted_at"
         case externalID = "external_i_d"
-        case channel = "channel"
-        case createdAt = "created_at"
-        case reference = "reference"
+        case tags = "tags"
+        case effectiveAt = "effective_at"
+        case approvedBy = "approved_by"
+        case isReconciled = "is_reconciled"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "customer_i_d", "retry_count", "counterparty_i_b_a_n", "exchange_rate", "memo", "closed_at", "limit_amount", "is_primary", "settlement_date", "external_i_d", "channel", "created_at", "reference", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "region", "memo", "settlement_date", "interest_rate", "requires_review", "currency", "posted_at", "external_i_d", "tags", "effective_at", "approved_by", "is_reconciled", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (parentID ?? ""),
-            customerID,
-            String(retryCount),
-            counterpartyIBAN,
-            String(exchangeRate),
+            MoneyFormatter.format(amount),
+            region,
             (memo ?? ""),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(limitAmount),
-            (isPrimary ? "Y" : "N"),
             String(Int(settlementDate.timeIntervalSince1970)),
+            String(interestRate),
+            (requiresReview ? "Y" : "N"),
+            currency.rawValue,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             externalID,
-            channel,
-            String(Int(createdAt.timeIntervalSince1970)),
-            reference,
+            tags.joined(separator: "|"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticBeneficiary \(id) [\(status.rawValue)] \(customerID) · \(String(retryCount)) · \(counterpartyIBAN) · \(MoneyFormatter.format(limitAmount))"
+        "DomesticBeneficiary \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(region) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticBeneficiary {
         DomesticBeneficiary(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            customerID: "\(prefix)-1-\(seed)",
-            retryCount: Int64(seed &* 13),
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            exchangeRate: Double(seed % 104) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            isPrimary: seed % 4 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            externalID: "\(prefix)-10-\(seed)",
-            channel: "\(prefix)-11-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            reference: "\(prefix)-13-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            region: "\(prefix)-1-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            interestRate: Double(seed % 104) / 100.0,
+            requiresReview: seed % 4 == 0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            externalID: "\(prefix)-8-\(seed)",
+            tags: ["9", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            isReconciled: seed % 2 == 0,
+            limitAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
             status: DomesticBeneficiaryStatus.allCases[seed % DomesticBeneficiaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticBeneficiary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticBeneficiary {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        copy.externalID = Redaction.mask(externalID)
+        copy.tags = Redaction.mask(tags)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DomesticBeneficiary {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DomesticBeneficiary {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DomesticBeneficiary {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DomesticBeneficiary {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DomesticBeneficiary {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DomesticBeneficiary {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DomesticBeneficiary {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DomesticBeneficiary {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DomesticBeneficiary {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DomesticBeneficiary {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DomesticBeneficiary {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DomesticBeneficiary {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DomesticBeneficiary {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DomesticBeneficiary {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticBeneficiaryStatus) -> DomesticBeneficiary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case region
+        case settlementDate
+        case interestRate
+        case externalID
+        case effectiveAt
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [DomesticBeneficiary], by key: SortKey, ascending: Bool = true) -> [DomesticBeneficiary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticBeneficiary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

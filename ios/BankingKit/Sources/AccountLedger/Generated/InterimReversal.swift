@@ -4,111 +4,264 @@ import Foundation
 import BankingCore
 
 public enum InterimReversalStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case onHold
-    case expired
-    case approved
+    case pending
+    case submitted
+    case archived
+    case cancelled
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .expired: return true
+        case .archived, .cancelled, .settled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: InterimReversal.
-public struct InterimReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InterimReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var sequence: Int64
+    public var postedAt: Date?
+    public var retryCount: Int64
+    public var customerID: String
+    public var channel: String
+    public var externalID: String
+    public var availableBalance: Money
+    public var isPrimary: Bool
+    public var memo: String?
     public var currency: CurrencyCode
-    public var accountNumber: String
-    public var merchantCategoryCode: Int64
-    public var exchangeRate: Double
-    public var counterpartyIBAN: String
-    public var notes: [String]
-    public var riskScore: Double
-    public var tags: [String]
     public var status: InterimReversalStatus
 
-    public init(id: String, sequence: Int64, currency: CurrencyCode, accountNumber: String, merchantCategoryCode: Int64, exchangeRate: Double, counterpartyIBAN: String, notes: [String], riskScore: Double, tags: [String], status: InterimReversalStatus) {
+    public init(id: String, postedAt: Date?, retryCount: Int64, customerID: String, channel: String, externalID: String, availableBalance: Money, isPrimary: Bool, memo: String?, currency: CurrencyCode, status: InterimReversalStatus) {
         self.id = id
-        self.sequence = sequence
+        self.postedAt = postedAt
+        self.retryCount = retryCount
+        self.customerID = customerID
+        self.channel = channel
+        self.externalID = externalID
+        self.availableBalance = availableBalance
+        self.isPrimary = isPrimary
+        self.memo = memo
         self.currency = currency
-        self.accountNumber = accountNumber
-        self.merchantCategoryCode = merchantCategoryCode
-        self.exchangeRate = exchangeRate
-        self.counterpartyIBAN = counterpartyIBAN
-        self.notes = notes
-        self.riskScore = riskScore
-        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case sequence = "sequence"
+        case postedAt = "posted_at"
+        case retryCount = "retry_count"
+        case customerID = "customer_i_d"
+        case channel = "channel"
+        case externalID = "external_i_d"
+        case availableBalance = "available_balance"
+        case isPrimary = "is_primary"
+        case memo = "memo"
         case currency = "currency"
-        case accountNumber = "account_number"
-        case merchantCategoryCode = "merchant_category_code"
-        case exchangeRate = "exchange_rate"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case notes = "notes"
-        case riskScore = "risk_score"
-        case tags = "tags"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "sequence", "currency", "account_number", "merchant_category_code", "exchange_rate", "counterparty_i_b_a_n", "notes", "risk_score", "tags", "status"]
+    public static let csvHeader: [String] = ["id", "posted_at", "retry_count", "customer_i_d", "channel", "external_i_d", "available_balance", "is_primary", "memo", "currency", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(sequence),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(retryCount),
+            customerID,
+            channel,
+            externalID,
+            MoneyFormatter.format(availableBalance),
+            (isPrimary ? "Y" : "N"),
+            (memo ?? ""),
             currency.rawValue,
-            accountNumber,
-            String(merchantCategoryCode),
-            String(exchangeRate),
-            counterpartyIBAN,
-            notes.joined(separator: "|"),
-            String(riskScore),
-            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InterimReversal \(id) [\(status.rawValue)] \(String(sequence)) · \(accountNumber) · \(String(merchantCategoryCode)) · \(counterpartyIBAN)"
+        "InterimReversal \(id) [\(status.rawValue)] \(String(retryCount)) · \(customerID) · \(channel) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "INT") -> InterimReversal {
         InterimReversal(
             id: "\(prefix)-\(seed)",
-            sequence: Int64(seed &* 11),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            retryCount: Int64(seed &* 12),
+            customerID: "\(prefix)-2-\(seed)",
+            channel: "\(prefix)-3-\(seed)",
+            externalID: "\(prefix)-4-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            isPrimary: seed % 2 == 0,
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            accountNumber: "\(prefix)-2-\(seed)",
-            merchantCategoryCode: Int64(seed &* 14),
-            exchangeRate: Double(seed % 104) / 100.0,
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            notes: ["6", "\(seed)"],
-            riskScore: Double(seed % 107) / 100.0,
-            tags: ["8", "\(seed)"],
             status: InterimReversalStatus.allCases[seed % InterimReversalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InterimReversal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InterimReversal {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> InterimReversal {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InterimReversal {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> InterimReversal {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> InterimReversal {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InterimReversal {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> InterimReversal {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InterimReversal {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InterimReversal {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InterimReversal {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: InterimReversalStatus) -> InterimReversal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case customerID
+        case channel
+        case externalID
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [InterimReversal], by key: SortKey, ascending: Bool = true) -> [InterimReversal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InterimReversal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

@@ -4,118 +4,351 @@ import Foundation
 import BankingCore
 
 public enum ConsumerPostalAddressStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case pending
-    case queued
-    case failed
-    case submitted
     case draft
     case active
+    case rejected
     case cancelled
+    case inReview
+    case onHold
+    case queued
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .failed, .cancelled: return true
+        case .rejected, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: ConsumerPostalAddress.
-public struct ConsumerPostalAddress: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerPostalAddress: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var postedAt: Date?
-    public var currency: CurrencyCode
+    public var createdAt: Date
     public var externalID: String
+    public var requiresReview: Bool
     public var merchantCategoryCode: Int64
+    public var closedAt: Date?
+    public var tags: [String]
     public var retryCount: Int64
-    public var settlementDate: Date
-    public var isReconciled: Bool
-    public var effectiveAt: Date
-    public var limitAmount: Money
-    public var amount: Money
+    public var currency: CurrencyCode
+    public var postedAt: Date?
+    public var parentID: String?
+    public var interestRate: Double
+    public var sequence: Int64
+    public var notes: [String]
+    public var isPrimary: Bool
     public var status: ConsumerPostalAddressStatus
 
-    public init(id: String, postedAt: Date?, currency: CurrencyCode, externalID: String, merchantCategoryCode: Int64, retryCount: Int64, settlementDate: Date, isReconciled: Bool, effectiveAt: Date, limitAmount: Money, amount: Money, status: ConsumerPostalAddressStatus) {
+    public init(id: String, createdAt: Date, externalID: String, requiresReview: Bool, merchantCategoryCode: Int64, closedAt: Date?, tags: [String], retryCount: Int64, currency: CurrencyCode, postedAt: Date?, parentID: String?, interestRate: Double, sequence: Int64, notes: [String], isPrimary: Bool, status: ConsumerPostalAddressStatus) {
         self.id = id
-        self.postedAt = postedAt
-        self.currency = currency
+        self.createdAt = createdAt
         self.externalID = externalID
+        self.requiresReview = requiresReview
         self.merchantCategoryCode = merchantCategoryCode
+        self.closedAt = closedAt
+        self.tags = tags
         self.retryCount = retryCount
-        self.settlementDate = settlementDate
-        self.isReconciled = isReconciled
-        self.effectiveAt = effectiveAt
-        self.limitAmount = limitAmount
-        self.amount = amount
+        self.currency = currency
+        self.postedAt = postedAt
+        self.parentID = parentID
+        self.interestRate = interestRate
+        self.sequence = sequence
+        self.notes = notes
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case postedAt = "posted_at"
-        case currency = "currency"
+        case createdAt = "created_at"
         case externalID = "external_i_d"
+        case requiresReview = "requires_review"
         case merchantCategoryCode = "merchant_category_code"
+        case closedAt = "closed_at"
+        case tags = "tags"
         case retryCount = "retry_count"
-        case settlementDate = "settlement_date"
-        case isReconciled = "is_reconciled"
-        case effectiveAt = "effective_at"
-        case limitAmount = "limit_amount"
-        case amount = "amount"
+        case currency = "currency"
+        case postedAt = "posted_at"
+        case parentID = "parent_i_d"
+        case interestRate = "interest_rate"
+        case sequence = "sequence"
+        case notes = "notes"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "posted_at", "currency", "external_i_d", "merchant_category_code", "retry_count", "settlement_date", "is_reconciled", "effective_at", "limit_amount", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "external_i_d", "requires_review", "merchant_category_code", "closed_at", "tags", "retry_count", "currency", "posted_at", "parent_i_d", "interest_rate", "sequence", "notes", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            currency.rawValue,
+            String(Int(createdAt.timeIntervalSince1970)),
             externalID,
+            (requiresReview ? "Y" : "N"),
             String(merchantCategoryCode),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            tags.joined(separator: "|"),
             String(retryCount),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(limitAmount),
-            MoneyFormatter.format(amount),
+            currency.rawValue,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (parentID ?? ""),
+            String(interestRate),
+            String(sequence),
+            notes.joined(separator: "|"),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerPostalAddress \(id) [\(status.rawValue)] \(externalID) · \(String(merchantCategoryCode)) · \(String(retryCount)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "ConsumerPostalAddress \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(externalID) · \(String(merchantCategoryCode)) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerPostalAddress {
         ConsumerPostalAddress(
             id: "\(prefix)-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            externalID: "\(prefix)-2-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            externalID: "\(prefix)-1-\(seed)",
+            requiresReview: seed % 4 == 0,
             merchantCategoryCode: Int64(seed &* 14),
-            retryCount: Int64(seed &* 15),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            isReconciled: seed % 2 == 0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            tags: ["5", "\(seed)"],
+            retryCount: Int64(seed &* 17),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            interestRate: Double(seed % 110) / 100.0,
+            sequence: Int64(seed &* 22),
+            notes: ["12", "\(seed)"],
+            isPrimary: seed % 3 == 0,
             status: ConsumerPostalAddressStatus.allCases[seed % ConsumerPostalAddressStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerPostalAddress) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerPostalAddress {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.tags = Redaction.mask(tags)
+        copy.parentID = Redaction.mask(parentID)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ConsumerPostalAddress {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ConsumerPostalAddress {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ConsumerPostalAddress {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> ConsumerPostalAddress {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ConsumerPostalAddress {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> ConsumerPostalAddress {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> ConsumerPostalAddress {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> ConsumerPostalAddress {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> ConsumerPostalAddress {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ConsumerPostalAddress {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> ConsumerPostalAddress {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> ConsumerPostalAddress {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ConsumerPostalAddress {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ConsumerPostalAddress {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerPostalAddressStatus) -> ConsumerPostalAddress {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case externalID
+        case merchantCategoryCode
+        case retryCount
+        case interestRate
+        case sequence
+    }
+
+    public static func sorted(_ records: [ConsumerPostalAddress], by key: SortKey, ascending: Bool = true) -> [ConsumerPostalAddress] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerPostalAddress]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

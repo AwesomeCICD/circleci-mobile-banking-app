@@ -6,148 +6,339 @@ import IBAN
 import AccountLedger
 
 public enum TreasuryAuditTrailEntryStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case expired
     case failed
-    case inReview
-    case rejected
+    case settled
+    case submitted
+    case archived
+    case expired
     case queued
-    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .failed, .rejected: return true
+        case .failed, .settled, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: TreasuryAuditTrailEntry.
-public struct TreasuryAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct TreasuryAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var feeAmount: Money
-    public var isReconciled: Bool
-    public var reference: String
-    public var productCode: String
-    public var limitAmount: Money
-    public var closedAt: Date?
-    public var requiresReview: Bool
-    public var amount: Money
     public var accountNumber: String
+    public var reference: String
+    public var parentID: String?
+    public var approvedBy: String?
+    public var isReconciled: Bool
+    public var riskScore: Double
+    public var customerID: String
+    public var createdAt: Date
+    public var exchangeRate: Double
     public var channel: String
-    public var notes: [String]
-    public var branchCode: String
-    public var tags: [String]
-    public var isPrimary: Bool
+    public var currency: CurrencyCode
+    public var amount: Money
+    public var closedAt: Date?
     public var status: TreasuryAuditTrailEntryStatus
 
-    public init(id: String, retryCount: Int64, feeAmount: Money, isReconciled: Bool, reference: String, productCode: String, limitAmount: Money, closedAt: Date?, requiresReview: Bool, amount: Money, accountNumber: String, channel: String, notes: [String], branchCode: String, tags: [String], isPrimary: Bool, status: TreasuryAuditTrailEntryStatus) {
+    public init(id: String, accountNumber: String, reference: String, parentID: String?, approvedBy: String?, isReconciled: Bool, riskScore: Double, customerID: String, createdAt: Date, exchangeRate: Double, channel: String, currency: CurrencyCode, amount: Money, closedAt: Date?, status: TreasuryAuditTrailEntryStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.feeAmount = feeAmount
-        self.isReconciled = isReconciled
-        self.reference = reference
-        self.productCode = productCode
-        self.limitAmount = limitAmount
-        self.closedAt = closedAt
-        self.requiresReview = requiresReview
-        self.amount = amount
         self.accountNumber = accountNumber
+        self.reference = reference
+        self.parentID = parentID
+        self.approvedBy = approvedBy
+        self.isReconciled = isReconciled
+        self.riskScore = riskScore
+        self.customerID = customerID
+        self.createdAt = createdAt
+        self.exchangeRate = exchangeRate
         self.channel = channel
-        self.notes = notes
-        self.branchCode = branchCode
-        self.tags = tags
-        self.isPrimary = isPrimary
+        self.currency = currency
+        self.amount = amount
+        self.closedAt = closedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case feeAmount = "fee_amount"
-        case isReconciled = "is_reconciled"
-        case reference = "reference"
-        case productCode = "product_code"
-        case limitAmount = "limit_amount"
-        case closedAt = "closed_at"
-        case requiresReview = "requires_review"
-        case amount = "amount"
         case accountNumber = "account_number"
+        case reference = "reference"
+        case parentID = "parent_i_d"
+        case approvedBy = "approved_by"
+        case isReconciled = "is_reconciled"
+        case riskScore = "risk_score"
+        case customerID = "customer_i_d"
+        case createdAt = "created_at"
+        case exchangeRate = "exchange_rate"
         case channel = "channel"
-        case notes = "notes"
-        case branchCode = "branch_code"
-        case tags = "tags"
-        case isPrimary = "is_primary"
+        case currency = "currency"
+        case amount = "amount"
+        case closedAt = "closed_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "fee_amount", "is_reconciled", "reference", "product_code", "limit_amount", "closed_at", "requires_review", "amount", "account_number", "channel", "notes", "branch_code", "tags", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "reference", "parent_i_d", "approved_by", "is_reconciled", "risk_score", "customer_i_d", "created_at", "exchange_rate", "channel", "currency", "amount", "closed_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            MoneyFormatter.format(feeAmount),
-            (isReconciled ? "Y" : "N"),
-            reference,
-            productCode,
-            MoneyFormatter.format(limitAmount),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (requiresReview ? "Y" : "N"),
-            MoneyFormatter.format(amount),
             accountNumber,
+            reference,
+            (parentID ?? ""),
+            (approvedBy ?? ""),
+            (isReconciled ? "Y" : "N"),
+            String(riskScore),
+            customerID,
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(exchangeRate),
             channel,
-            notes.joined(separator: "|"),
-            branchCode,
-            tags.joined(separator: "|"),
-            (isPrimary ? "Y" : "N"),
+            currency.rawValue,
+            MoneyFormatter.format(amount),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "TreasuryAuditTrailEntry \(id) [\(status.rawValue)] \(String(retryCount)) · \(MoneyFormatter.format(feeAmount)) · \(reference) · \(productCode)"
+        "TreasuryAuditTrailEntry \(id) [\(status.rawValue)] \(accountNumber) · \(reference) · \(customerID) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "TRE") -> TreasuryAuditTrailEntry {
         TreasuryAuditTrailEntry(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            isReconciled: seed % 4 == 0,
-            reference: "\(prefix)-3-\(seed)",
-            productCode: "\(prefix)-4-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            requiresReview: seed % 3 == 0,
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            accountNumber: "\(prefix)-9-\(seed)",
-            channel: "\(prefix)-10-\(seed)",
-            notes: ["11", "\(seed)"],
-            branchCode: "\(prefix)-12-\(seed)",
-            tags: ["13", "\(seed)"],
-            isPrimary: seed % 4 == 0,
+            accountNumber: "\(prefix)-0-\(seed)",
+            reference: "\(prefix)-1-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            isReconciled: seed % 3 == 0,
+            riskScore: Double(seed % 105) / 100.0,
+            customerID: "\(prefix)-6-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            exchangeRate: Double(seed % 108) / 100.0,
+            channel: "\(prefix)-9-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
             status: TreasuryAuditTrailEntryStatus.allCases[seed % TreasuryAuditTrailEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: TreasuryAuditTrailEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        copy.parentID = Redaction.mask(parentID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: TreasuryAuditTrailEntryStatus) -> TreasuryAuditTrailEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case reference
+        case riskScore
+        case customerID
+        case createdAt
+        case exchangeRate
+        case channel
+        case amount
+    }
+
+    public static func sorted(_ records: [TreasuryAuditTrailEntry], by key: SortKey, ascending: Bool = true) -> [TreasuryAuditTrailEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [TreasuryAuditTrailEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

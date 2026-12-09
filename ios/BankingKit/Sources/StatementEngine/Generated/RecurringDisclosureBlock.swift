@@ -5,114 +5,308 @@ import BankingCore
 import AccountLedger
 
 public enum RecurringDisclosureBlockStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case submitted
     case reversed
-    case rejected
     case onHold
+    case archived
     case draft
-    case pending
     case failed
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed, .rejected, .failed: return true
+        case .reversed, .archived, .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: RecurringDisclosureBlock.
-public struct RecurringDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var availableBalance: Money
-    public var reference: String
-    public var branchCode: String
+    public var limitAmount: Money
+    public var isReconciled: Bool
+    public var closedAt: Date?
+    public var postedAt: Date?
+    public var parentID: String?
+    public var channel: String
+    public var retryCount: Int64
     public var sequence: Int64
-    public var approvedBy: String?
+    public var exchangeRate: Double
     public var effectiveAt: Date
-    public var notes: [String]
-    public var requiresReview: Bool
-    public var accountNumber: String
+    public var customerID: String
     public var status: RecurringDisclosureBlockStatus
 
-    public init(id: String, availableBalance: Money, reference: String, branchCode: String, sequence: Int64, approvedBy: String?, effectiveAt: Date, notes: [String], requiresReview: Bool, accountNumber: String, status: RecurringDisclosureBlockStatus) {
+    public init(id: String, limitAmount: Money, isReconciled: Bool, closedAt: Date?, postedAt: Date?, parentID: String?, channel: String, retryCount: Int64, sequence: Int64, exchangeRate: Double, effectiveAt: Date, customerID: String, status: RecurringDisclosureBlockStatus) {
         self.id = id
-        self.availableBalance = availableBalance
-        self.reference = reference
-        self.branchCode = branchCode
+        self.limitAmount = limitAmount
+        self.isReconciled = isReconciled
+        self.closedAt = closedAt
+        self.postedAt = postedAt
+        self.parentID = parentID
+        self.channel = channel
+        self.retryCount = retryCount
         self.sequence = sequence
-        self.approvedBy = approvedBy
+        self.exchangeRate = exchangeRate
         self.effectiveAt = effectiveAt
-        self.notes = notes
-        self.requiresReview = requiresReview
-        self.accountNumber = accountNumber
+        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case availableBalance = "available_balance"
-        case reference = "reference"
-        case branchCode = "branch_code"
+        case limitAmount = "limit_amount"
+        case isReconciled = "is_reconciled"
+        case closedAt = "closed_at"
+        case postedAt = "posted_at"
+        case parentID = "parent_i_d"
+        case channel = "channel"
+        case retryCount = "retry_count"
         case sequence = "sequence"
-        case approvedBy = "approved_by"
+        case exchangeRate = "exchange_rate"
         case effectiveAt = "effective_at"
-        case notes = "notes"
-        case requiresReview = "requires_review"
-        case accountNumber = "account_number"
+        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "available_balance", "reference", "branch_code", "sequence", "approved_by", "effective_at", "notes", "requires_review", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "limit_amount", "is_reconciled", "closed_at", "posted_at", "parent_i_d", "channel", "retry_count", "sequence", "exchange_rate", "effective_at", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(availableBalance),
-            reference,
-            branchCode,
+            MoneyFormatter.format(limitAmount),
+            (isReconciled ? "Y" : "N"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (parentID ?? ""),
+            channel,
+            String(retryCount),
             String(sequence),
-            (approvedBy ?? ""),
+            String(exchangeRate),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
-            (requiresReview ? "Y" : "N"),
-            accountNumber,
+            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringDisclosureBlock \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(reference) · \(branchCode) · \(String(sequence))"
+        "RecurringDisclosureBlock \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(channel) · \(String(retryCount)) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringDisclosureBlock {
         RecurringDisclosureBlock(
             id: "\(prefix)-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-1-\(seed)",
-            branchCode: "\(prefix)-2-\(seed)",
-            sequence: Int64(seed &* 14),
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            notes: ["6", "\(seed)"],
-            requiresReview: seed % 3 == 0,
-            accountNumber: "\(prefix)-8-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            isReconciled: seed % 3 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            channel: "\(prefix)-5-\(seed)",
+            retryCount: Int64(seed &* 17),
+            sequence: Int64(seed &* 18),
+            exchangeRate: Double(seed % 108) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            customerID: "\(prefix)-10-\(seed)",
             status: RecurringDisclosureBlockStatus.allCases[seed % RecurringDisclosureBlockStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringDisclosureBlock) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringDisclosureBlock {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringDisclosureBlockStatus) -> RecurringDisclosureBlock {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case channel
+        case retryCount
+        case sequence
+        case exchangeRate
+        case effectiveAt
+        case customerID
+    }
+
+    public static func sorted(_ records: [RecurringDisclosureBlock], by key: SortKey, ascending: Bool = true) -> [RecurringDisclosureBlock] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringDisclosureBlock]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

@@ -5,119 +5,258 @@ import BankingCore
 import Fees
 
 public enum CrossBorderCardProductStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case active
-    case inReview
     case pending
-    case onHold
+    case archived
+    case cancelled
+    case rejected
+    case failed
+    case queued
+    case expired
 
     public var isTerminal: Bool {
         switch self {
+        case .archived, .cancelled, .rejected, .failed, .expired: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: CrossBorderCardProduct.
-public struct CrossBorderCardProduct: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderCardProduct: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var settlementDate: Date
-    public var requiresReview: Bool
-    public var riskScore: Double
-    public var createdAt: Date
-    public var exchangeRate: Double
-    public var isPrimary: Bool
-    public var currency: CurrencyCode
-    public var reference: String
     public var counterpartyIBAN: String
-    public var productCode: String
+    public var currency: CurrencyCode
+    public var approvedBy: String?
+    public var settlementDate: Date
+    public var customerID: String
+    public var amount: Money
+    public var isReconciled: Bool
+    public var notes: [String]
+    public var postedAt: Date?
     public var status: CrossBorderCardProductStatus
 
-    public init(id: String, interestRate: Double, settlementDate: Date, requiresReview: Bool, riskScore: Double, createdAt: Date, exchangeRate: Double, isPrimary: Bool, currency: CurrencyCode, reference: String, counterpartyIBAN: String, productCode: String, status: CrossBorderCardProductStatus) {
+    public init(id: String, counterpartyIBAN: String, currency: CurrencyCode, approvedBy: String?, settlementDate: Date, customerID: String, amount: Money, isReconciled: Bool, notes: [String], postedAt: Date?, status: CrossBorderCardProductStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.settlementDate = settlementDate
-        self.requiresReview = requiresReview
-        self.riskScore = riskScore
-        self.createdAt = createdAt
-        self.exchangeRate = exchangeRate
-        self.isPrimary = isPrimary
-        self.currency = currency
-        self.reference = reference
         self.counterpartyIBAN = counterpartyIBAN
-        self.productCode = productCode
+        self.currency = currency
+        self.approvedBy = approvedBy
+        self.settlementDate = settlementDate
+        self.customerID = customerID
+        self.amount = amount
+        self.isReconciled = isReconciled
+        self.notes = notes
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case settlementDate = "settlement_date"
-        case requiresReview = "requires_review"
-        case riskScore = "risk_score"
-        case createdAt = "created_at"
-        case exchangeRate = "exchange_rate"
-        case isPrimary = "is_primary"
-        case currency = "currency"
-        case reference = "reference"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case productCode = "product_code"
+        case currency = "currency"
+        case approvedBy = "approved_by"
+        case settlementDate = "settlement_date"
+        case customerID = "customer_i_d"
+        case amount = "amount"
+        case isReconciled = "is_reconciled"
+        case notes = "notes"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "settlement_date", "requires_review", "risk_score", "created_at", "exchange_rate", "is_primary", "currency", "reference", "counterparty_i_b_a_n", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "currency", "approved_by", "settlement_date", "customer_i_d", "amount", "is_reconciled", "notes", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (requiresReview ? "Y" : "N"),
-            String(riskScore),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(exchangeRate),
-            (isPrimary ? "Y" : "N"),
-            currency.rawValue,
-            reference,
             counterpartyIBAN,
-            productCode,
+            currency.rawValue,
+            (approvedBy ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            customerID,
+            MoneyFormatter.format(amount),
+            (isReconciled ? "Y" : "N"),
+            notes.joined(separator: "|"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderCardProduct \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(reference) · \(counterpartyIBAN)"
+        "CrossBorderCardProduct \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(customerID) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderCardProduct {
         CrossBorderCardProduct(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            requiresReview: seed % 4 == 0,
-            riskScore: Double(seed % 103) / 100.0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            exchangeRate: Double(seed % 105) / 100.0,
-            isPrimary: seed % 2 == 0,
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            reference: "\(prefix)-8-\(seed)",
-            counterpartyIBAN: "\(prefix)-9-\(seed)",
-            productCode: "\(prefix)-10-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            customerID: "\(prefix)-4-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            isReconciled: seed % 2 == 0,
+            notes: ["7", "\(seed)"],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
             status: CrossBorderCardProductStatus.allCases[seed % CrossBorderCardProductStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderCardProduct) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderCardProduct {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> CrossBorderCardProduct {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CrossBorderCardProduct {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CrossBorderCardProduct {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CrossBorderCardProduct {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderCardProduct {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CrossBorderCardProduct {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CrossBorderCardProduct {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderCardProduct {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CrossBorderCardProduct {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderCardProductStatus) -> CrossBorderCardProduct {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case settlementDate
+        case customerID
+        case amount
+    }
+
+    public static func sorted(_ records: [CrossBorderCardProduct], by key: SortKey, ascending: Bool = true) -> [CrossBorderCardProduct] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderCardProduct]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

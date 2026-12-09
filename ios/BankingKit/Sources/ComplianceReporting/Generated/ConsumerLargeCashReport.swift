@@ -6,138 +6,304 @@ import IBAN
 import AccountLedger
 
 public enum ConsumerLargeCashReportStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case onHold
-    case draft
-    case cancelled
-    case rejected
+    case failed
+    case pending
     case settled
-    case reversed
+    case active
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .rejected, .settled, .reversed: return true
+        case .failed, .settled, .archived: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: ConsumerLargeCashReport.
-public struct ConsumerLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var requiresReview: Bool
-    public var approvedBy: String?
-    public var merchantCategoryCode: Int64
-    public var limitAmount: Money
-    public var exchangeRate: Double
     public var riskScore: Double
-    public var region: String
-    public var tags: [String]
+    public var productCode: String
+    public var exchangeRate: Double
+    public var parentID: String?
     public var customerID: String
-    public var availableBalance: Money
-    public var closedAt: Date?
-    public var counterpartyIBAN: String
     public var amount: Money
+    public var accountNumber: String
+    public var currency: CurrencyCode
+    public var tags: [String]
+    public var createdAt: Date
+    public var isReconciled: Bool
     public var status: ConsumerLargeCashReportStatus
 
-    public init(id: String, requiresReview: Bool, approvedBy: String?, merchantCategoryCode: Int64, limitAmount: Money, exchangeRate: Double, riskScore: Double, region: String, tags: [String], customerID: String, availableBalance: Money, closedAt: Date?, counterpartyIBAN: String, amount: Money, status: ConsumerLargeCashReportStatus) {
+    public init(id: String, riskScore: Double, productCode: String, exchangeRate: Double, parentID: String?, customerID: String, amount: Money, accountNumber: String, currency: CurrencyCode, tags: [String], createdAt: Date, isReconciled: Bool, status: ConsumerLargeCashReportStatus) {
         self.id = id
-        self.requiresReview = requiresReview
-        self.approvedBy = approvedBy
-        self.merchantCategoryCode = merchantCategoryCode
-        self.limitAmount = limitAmount
-        self.exchangeRate = exchangeRate
         self.riskScore = riskScore
-        self.region = region
-        self.tags = tags
+        self.productCode = productCode
+        self.exchangeRate = exchangeRate
+        self.parentID = parentID
         self.customerID = customerID
-        self.availableBalance = availableBalance
-        self.closedAt = closedAt
-        self.counterpartyIBAN = counterpartyIBAN
         self.amount = amount
+        self.accountNumber = accountNumber
+        self.currency = currency
+        self.tags = tags
+        self.createdAt = createdAt
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case requiresReview = "requires_review"
-        case approvedBy = "approved_by"
-        case merchantCategoryCode = "merchant_category_code"
-        case limitAmount = "limit_amount"
-        case exchangeRate = "exchange_rate"
         case riskScore = "risk_score"
-        case region = "region"
-        case tags = "tags"
+        case productCode = "product_code"
+        case exchangeRate = "exchange_rate"
+        case parentID = "parent_i_d"
         case customerID = "customer_i_d"
-        case availableBalance = "available_balance"
-        case closedAt = "closed_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
         case amount = "amount"
+        case accountNumber = "account_number"
+        case currency = "currency"
+        case tags = "tags"
+        case createdAt = "created_at"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "requires_review", "approved_by", "merchant_category_code", "limit_amount", "exchange_rate", "risk_score", "region", "tags", "customer_i_d", "available_balance", "closed_at", "counterparty_i_b_a_n", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "risk_score", "product_code", "exchange_rate", "parent_i_d", "customer_i_d", "amount", "account_number", "currency", "tags", "created_at", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (requiresReview ? "Y" : "N"),
-            (approvedBy ?? ""),
-            String(merchantCategoryCode),
-            MoneyFormatter.format(limitAmount),
-            String(exchangeRate),
             String(riskScore),
-            region,
-            tags.joined(separator: "|"),
+            productCode,
+            String(exchangeRate),
+            (parentID ?? ""),
             customerID,
-            MoneyFormatter.format(availableBalance),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            counterpartyIBAN,
             MoneyFormatter.format(amount),
+            accountNumber,
+            currency.rawValue,
+            tags.joined(separator: "|"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerLargeCashReport \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(MoneyFormatter.format(limitAmount)) · \(region) · \(customerID)"
+        "ConsumerLargeCashReport \(id) [\(status.rawValue)] \(productCode) · \(customerID) · \(MoneyFormatter.format(amount)) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerLargeCashReport {
         ConsumerLargeCashReport(
             id: "\(prefix)-\(seed)",
-            requiresReview: seed % 2 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            merchantCategoryCode: Int64(seed &* 13),
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 104) / 100.0,
-            riskScore: Double(seed % 105) / 100.0,
-            region: "\(prefix)-6-\(seed)",
-            tags: ["7", "\(seed)"],
-            customerID: "\(prefix)-8-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
-            counterpartyIBAN: "\(prefix)-11-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 100) / 100.0,
+            productCode: "\(prefix)-1-\(seed)",
+            exchangeRate: Double(seed % 102) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            customerID: "\(prefix)-4-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-6-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            tags: ["8", "\(seed)"],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            isReconciled: seed % 3 == 0,
             status: ConsumerLargeCashReportStatus.allCases[seed % ConsumerLargeCashReportStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerLargeCashReport) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerLargeCashReport {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerLargeCashReportStatus) -> ConsumerLargeCashReport {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case productCode
+        case exchangeRate
+        case customerID
+        case amount
+        case accountNumber
+        case createdAt
+    }
+
+    public static func sorted(_ records: [ConsumerLargeCashReport], by key: SortKey, ascending: Bool = true) -> [ConsumerLargeCashReport] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerLargeCashReport]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

@@ -5,138 +5,258 @@ import BankingCore
 import AccountLedger
 
 public enum DomesticTransactionGroupStatus: String, Codable, CaseIterable, Sendable {
-    case active
-    case draft
     case archived
+    case reversed
+    case submitted
+    case rejected
     case settled
-    case onHold
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled: return true
+        case .archived, .reversed, .rejected, .settled, .failed: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: DomesticTransactionGroup.
-public struct DomesticTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var counterpartyIBAN: String
-    public var exchangeRate: Double
-    public var region: String
+    public var accountNumber: String
+    public var memo: String?
     public var parentID: String?
-    public var limitAmount: Money
-    public var isPrimary: Bool
     public var effectiveAt: Date
-    public var productCode: String
-    public var externalID: String
     public var createdAt: Date
-    public var currency: CurrencyCode
-    public var settlementDate: Date
-    public var postedAt: Date?
+    public var approvedBy: String?
+    public var isPrimary: Bool
+    public var customerID: String
+    public var counterpartyIBAN: String
     public var status: DomesticTransactionGroupStatus
 
-    public init(id: String, branchCode: String, counterpartyIBAN: String, exchangeRate: Double, region: String, parentID: String?, limitAmount: Money, isPrimary: Bool, effectiveAt: Date, productCode: String, externalID: String, createdAt: Date, currency: CurrencyCode, settlementDate: Date, postedAt: Date?, status: DomesticTransactionGroupStatus) {
+    public init(id: String, accountNumber: String, memo: String?, parentID: String?, effectiveAt: Date, createdAt: Date, approvedBy: String?, isPrimary: Bool, customerID: String, counterpartyIBAN: String, status: DomesticTransactionGroupStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.counterpartyIBAN = counterpartyIBAN
-        self.exchangeRate = exchangeRate
-        self.region = region
+        self.accountNumber = accountNumber
+        self.memo = memo
         self.parentID = parentID
-        self.limitAmount = limitAmount
-        self.isPrimary = isPrimary
         self.effectiveAt = effectiveAt
-        self.productCode = productCode
-        self.externalID = externalID
         self.createdAt = createdAt
-        self.currency = currency
-        self.settlementDate = settlementDate
-        self.postedAt = postedAt
+        self.approvedBy = approvedBy
+        self.isPrimary = isPrimary
+        self.customerID = customerID
+        self.counterpartyIBAN = counterpartyIBAN
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case exchangeRate = "exchange_rate"
-        case region = "region"
+        case accountNumber = "account_number"
+        case memo = "memo"
         case parentID = "parent_i_d"
-        case limitAmount = "limit_amount"
-        case isPrimary = "is_primary"
         case effectiveAt = "effective_at"
-        case productCode = "product_code"
-        case externalID = "external_i_d"
         case createdAt = "created_at"
-        case currency = "currency"
-        case settlementDate = "settlement_date"
-        case postedAt = "posted_at"
+        case approvedBy = "approved_by"
+        case isPrimary = "is_primary"
+        case customerID = "customer_i_d"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "counterparty_i_b_a_n", "exchange_rate", "region", "parent_i_d", "limit_amount", "is_primary", "effective_at", "product_code", "external_i_d", "created_at", "currency", "settlement_date", "posted_at", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "memo", "parent_i_d", "effective_at", "created_at", "approved_by", "is_primary", "customer_i_d", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            counterpartyIBAN,
-            String(exchangeRate),
-            region,
+            accountNumber,
+            (memo ?? ""),
             (parentID ?? ""),
-            MoneyFormatter.format(limitAmount),
-            (isPrimary ? "Y" : "N"),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            productCode,
-            externalID,
             String(Int(createdAt.timeIntervalSince1970)),
-            currency.rawValue,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (approvedBy ?? ""),
+            (isPrimary ? "Y" : "N"),
+            customerID,
+            counterpartyIBAN,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticTransactionGroup \(id) [\(status.rawValue)] \(branchCode) · \(counterpartyIBAN) · \(region) · \(MoneyFormatter.format(limitAmount))"
+        "DomesticTransactionGroup \(id) [\(status.rawValue)] \(accountNumber) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticTransactionGroup {
         DomesticTransactionGroup(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            exchangeRate: Double(seed % 102) / 100.0,
-            region: "\(prefix)-3-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-0-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
             isPrimary: seed % 2 == 0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            productCode: "\(prefix)-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 103)) : nil,
+            customerID: "\(prefix)-7-\(seed)",
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
             status: DomesticTransactionGroupStatus.allCases[seed % DomesticTransactionGroupStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticTransactionGroup) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticTransactionGroup {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.customerID = Redaction.mask(customerID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DomesticTransactionGroup {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DomesticTransactionGroup {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DomesticTransactionGroup {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DomesticTransactionGroup {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DomesticTransactionGroup {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DomesticTransactionGroup {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DomesticTransactionGroup {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DomesticTransactionGroup {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DomesticTransactionGroup {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticTransactionGroupStatus) -> DomesticTransactionGroup {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case effectiveAt
+        case createdAt
+        case customerID
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [DomesticTransactionGroup], by key: SortKey, ascending: Bool = true) -> [DomesticTransactionGroup] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+    }
+
+    public static func aggregate(_ records: [DomesticTransactionGroup]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+        }
     }
 }
 

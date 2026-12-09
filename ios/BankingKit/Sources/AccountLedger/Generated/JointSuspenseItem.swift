@@ -4,110 +4,307 @@ import Foundation
 import BankingCore
 
 public enum JointSuspenseItemStatus: String, Codable, CaseIterable, Sendable {
+    case pending
+    case reversed
+    case rejected
     case approved
-    case cancelled
-    case settled
-    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .settled: return true
+        case .reversed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: JointSuspenseItem.
-public struct JointSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var counterpartyIBAN: String
+    public var availableBalance: Money
+    public var region: String
+    public var notes: [String]
+    public var retryCount: Int64
     public var tags: [String]
-    public var customerID: String
-    public var memo: String?
-    public var exchangeRate: Double
-    public var currency: CurrencyCode
+    public var merchantCategoryCode: Int64
+    public var externalID: String
     public var reference: String
-    public var amount: Money
+    public var approvedBy: String?
     public var effectiveAt: Date
+    public var parentID: String?
     public var status: JointSuspenseItemStatus
 
-    public init(id: String, counterpartyIBAN: String, tags: [String], customerID: String, memo: String?, exchangeRate: Double, currency: CurrencyCode, reference: String, amount: Money, effectiveAt: Date, status: JointSuspenseItemStatus) {
+    public init(id: String, availableBalance: Money, region: String, notes: [String], retryCount: Int64, tags: [String], merchantCategoryCode: Int64, externalID: String, reference: String, approvedBy: String?, effectiveAt: Date, parentID: String?, status: JointSuspenseItemStatus) {
         self.id = id
-        self.counterpartyIBAN = counterpartyIBAN
+        self.availableBalance = availableBalance
+        self.region = region
+        self.notes = notes
+        self.retryCount = retryCount
         self.tags = tags
-        self.customerID = customerID
-        self.memo = memo
-        self.exchangeRate = exchangeRate
-        self.currency = currency
+        self.merchantCategoryCode = merchantCategoryCode
+        self.externalID = externalID
         self.reference = reference
-        self.amount = amount
+        self.approvedBy = approvedBy
         self.effectiveAt = effectiveAt
+        self.parentID = parentID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case availableBalance = "available_balance"
+        case region = "region"
+        case notes = "notes"
+        case retryCount = "retry_count"
         case tags = "tags"
-        case customerID = "customer_i_d"
-        case memo = "memo"
-        case exchangeRate = "exchange_rate"
-        case currency = "currency"
+        case merchantCategoryCode = "merchant_category_code"
+        case externalID = "external_i_d"
         case reference = "reference"
-        case amount = "amount"
+        case approvedBy = "approved_by"
         case effectiveAt = "effective_at"
+        case parentID = "parent_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "tags", "customer_i_d", "memo", "exchange_rate", "currency", "reference", "amount", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "available_balance", "region", "notes", "retry_count", "tags", "merchant_category_code", "external_i_d", "reference", "approved_by", "effective_at", "parent_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            counterpartyIBAN,
+            MoneyFormatter.format(availableBalance),
+            region,
+            notes.joined(separator: "|"),
+            String(retryCount),
             tags.joined(separator: "|"),
-            customerID,
-            (memo ?? ""),
-            String(exchangeRate),
-            currency.rawValue,
+            String(merchantCategoryCode),
+            externalID,
             reference,
-            MoneyFormatter.format(amount),
+            (approvedBy ?? ""),
             String(Int(effectiveAt.timeIntervalSince1970)),
+            (parentID ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointSuspenseItem \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(customerID) · \(reference) · \(MoneyFormatter.format(amount))"
+        "JointSuspenseItem \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(region) · \(String(retryCount)) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointSuspenseItem {
         JointSuspenseItem(
             id: "\(prefix)-\(seed)",
-            counterpartyIBAN: "\(prefix)-0-\(seed)",
-            tags: ["1", "\(seed)"],
-            customerID: "\(prefix)-2-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            exchangeRate: Double(seed % 104) / 100.0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            reference: "\(prefix)-6-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            region: "\(prefix)-1-\(seed)",
+            notes: ["2", "\(seed)"],
+            retryCount: Int64(seed &* 14),
+            tags: ["4", "\(seed)"],
+            merchantCategoryCode: Int64(seed &* 16),
+            externalID: "\(prefix)-6-\(seed)",
+            reference: "\(prefix)-7-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
             status: JointSuspenseItemStatus.allCases[seed % JointSuspenseItemStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointSuspenseItem) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointSuspenseItem {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.notes = Redaction.mask(notes)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.reference = Redaction.mask(reference)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> JointSuspenseItem {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> JointSuspenseItem {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> JointSuspenseItem {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> JointSuspenseItem {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> JointSuspenseItem {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointSuspenseItem {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> JointSuspenseItem {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> JointSuspenseItem {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> JointSuspenseItem {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> JointSuspenseItem {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> JointSuspenseItem {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointSuspenseItemStatus) -> JointSuspenseItem {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case region
+        case retryCount
+        case merchantCategoryCode
+        case externalID
+        case reference
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [JointSuspenseItem], by key: SortKey, ascending: Bool = true) -> [JointSuspenseItem] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointSuspenseItem]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

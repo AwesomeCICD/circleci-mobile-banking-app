@@ -5,145 +5,262 @@ import BankingCore
 import Fees
 
 public enum CorporateBundleOptionStatus: String, Codable, CaseIterable, Sendable {
-    case active
-    case inReview
-    case submitted
-    case onHold
     case draft
+    case settled
+    case pending
+    case expired
 
     public var isTerminal: Bool {
         switch self {
+        case .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: CorporateBundleOption.
-public struct CorporateBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var limitAmount: Money
-    public var requiresReview: Bool
-    public var counterpartyIBAN: String
-    public var externalID: String
-    public var parentID: String?
-    public var availableBalance: Money
-    public var reference: String
-    public var interestRate: Double
-    public var isPrimary: Bool
-    public var closedAt: Date?
-    public var merchantCategoryCode: Int64
-    public var accountNumber: String
+    public var isReconciled: Bool
     public var exchangeRate: Double
-    public var currency: CurrencyCode
+    public var notes: [String]
+    public var parentID: String?
+    public var reference: String
+    public var externalID: String
+    public var closedAt: Date?
+    public var memo: String?
+    public var merchantCategoryCode: Int64
     public var status: CorporateBundleOptionStatus
 
-    public init(id: String, amount: Money, limitAmount: Money, requiresReview: Bool, counterpartyIBAN: String, externalID: String, parentID: String?, availableBalance: Money, reference: String, interestRate: Double, isPrimary: Bool, closedAt: Date?, merchantCategoryCode: Int64, accountNumber: String, exchangeRate: Double, currency: CurrencyCode, status: CorporateBundleOptionStatus) {
+    public init(id: String, isReconciled: Bool, exchangeRate: Double, notes: [String], parentID: String?, reference: String, externalID: String, closedAt: Date?, memo: String?, merchantCategoryCode: Int64, status: CorporateBundleOptionStatus) {
         self.id = id
-        self.amount = amount
-        self.limitAmount = limitAmount
-        self.requiresReview = requiresReview
-        self.counterpartyIBAN = counterpartyIBAN
-        self.externalID = externalID
-        self.parentID = parentID
-        self.availableBalance = availableBalance
-        self.reference = reference
-        self.interestRate = interestRate
-        self.isPrimary = isPrimary
-        self.closedAt = closedAt
-        self.merchantCategoryCode = merchantCategoryCode
-        self.accountNumber = accountNumber
+        self.isReconciled = isReconciled
         self.exchangeRate = exchangeRate
-        self.currency = currency
+        self.notes = notes
+        self.parentID = parentID
+        self.reference = reference
+        self.externalID = externalID
+        self.closedAt = closedAt
+        self.memo = memo
+        self.merchantCategoryCode = merchantCategoryCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case limitAmount = "limit_amount"
-        case requiresReview = "requires_review"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case externalID = "external_i_d"
-        case parentID = "parent_i_d"
-        case availableBalance = "available_balance"
-        case reference = "reference"
-        case interestRate = "interest_rate"
-        case isPrimary = "is_primary"
-        case closedAt = "closed_at"
-        case merchantCategoryCode = "merchant_category_code"
-        case accountNumber = "account_number"
+        case isReconciled = "is_reconciled"
         case exchangeRate = "exchange_rate"
-        case currency = "currency"
+        case notes = "notes"
+        case parentID = "parent_i_d"
+        case reference = "reference"
+        case externalID = "external_i_d"
+        case closedAt = "closed_at"
+        case memo = "memo"
+        case merchantCategoryCode = "merchant_category_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "limit_amount", "requires_review", "counterparty_i_b_a_n", "external_i_d", "parent_i_d", "available_balance", "reference", "interest_rate", "is_primary", "closed_at", "merchant_category_code", "account_number", "exchange_rate", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "exchange_rate", "notes", "parent_i_d", "reference", "external_i_d", "closed_at", "memo", "merchant_category_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            MoneyFormatter.format(limitAmount),
-            (requiresReview ? "Y" : "N"),
-            counterpartyIBAN,
-            externalID,
-            (parentID ?? ""),
-            MoneyFormatter.format(availableBalance),
-            reference,
-            String(interestRate),
-            (isPrimary ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(merchantCategoryCode),
-            accountNumber,
+            (isReconciled ? "Y" : "N"),
             String(exchangeRate),
-            currency.rawValue,
+            notes.joined(separator: "|"),
+            (parentID ?? ""),
+            reference,
+            externalID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (memo ?? ""),
+            String(merchantCategoryCode),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateBundleOption \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(limitAmount)) · \(counterpartyIBAN) · \(externalID)"
+        "CorporateBundleOption \(id) [\(status.rawValue)] \(reference) · \(externalID) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateBundleOption {
         CorporateBundleOption(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            requiresReview: seed % 4 == 0,
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            externalID: "\(prefix)-4-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-7-\(seed)",
-            interestRate: Double(seed % 108) / 100.0,
-            isPrimary: seed % 2 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
-            merchantCategoryCode: Int64(seed &* 22),
-            accountNumber: "\(prefix)-12-\(seed)",
-            exchangeRate: Double(seed % 113) / 100.0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            isReconciled: seed % 2 == 0,
+            exchangeRate: Double(seed % 101) / 100.0,
+            notes: ["2", "\(seed)"],
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            reference: "\(prefix)-4-\(seed)",
+            externalID: "\(prefix)-5-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            merchantCategoryCode: Int64(seed &* 19),
             status: CorporateBundleOptionStatus.allCases[seed % CorporateBundleOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateBundleOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateBundleOption {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.parentID = Redaction.mask(parentID)
+        copy.reference = Redaction.mask(reference)
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CorporateBundleOption {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CorporateBundleOption {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CorporateBundleOption {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CorporateBundleOption {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CorporateBundleOption {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CorporateBundleOption {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CorporateBundleOption {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CorporateBundleOption {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CorporateBundleOption {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateBundleOptionStatus) -> CorporateBundleOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case reference
+        case externalID
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [CorporateBundleOption], by key: SortKey, ascending: Bool = true) -> [CorporateBundleOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateBundleOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

@@ -5,150 +5,377 @@ import BankingCore
 import Cards
 
 public enum RegionalTerminalProfileStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case failed
-    case active
-    case rejected
+    case submitted
+    case cancelled
     case archived
+    case failed
     case settled
-    case onHold
-    case pending
+    case approved
+    case expired
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .rejected, .archived, .settled: return true
+        case .cancelled, .archived, .failed, .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: RegionalTerminalProfile.
-public struct RegionalTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var riskScore: Double
+    public var retryCount: Int64
+    public var settlementDate: Date
+    public var customerID: String
+    public var availableBalance: Money
+    public var effectiveAt: Date
+    public var isPrimary: Bool
+    public var requiresReview: Bool
+    public var region: String
+    public var merchantCategoryCode: Int64
+    public var limitAmount: Money
+    public var productCode: String
     public var amount: Money
     public var reference: String
-    public var merchantCategoryCode: Int64
-    public var region: String
-    public var exchangeRate: Double
-    public var notes: [String]
-    public var customerID: String
-    public var isPrimary: Bool
-    public var tags: [String]
-    public var productCode: String
-    public var closedAt: Date?
-    public var availableBalance: Money
-    public var settlementDate: Date
-    public var limitAmount: Money
-    public var interestRate: Double
     public var status: RegionalTerminalProfileStatus
 
-    public init(id: String, amount: Money, reference: String, merchantCategoryCode: Int64, region: String, exchangeRate: Double, notes: [String], customerID: String, isPrimary: Bool, tags: [String], productCode: String, closedAt: Date?, availableBalance: Money, settlementDate: Date, limitAmount: Money, interestRate: Double, status: RegionalTerminalProfileStatus) {
+    public init(id: String, riskScore: Double, retryCount: Int64, settlementDate: Date, customerID: String, availableBalance: Money, effectiveAt: Date, isPrimary: Bool, requiresReview: Bool, region: String, merchantCategoryCode: Int64, limitAmount: Money, productCode: String, amount: Money, reference: String, status: RegionalTerminalProfileStatus) {
         self.id = id
+        self.riskScore = riskScore
+        self.retryCount = retryCount
+        self.settlementDate = settlementDate
+        self.customerID = customerID
+        self.availableBalance = availableBalance
+        self.effectiveAt = effectiveAt
+        self.isPrimary = isPrimary
+        self.requiresReview = requiresReview
+        self.region = region
+        self.merchantCategoryCode = merchantCategoryCode
+        self.limitAmount = limitAmount
+        self.productCode = productCode
         self.amount = amount
         self.reference = reference
-        self.merchantCategoryCode = merchantCategoryCode
-        self.region = region
-        self.exchangeRate = exchangeRate
-        self.notes = notes
-        self.customerID = customerID
-        self.isPrimary = isPrimary
-        self.tags = tags
-        self.productCode = productCode
-        self.closedAt = closedAt
-        self.availableBalance = availableBalance
-        self.settlementDate = settlementDate
-        self.limitAmount = limitAmount
-        self.interestRate = interestRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case riskScore = "risk_score"
+        case retryCount = "retry_count"
+        case settlementDate = "settlement_date"
+        case customerID = "customer_i_d"
+        case availableBalance = "available_balance"
+        case effectiveAt = "effective_at"
+        case isPrimary = "is_primary"
+        case requiresReview = "requires_review"
+        case region = "region"
+        case merchantCategoryCode = "merchant_category_code"
+        case limitAmount = "limit_amount"
+        case productCode = "product_code"
         case amount = "amount"
         case reference = "reference"
-        case merchantCategoryCode = "merchant_category_code"
-        case region = "region"
-        case exchangeRate = "exchange_rate"
-        case notes = "notes"
-        case customerID = "customer_i_d"
-        case isPrimary = "is_primary"
-        case tags = "tags"
-        case productCode = "product_code"
-        case closedAt = "closed_at"
-        case availableBalance = "available_balance"
-        case settlementDate = "settlement_date"
-        case limitAmount = "limit_amount"
-        case interestRate = "interest_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "reference", "merchant_category_code", "region", "exchange_rate", "notes", "customer_i_d", "is_primary", "tags", "product_code", "closed_at", "available_balance", "settlement_date", "limit_amount", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "risk_score", "retry_count", "settlement_date", "customer_i_d", "available_balance", "effective_at", "is_primary", "requires_review", "region", "merchant_category_code", "limit_amount", "product_code", "amount", "reference", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(riskScore),
+            String(retryCount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            customerID,
+            MoneyFormatter.format(availableBalance),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (isPrimary ? "Y" : "N"),
+            (requiresReview ? "Y" : "N"),
+            region,
+            String(merchantCategoryCode),
+            MoneyFormatter.format(limitAmount),
+            productCode,
             MoneyFormatter.format(amount),
             reference,
-            String(merchantCategoryCode),
-            region,
-            String(exchangeRate),
-            notes.joined(separator: "|"),
-            customerID,
-            (isPrimary ? "Y" : "N"),
-            tags.joined(separator: "|"),
-            productCode,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(availableBalance),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(limitAmount),
-            String(interestRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalTerminalProfile \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(reference) · \(String(merchantCategoryCode)) · \(region)"
+        "RegionalTerminalProfile \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(customerID) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalTerminalProfile {
         RegionalTerminalProfile(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-1-\(seed)",
-            merchantCategoryCode: Int64(seed &* 13),
-            region: "\(prefix)-3-\(seed)",
-            exchangeRate: Double(seed % 104) / 100.0,
-            notes: ["5", "\(seed)"],
-            customerID: "\(prefix)-6-\(seed)",
-            isPrimary: seed % 3 == 0,
-            tags: ["8", "\(seed)"],
-            productCode: "\(prefix)-9-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
-            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            limitAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 114) / 100.0,
+            riskScore: Double(seed % 100) / 100.0,
+            retryCount: Int64(seed &* 12),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            customerID: "\(prefix)-3-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            isPrimary: seed % 2 == 0,
+            requiresReview: seed % 3 == 0,
+            region: "\(prefix)-8-\(seed)",
+            merchantCategoryCode: Int64(seed &* 20),
+            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-11-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-13-\(seed)",
             status: RegionalTerminalProfileStatus.allCases[seed % RegionalTerminalProfileStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalTerminalProfile) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalTerminalProfile {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        copy.productCode = Redaction.mask(productCode)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RegionalTerminalProfile {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RegionalTerminalProfile {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RegionalTerminalProfile {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RegionalTerminalProfile {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RegionalTerminalProfile {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RegionalTerminalProfile {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RegionalTerminalProfile {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RegionalTerminalProfile {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RegionalTerminalProfile {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RegionalTerminalProfile {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RegionalTerminalProfile {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RegionalTerminalProfile {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RegionalTerminalProfile {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RegionalTerminalProfile {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalTerminalProfileStatus) -> RegionalTerminalProfile {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case retryCount
+        case settlementDate
+        case customerID
+        case availableBalance
+        case effectiveAt
+        case region
+        case merchantCategoryCode
+        case limitAmount
+        case productCode
+        case amount
+        case reference
+    }
+
+    public static func sorted(_ records: [RegionalTerminalProfile], by key: SortKey, ascending: Bool = true) -> [RegionalTerminalProfile] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalTerminalProfile]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

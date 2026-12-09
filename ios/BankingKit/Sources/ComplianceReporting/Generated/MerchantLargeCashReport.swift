@@ -6,50 +6,47 @@ import IBAN
 import AccountLedger
 
 public enum MerchantLargeCashReportStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case draft
-    case failed
-    case inReview
+    case rejected
+    case approved
     case settled
-    case archived
+    case expired
+    case reversed
+    case draft
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .settled, .archived: return true
+        case .rejected, .settled, .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: MerchantLargeCashReport.
-public struct MerchantLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct MerchantLargeCashReport: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var interestRate: Double
     public var limitAmount: Money
-    public var exchangeRate: Double
-    public var accountNumber: String
-    public var merchantCategoryCode: Int64
-    public var closedAt: Date?
-    public var reference: String
+    public var productCode: String
     public var channel: String
-    public var effectiveAt: Date
-    public var riskScore: Double
-    public var feeAmount: Money
+    public var settlementDate: Date
+    public var parentID: String?
+    public var isPrimary: Bool
+    public var closedAt: Date?
+    public var approvedBy: String?
     public var status: MerchantLargeCashReportStatus
 
-    public init(id: String, interestRate: Double, limitAmount: Money, exchangeRate: Double, accountNumber: String, merchantCategoryCode: Int64, closedAt: Date?, reference: String, channel: String, effectiveAt: Date, riskScore: Double, feeAmount: Money, status: MerchantLargeCashReportStatus) {
+    public init(id: String, interestRate: Double, limitAmount: Money, productCode: String, channel: String, settlementDate: Date, parentID: String?, isPrimary: Bool, closedAt: Date?, approvedBy: String?, status: MerchantLargeCashReportStatus) {
         self.id = id
         self.interestRate = interestRate
         self.limitAmount = limitAmount
-        self.exchangeRate = exchangeRate
-        self.accountNumber = accountNumber
-        self.merchantCategoryCode = merchantCategoryCode
-        self.closedAt = closedAt
-        self.reference = reference
+        self.productCode = productCode
         self.channel = channel
-        self.effectiveAt = effectiveAt
-        self.riskScore = riskScore
-        self.feeAmount = feeAmount
+        self.settlementDate = settlementDate
+        self.parentID = parentID
+        self.isPrimary = isPrimary
+        self.closedAt = closedAt
+        self.approvedBy = approvedBy
         self.status = status
     }
 
@@ -57,15 +54,13 @@ public struct MerchantLargeCashReport: Codable, Hashable, Sendable, Identifiable
         case id = "id"
         case interestRate = "interest_rate"
         case limitAmount = "limit_amount"
-        case exchangeRate = "exchange_rate"
-        case accountNumber = "account_number"
-        case merchantCategoryCode = "merchant_category_code"
-        case closedAt = "closed_at"
-        case reference = "reference"
+        case productCode = "product_code"
         case channel = "channel"
-        case effectiveAt = "effective_at"
-        case riskScore = "risk_score"
-        case feeAmount = "fee_amount"
+        case settlementDate = "settlement_date"
+        case parentID = "parent_i_d"
+        case isPrimary = "is_primary"
+        case closedAt = "closed_at"
+        case approvedBy = "approved_by"
         case status = "status"
     }
 
@@ -74,39 +69,34 @@ public struct MerchantLargeCashReport: Codable, Hashable, Sendable, Identifiable
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "limit_amount", "exchange_rate", "account_number", "merchant_category_code", "closed_at", "reference", "channel", "effective_at", "risk_score", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "limit_amount", "product_code", "channel", "settlement_date", "parent_i_d", "is_primary", "closed_at", "approved_by", "status"]
 
     public var csvRow: [String] {
         [
             id,
             String(interestRate),
             MoneyFormatter.format(limitAmount),
-            String(exchangeRate),
-            accountNumber,
-            String(merchantCategoryCode),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            reference,
+            productCode,
             channel,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(riskScore),
-            MoneyFormatter.format(feeAmount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (parentID ?? ""),
+            (isPrimary ? "Y" : "N"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "MerchantLargeCashReport \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(accountNumber) · \(String(merchantCategoryCode)) · \(reference)"
+        "MerchantLargeCashReport \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(productCode) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "MER") -> MerchantLargeCashReport {
@@ -114,17 +104,168 @@ public struct MerchantLargeCashReport: Codable, Hashable, Sendable, Identifiable
             id: "\(prefix)-\(seed)",
             interestRate: Double(seed % 100) / 100.0,
             limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 102) / 100.0,
-            accountNumber: "\(prefix)-3-\(seed)",
-            merchantCategoryCode: Int64(seed &* 15),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            reference: "\(prefix)-6-\(seed)",
-            channel: "\(prefix)-7-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            riskScore: Double(seed % 109) / 100.0,
-            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-2-\(seed)",
+            channel: "\(prefix)-3-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            isPrimary: seed % 2 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: MerchantLargeCashReportStatus.allCases[seed % MerchantLargeCashReportStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: MerchantLargeCashReport) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> MerchantLargeCashReport {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> MerchantLargeCashReport {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> MerchantLargeCashReport {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> MerchantLargeCashReport {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> MerchantLargeCashReport {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> MerchantLargeCashReport {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> MerchantLargeCashReport {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> MerchantLargeCashReport {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> MerchantLargeCashReport {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> MerchantLargeCashReport {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: MerchantLargeCashReportStatus) -> MerchantLargeCashReport {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case limitAmount
+        case productCode
+        case channel
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [MerchantLargeCashReport], by key: SortKey, ascending: Bool = true) -> [MerchantLargeCashReport] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [MerchantLargeCashReport]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

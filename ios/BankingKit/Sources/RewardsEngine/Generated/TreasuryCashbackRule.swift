@@ -5,112 +5,314 @@ import BankingCore
 import Payments
 
 public enum TreasuryCashbackRuleStatus: String, Codable, CaseIterable, Sendable {
-    case queued
+    case failed
     case draft
-    case pending
-    case rejected
     case expired
+    case pending
+    case inReview
     case settled
-    case archived
-    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .expired, .settled, .archived: return true
+        case .failed, .expired, .settled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: TreasuryCashbackRule.
-public struct TreasuryCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct TreasuryCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var currency: CurrencyCode
-    public var isReconciled: Bool
-    public var tags: [String]
-    public var interestRate: Double
-    public var exchangeRate: Double
+    public var merchantCategoryCode: Int64
     public var requiresReview: Bool
-    public var settlementDate: Date
-    public var customerID: String
+    public var availableBalance: Money
+    public var amount: Money
+    public var effectiveAt: Date
+    public var sequence: Int64
+    public var retryCount: Int64
+    public var createdAt: Date
+    public var postedAt: Date?
+    public var riskScore: Double
+    public var currency: CurrencyCode
     public var status: TreasuryCashbackRuleStatus
 
-    public init(id: String, externalID: String, currency: CurrencyCode, isReconciled: Bool, tags: [String], interestRate: Double, exchangeRate: Double, requiresReview: Bool, settlementDate: Date, customerID: String, status: TreasuryCashbackRuleStatus) {
+    public init(id: String, merchantCategoryCode: Int64, requiresReview: Bool, availableBalance: Money, amount: Money, effectiveAt: Date, sequence: Int64, retryCount: Int64, createdAt: Date, postedAt: Date?, riskScore: Double, currency: CurrencyCode, status: TreasuryCashbackRuleStatus) {
         self.id = id
-        self.externalID = externalID
-        self.currency = currency
-        self.isReconciled = isReconciled
-        self.tags = tags
-        self.interestRate = interestRate
-        self.exchangeRate = exchangeRate
+        self.merchantCategoryCode = merchantCategoryCode
         self.requiresReview = requiresReview
-        self.settlementDate = settlementDate
-        self.customerID = customerID
+        self.availableBalance = availableBalance
+        self.amount = amount
+        self.effectiveAt = effectiveAt
+        self.sequence = sequence
+        self.retryCount = retryCount
+        self.createdAt = createdAt
+        self.postedAt = postedAt
+        self.riskScore = riskScore
+        self.currency = currency
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case currency = "currency"
-        case isReconciled = "is_reconciled"
-        case tags = "tags"
-        case interestRate = "interest_rate"
-        case exchangeRate = "exchange_rate"
+        case merchantCategoryCode = "merchant_category_code"
         case requiresReview = "requires_review"
-        case settlementDate = "settlement_date"
-        case customerID = "customer_i_d"
+        case availableBalance = "available_balance"
+        case amount = "amount"
+        case effectiveAt = "effective_at"
+        case sequence = "sequence"
+        case retryCount = "retry_count"
+        case createdAt = "created_at"
+        case postedAt = "posted_at"
+        case riskScore = "risk_score"
+        case currency = "currency"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "currency", "is_reconciled", "tags", "interest_rate", "exchange_rate", "requires_review", "settlement_date", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "merchant_category_code", "requires_review", "available_balance", "amount", "effective_at", "sequence", "retry_count", "created_at", "posted_at", "risk_score", "currency", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            currency.rawValue,
-            (isReconciled ? "Y" : "N"),
-            tags.joined(separator: "|"),
-            String(interestRate),
-            String(exchangeRate),
+            String(merchantCategoryCode),
             (requiresReview ? "Y" : "N"),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            customerID,
+            MoneyFormatter.format(availableBalance),
+            MoneyFormatter.format(amount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(sequence),
+            String(retryCount),
+            String(Int(createdAt.timeIntervalSince1970)),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(riskScore),
+            currency.rawValue,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "TreasuryCashbackRule \(id) [\(status.rawValue)] \(externalID) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(customerID)"
+        "TreasuryCashbackRule \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(amount)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "TRE") -> TreasuryCashbackRule {
         TreasuryCashbackRule(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
+            merchantCategoryCode: Int64(seed &* 11),
+            requiresReview: seed % 3 == 0,
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            sequence: Int64(seed &* 16),
+            retryCount: Int64(seed &* 17),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            riskScore: Double(seed % 109) / 100.0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            isReconciled: seed % 4 == 0,
-            tags: ["3", "\(seed)"],
-            interestRate: Double(seed % 104) / 100.0,
-            exchangeRate: Double(seed % 105) / 100.0,
-            requiresReview: seed % 2 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            customerID: "\(prefix)-8-\(seed)",
             status: TreasuryCashbackRuleStatus.allCases[seed % TreasuryCashbackRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: TreasuryCashbackRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> TreasuryCashbackRule {
+        var copy = self
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> TreasuryCashbackRule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> TreasuryCashbackRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> TreasuryCashbackRule {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> TreasuryCashbackRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> TreasuryCashbackRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> TreasuryCashbackRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> TreasuryCashbackRule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> TreasuryCashbackRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> TreasuryCashbackRule {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> TreasuryCashbackRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> TreasuryCashbackRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: TreasuryCashbackRuleStatus) -> TreasuryCashbackRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case availableBalance
+        case amount
+        case effectiveAt
+        case sequence
+        case retryCount
+        case createdAt
+        case riskScore
+    }
+
+    public static func sorted(_ records: [TreasuryCashbackRule], by key: SortKey, ascending: Bool = true) -> [TreasuryCashbackRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [TreasuryCashbackRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

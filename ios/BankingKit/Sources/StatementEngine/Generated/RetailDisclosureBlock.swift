@@ -5,142 +5,289 @@ import BankingCore
 import AccountLedger
 
 public enum RetailDisclosureBlockStatus: String, Codable, CaseIterable, Sendable {
-    case active
+    case failed
     case submitted
-    case cancelled
-    case onHold
-    case draft
+    case approved
+    case settled
     case queued
-    case archived
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .archived: return true
+        case .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: RetailDisclosureBlock.
-public struct RetailDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RetailDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var merchantCategoryCode: Int64
-    public var externalID: String
-    public var closedAt: Date?
-    public var reference: String
-    public var amount: Money
-    public var requiresReview: Bool
-    public var productCode: String
-    public var riskScore: Double
-    public var accountNumber: String
-    public var postedAt: Date?
-    public var retryCount: Int64
+    public var effectiveAt: Date
     public var settlementDate: Date
-    public var isReconciled: Bool
+    public var reference: String
+    public var customerID: String
     public var memo: String?
+    public var retryCount: Int64
+    public var approvedBy: String?
+    public var sequence: Int64
+    public var amount: Money
+    public var isPrimary: Bool
     public var status: RetailDisclosureBlockStatus
 
-    public init(id: String, merchantCategoryCode: Int64, externalID: String, closedAt: Date?, reference: String, amount: Money, requiresReview: Bool, productCode: String, riskScore: Double, accountNumber: String, postedAt: Date?, retryCount: Int64, settlementDate: Date, isReconciled: Bool, memo: String?, status: RetailDisclosureBlockStatus) {
+    public init(id: String, effectiveAt: Date, settlementDate: Date, reference: String, customerID: String, memo: String?, retryCount: Int64, approvedBy: String?, sequence: Int64, amount: Money, isPrimary: Bool, status: RetailDisclosureBlockStatus) {
         self.id = id
-        self.merchantCategoryCode = merchantCategoryCode
-        self.externalID = externalID
-        self.closedAt = closedAt
-        self.reference = reference
-        self.amount = amount
-        self.requiresReview = requiresReview
-        self.productCode = productCode
-        self.riskScore = riskScore
-        self.accountNumber = accountNumber
-        self.postedAt = postedAt
-        self.retryCount = retryCount
+        self.effectiveAt = effectiveAt
         self.settlementDate = settlementDate
-        self.isReconciled = isReconciled
+        self.reference = reference
+        self.customerID = customerID
         self.memo = memo
+        self.retryCount = retryCount
+        self.approvedBy = approvedBy
+        self.sequence = sequence
+        self.amount = amount
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case merchantCategoryCode = "merchant_category_code"
-        case externalID = "external_i_d"
-        case closedAt = "closed_at"
-        case reference = "reference"
-        case amount = "amount"
-        case requiresReview = "requires_review"
-        case productCode = "product_code"
-        case riskScore = "risk_score"
-        case accountNumber = "account_number"
-        case postedAt = "posted_at"
-        case retryCount = "retry_count"
+        case effectiveAt = "effective_at"
         case settlementDate = "settlement_date"
-        case isReconciled = "is_reconciled"
+        case reference = "reference"
+        case customerID = "customer_i_d"
         case memo = "memo"
+        case retryCount = "retry_count"
+        case approvedBy = "approved_by"
+        case sequence = "sequence"
+        case amount = "amount"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "external_i_d", "closed_at", "reference", "amount", "requires_review", "product_code", "risk_score", "account_number", "posted_at", "retry_count", "settlement_date", "is_reconciled", "memo", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "settlement_date", "reference", "customer_i_d", "memo", "retry_count", "approved_by", "sequence", "amount", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(merchantCategoryCode),
-            externalID,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            reference,
-            MoneyFormatter.format(amount),
-            (requiresReview ? "Y" : "N"),
-            productCode,
-            String(riskScore),
-            accountNumber,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(retryCount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             String(Int(settlementDate.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
+            reference,
+            customerID,
             (memo ?? ""),
+            String(retryCount),
+            (approvedBy ?? ""),
+            String(sequence),
+            MoneyFormatter.format(amount),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RetailDisclosureBlock \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(externalID) · \(reference) · \(MoneyFormatter.format(amount))"
+        "RetailDisclosureBlock \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(reference) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "RET") -> RetailDisclosureBlock {
         RetailDisclosureBlock(
             id: "\(prefix)-\(seed)",
-            merchantCategoryCode: Int64(seed &* 11),
-            externalID: "\(prefix)-1-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            reference: "\(prefix)-3-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            requiresReview: seed % 4 == 0,
-            productCode: "\(prefix)-6-\(seed)",
-            riskScore: Double(seed % 107) / 100.0,
-            accountNumber: "\(prefix)-8-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            retryCount: Int64(seed &* 21),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            isReconciled: seed % 2 == 0,
-            memo: seed % 3 == 0 ? nil : "note-13-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            reference: "\(prefix)-2-\(seed)",
+            customerID: "\(prefix)-3-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            retryCount: Int64(seed &* 16),
+            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            sequence: Int64(seed &* 18),
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            isPrimary: seed % 2 == 0,
             status: RetailDisclosureBlockStatus.allCases[seed % RetailDisclosureBlockStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RetailDisclosureBlock) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RetailDisclosureBlock {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        copy.memo = Redaction.mask(memo)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RetailDisclosureBlock {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RetailDisclosureBlock {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RetailDisclosureBlock {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RetailDisclosureBlock {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RetailDisclosureBlock {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RetailDisclosureBlock {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RetailDisclosureBlock {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RetailDisclosureBlock {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RetailDisclosureBlock {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RetailDisclosureBlock {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: RetailDisclosureBlockStatus) -> RetailDisclosureBlock {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case settlementDate
+        case reference
+        case customerID
+        case retryCount
+        case sequence
+        case amount
+    }
+
+    public static func sorted(_ records: [RetailDisclosureBlock], by key: SortKey, ascending: Bool = true) -> [RetailDisclosureBlock] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RetailDisclosureBlock]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

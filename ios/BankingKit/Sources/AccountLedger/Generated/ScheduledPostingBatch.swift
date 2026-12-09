@@ -4,129 +4,266 @@ import Foundation
 import BankingCore
 
 public enum ScheduledPostingBatchStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case archived
-    case rejected
-    case failed
     case approved
-    case settled
-    case submitted
+    case queued
+    case onHold
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .failed, .settled: return true
+        case .archived: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: ScheduledPostingBatch.
-public struct ScheduledPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var currency: CurrencyCode
-    public var approvedBy: String?
-    public var productCode: String
-    public var effectiveAt: Date
-    public var settlementDate: Date
-    public var availableBalance: Money
+    public var branchCode: String
     public var exchangeRate: Double
-    public var closedAt: Date?
+    public var interestRate: Double
+    public var approvedBy: String?
+    public var requiresReview: Bool
     public var amount: Money
     public var parentID: String?
-    public var branchCode: String
-    public var isReconciled: Bool
+    public var tags: [String]
+    public var memo: String?
     public var status: ScheduledPostingBatchStatus
 
-    public init(id: String, currency: CurrencyCode, approvedBy: String?, productCode: String, effectiveAt: Date, settlementDate: Date, availableBalance: Money, exchangeRate: Double, closedAt: Date?, amount: Money, parentID: String?, branchCode: String, isReconciled: Bool, status: ScheduledPostingBatchStatus) {
+    public init(id: String, branchCode: String, exchangeRate: Double, interestRate: Double, approvedBy: String?, requiresReview: Bool, amount: Money, parentID: String?, tags: [String], memo: String?, status: ScheduledPostingBatchStatus) {
         self.id = id
-        self.currency = currency
-        self.approvedBy = approvedBy
-        self.productCode = productCode
-        self.effectiveAt = effectiveAt
-        self.settlementDate = settlementDate
-        self.availableBalance = availableBalance
+        self.branchCode = branchCode
         self.exchangeRate = exchangeRate
-        self.closedAt = closedAt
+        self.interestRate = interestRate
+        self.approvedBy = approvedBy
+        self.requiresReview = requiresReview
         self.amount = amount
         self.parentID = parentID
-        self.branchCode = branchCode
-        self.isReconciled = isReconciled
+        self.tags = tags
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case currency = "currency"
-        case approvedBy = "approved_by"
-        case productCode = "product_code"
-        case effectiveAt = "effective_at"
-        case settlementDate = "settlement_date"
-        case availableBalance = "available_balance"
+        case branchCode = "branch_code"
         case exchangeRate = "exchange_rate"
-        case closedAt = "closed_at"
+        case interestRate = "interest_rate"
+        case approvedBy = "approved_by"
+        case requiresReview = "requires_review"
         case amount = "amount"
         case parentID = "parent_i_d"
-        case branchCode = "branch_code"
-        case isReconciled = "is_reconciled"
+        case tags = "tags"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "currency", "approved_by", "product_code", "effective_at", "settlement_date", "available_balance", "exchange_rate", "closed_at", "amount", "parent_i_d", "branch_code", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "branch_code", "exchange_rate", "interest_rate", "approved_by", "requires_review", "amount", "parent_i_d", "tags", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            currency.rawValue,
-            (approvedBy ?? ""),
-            productCode,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
+            branchCode,
             String(exchangeRate),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(interestRate),
+            (approvedBy ?? ""),
+            (requiresReview ? "Y" : "N"),
             MoneyFormatter.format(amount),
             (parentID ?? ""),
-            branchCode,
-            (isReconciled ? "Y" : "N"),
+            tags.joined(separator: "|"),
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledPostingBatch \(id) [\(status.rawValue)] \(productCode) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance))"
+        "ScheduledPostingBatch \(id) [\(status.rawValue)] \(branchCode) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledPostingBatch {
         ScheduledPostingBatch(
             id: "\(prefix)-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            productCode: "\(prefix)-2-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 106) / 100.0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            branchCode: "\(prefix)-10-\(seed)",
-            isReconciled: seed % 4 == 0,
+            branchCode: "\(prefix)-0-\(seed)",
+            exchangeRate: Double(seed % 101) / 100.0,
+            interestRate: Double(seed % 102) / 100.0,
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            requiresReview: seed % 3 == 0,
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            tags: ["7", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: ScheduledPostingBatchStatus.allCases[seed % ScheduledPostingBatchStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledPostingBatch) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledPostingBatch {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> ScheduledPostingBatch {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ScheduledPostingBatch {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> ScheduledPostingBatch {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> ScheduledPostingBatch {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ScheduledPostingBatch {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> ScheduledPostingBatch {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ScheduledPostingBatch {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> ScheduledPostingBatch {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ScheduledPostingBatch {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledPostingBatchStatus) -> ScheduledPostingBatch {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case branchCode
+        case exchangeRate
+        case interestRate
+        case amount
+    }
+
+    public static func sorted(_ records: [ScheduledPostingBatch], by key: SortKey, ascending: Bool = true) -> [ScheduledPostingBatch] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledPostingBatch]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

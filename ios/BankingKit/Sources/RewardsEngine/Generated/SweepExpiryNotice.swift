@@ -5,111 +5,291 @@ import BankingCore
 import Payments
 
 public enum SweepExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
-    case active
-    case pending
-    case inReview
-    case approved
+    case failed
+    case draft
+    case rejected
     case settled
+    case cancelled
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .settled: return true
+        case .failed, .rejected, .settled, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: SweepExpiryNotice.
-public struct SweepExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var closedAt: Date?
-    public var externalID: String
-    public var sequence: Int64
-    public var currency: CurrencyCode
-    public var channel: String
     public var exchangeRate: Double
-    public var isReconciled: Bool
-    public var notes: [String]
-    public var region: String
+    public var channel: String
+    public var parentID: String?
+    public var memo: String?
+    public var postedAt: Date?
+    public var amount: Money
+    public var tags: [String]
+    public var limitAmount: Money
+    public var externalID: String
+    public var customerID: String
     public var status: SweepExpiryNoticeStatus
 
-    public init(id: String, closedAt: Date?, externalID: String, sequence: Int64, currency: CurrencyCode, channel: String, exchangeRate: Double, isReconciled: Bool, notes: [String], region: String, status: SweepExpiryNoticeStatus) {
+    public init(id: String, exchangeRate: Double, channel: String, parentID: String?, memo: String?, postedAt: Date?, amount: Money, tags: [String], limitAmount: Money, externalID: String, customerID: String, status: SweepExpiryNoticeStatus) {
         self.id = id
-        self.closedAt = closedAt
-        self.externalID = externalID
-        self.sequence = sequence
-        self.currency = currency
-        self.channel = channel
         self.exchangeRate = exchangeRate
-        self.isReconciled = isReconciled
-        self.notes = notes
-        self.region = region
+        self.channel = channel
+        self.parentID = parentID
+        self.memo = memo
+        self.postedAt = postedAt
+        self.amount = amount
+        self.tags = tags
+        self.limitAmount = limitAmount
+        self.externalID = externalID
+        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case closedAt = "closed_at"
-        case externalID = "external_i_d"
-        case sequence = "sequence"
-        case currency = "currency"
-        case channel = "channel"
         case exchangeRate = "exchange_rate"
-        case isReconciled = "is_reconciled"
-        case notes = "notes"
-        case region = "region"
+        case channel = "channel"
+        case parentID = "parent_i_d"
+        case memo = "memo"
+        case postedAt = "posted_at"
+        case amount = "amount"
+        case tags = "tags"
+        case limitAmount = "limit_amount"
+        case externalID = "external_i_d"
+        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "external_i_d", "sequence", "currency", "channel", "exchange_rate", "is_reconciled", "notes", "region", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "channel", "parent_i_d", "memo", "posted_at", "amount", "tags", "limit_amount", "external_i_d", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            externalID,
-            String(sequence),
-            currency.rawValue,
-            channel,
             String(exchangeRate),
-            (isReconciled ? "Y" : "N"),
-            notes.joined(separator: "|"),
-            region,
+            channel,
+            (parentID ?? ""),
+            (memo ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(amount),
+            tags.joined(separator: "|"),
+            MoneyFormatter.format(limitAmount),
+            externalID,
+            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepExpiryNotice \(id) [\(status.rawValue)] \(externalID) · \(String(sequence)) · \(channel) · \(region)"
+        "SweepExpiryNotice \(id) [\(status.rawValue)] \(channel) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(limitAmount)) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepExpiryNotice {
         SweepExpiryNotice(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            externalID: "\(prefix)-1-\(seed)",
-            sequence: Int64(seed &* 13),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            channel: "\(prefix)-4-\(seed)",
-            exchangeRate: Double(seed % 105) / 100.0,
-            isReconciled: seed % 2 == 0,
-            notes: ["7", "\(seed)"],
-            region: "\(prefix)-8-\(seed)",
+            exchangeRate: Double(seed % 100) / 100.0,
+            channel: "\(prefix)-1-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            tags: ["6", "\(seed)"],
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-8-\(seed)",
+            customerID: "\(prefix)-9-\(seed)",
             status: SweepExpiryNoticeStatus.allCases[seed % SweepExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepExpiryNotice {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> SweepExpiryNotice {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> SweepExpiryNotice {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> SweepExpiryNotice {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> SweepExpiryNotice {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> SweepExpiryNotice {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> SweepExpiryNotice {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> SweepExpiryNotice {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> SweepExpiryNotice {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> SweepExpiryNotice {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> SweepExpiryNotice {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepExpiryNoticeStatus) -> SweepExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case channel
+        case amount
+        case limitAmount
+        case externalID
+        case customerID
+    }
+
+    public static func sorted(_ records: [SweepExpiryNotice], by key: SortKey, ascending: Bool = true) -> [SweepExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [SweepExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

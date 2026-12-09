@@ -6,67 +6,80 @@ import Cards
 import Limits
 
 public enum CrossBorderChargebackRecordStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case active
-    case settled
+    case approved
+    case onHold
+    case draft
+    case rejected
+    case inReview
     case cancelled
+    case expired
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled, .cancelled: return true
+        case .rejected, .cancelled, .expired, .failed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: CrossBorderChargebackRecord.
-public struct CrossBorderChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
     public var amount: Money
-    public var channel: String
-    public var limitAmount: Money
-    public var tags: [String]
-    public var accountNumber: String
-    public var effectiveAt: Date
-    public var interestRate: Double
-    public var approvedBy: String?
-    public var notes: [String]
-    public var isReconciled: Bool
     public var merchantCategoryCode: Int64
+    public var externalID: String
+    public var approvedBy: String?
+    public var isReconciled: Bool
+    public var parentID: String?
+    public var postedAt: Date?
+    public var notes: [String]
+    public var sequence: Int64
+    public var riskScore: Double
+    public var memo: String?
+    public var feeAmount: Money
+    public var settlementDate: Date
+    public var requiresReview: Bool
+    public var region: String
     public var status: CrossBorderChargebackRecordStatus
 
-    public init(id: String, isPrimary: Bool, amount: Money, channel: String, limitAmount: Money, tags: [String], accountNumber: String, effectiveAt: Date, interestRate: Double, approvedBy: String?, notes: [String], isReconciled: Bool, merchantCategoryCode: Int64, status: CrossBorderChargebackRecordStatus) {
+    public init(id: String, amount: Money, merchantCategoryCode: Int64, externalID: String, approvedBy: String?, isReconciled: Bool, parentID: String?, postedAt: Date?, notes: [String], sequence: Int64, riskScore: Double, memo: String?, feeAmount: Money, settlementDate: Date, requiresReview: Bool, region: String, status: CrossBorderChargebackRecordStatus) {
         self.id = id
-        self.isPrimary = isPrimary
         self.amount = amount
-        self.channel = channel
-        self.limitAmount = limitAmount
-        self.tags = tags
-        self.accountNumber = accountNumber
-        self.effectiveAt = effectiveAt
-        self.interestRate = interestRate
-        self.approvedBy = approvedBy
-        self.notes = notes
-        self.isReconciled = isReconciled
         self.merchantCategoryCode = merchantCategoryCode
+        self.externalID = externalID
+        self.approvedBy = approvedBy
+        self.isReconciled = isReconciled
+        self.parentID = parentID
+        self.postedAt = postedAt
+        self.notes = notes
+        self.sequence = sequence
+        self.riskScore = riskScore
+        self.memo = memo
+        self.feeAmount = feeAmount
+        self.settlementDate = settlementDate
+        self.requiresReview = requiresReview
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
         case amount = "amount"
-        case channel = "channel"
-        case limitAmount = "limit_amount"
-        case tags = "tags"
-        case accountNumber = "account_number"
-        case effectiveAt = "effective_at"
-        case interestRate = "interest_rate"
-        case approvedBy = "approved_by"
-        case notes = "notes"
-        case isReconciled = "is_reconciled"
         case merchantCategoryCode = "merchant_category_code"
+        case externalID = "external_i_d"
+        case approvedBy = "approved_by"
+        case isReconciled = "is_reconciled"
+        case parentID = "parent_i_d"
+        case postedAt = "posted_at"
+        case notes = "notes"
+        case sequence = "sequence"
+        case riskScore = "risk_score"
+        case memo = "memo"
+        case feeAmount = "fee_amount"
+        case settlementDate = "settlement_date"
+        case requiresReview = "requires_review"
+        case region = "region"
         case status = "status"
     }
 
@@ -74,59 +87,298 @@ public struct CrossBorderChargebackRecord: Codable, Hashable, Sendable, Identifi
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "amount", "channel", "limit_amount", "tags", "account_number", "effective_at", "interest_rate", "approved_by", "notes", "is_reconciled", "merchant_category_code", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "merchant_category_code", "external_i_d", "approved_by", "is_reconciled", "parent_i_d", "posted_at", "notes", "sequence", "risk_score", "memo", "fee_amount", "settlement_date", "requires_review", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
             MoneyFormatter.format(amount),
-            channel,
-            MoneyFormatter.format(limitAmount),
-            tags.joined(separator: "|"),
-            accountNumber,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(interestRate),
-            (approvedBy ?? ""),
-            notes.joined(separator: "|"),
-            (isReconciled ? "Y" : "N"),
             String(merchantCategoryCode),
+            externalID,
+            (approvedBy ?? ""),
+            (isReconciled ? "Y" : "N"),
+            (parentID ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            notes.joined(separator: "|"),
+            String(sequence),
+            String(riskScore),
+            (memo ?? ""),
+            MoneyFormatter.format(feeAmount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderChargebackRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(channel) · \(MoneyFormatter.format(limitAmount)) · \(accountNumber)"
+        "CrossBorderChargebackRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode)) · \(externalID) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderChargebackRecord {
         CrossBorderChargebackRecord(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-2-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            tags: ["4", "\(seed)"],
-            accountNumber: "\(prefix)-5-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            interestRate: Double(seed % 107) / 100.0,
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            notes: ["9", "\(seed)"],
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 12),
+            externalID: "\(prefix)-2-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
             isReconciled: seed % 3 == 0,
-            merchantCategoryCode: Int64(seed &* 22),
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            notes: ["7", "\(seed)"],
+            sequence: Int64(seed &* 19),
+            riskScore: Double(seed % 109) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            requiresReview: seed % 3 == 0,
+            region: "\(prefix)-14-\(seed)",
             status: CrossBorderChargebackRecordStatus.allCases[seed % CrossBorderChargebackRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderChargebackRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.parentID = Redaction.mask(parentID)
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderChargebackRecordStatus) -> CrossBorderChargebackRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case merchantCategoryCode
+        case externalID
+        case sequence
+        case riskScore
+        case feeAmount
+        case settlementDate
+        case region
+    }
+
+    public static func sorted(_ records: [CrossBorderChargebackRecord], by key: SortKey, ascending: Bool = true) -> [CrossBorderChargebackRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderChargebackRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

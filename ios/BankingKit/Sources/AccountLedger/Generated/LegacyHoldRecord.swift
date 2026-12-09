@@ -4,109 +4,297 @@ import Foundation
 import BankingCore
 
 public enum LegacyHoldRecordStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case active
-    case approved
+    case onHold
     case submitted
+    case inReview
+    case approved
+    case settled
+    case archived
+    case queued
 
     public var isTerminal: Bool {
         switch self {
+        case .settled, .archived: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: LegacyHoldRecord.
-public struct LegacyHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyHoldRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var isPrimary: Bool
-    public var interestRate: Double
+    public var availableBalance: Money
+    public var closedAt: Date?
+    public var amount: Money
+    public var settlementDate: Date
+    public var externalID: String
+    public var tags: [String]
     public var createdAt: Date
-    public var feeAmount: Money
-    public var channel: String
-    public var branchCode: String
-    public var postedAt: Date?
-    public var region: String
+    public var reference: String
+    public var retryCount: Int64
+    public var exchangeRate: Double
     public var status: LegacyHoldRecordStatus
 
-    public init(id: String, limitAmount: Money, isPrimary: Bool, interestRate: Double, createdAt: Date, feeAmount: Money, channel: String, branchCode: String, postedAt: Date?, region: String, status: LegacyHoldRecordStatus) {
+    public init(id: String, availableBalance: Money, closedAt: Date?, amount: Money, settlementDate: Date, externalID: String, tags: [String], createdAt: Date, reference: String, retryCount: Int64, exchangeRate: Double, status: LegacyHoldRecordStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.isPrimary = isPrimary
-        self.interestRate = interestRate
+        self.availableBalance = availableBalance
+        self.closedAt = closedAt
+        self.amount = amount
+        self.settlementDate = settlementDate
+        self.externalID = externalID
+        self.tags = tags
         self.createdAt = createdAt
-        self.feeAmount = feeAmount
-        self.channel = channel
-        self.branchCode = branchCode
-        self.postedAt = postedAt
-        self.region = region
+        self.reference = reference
+        self.retryCount = retryCount
+        self.exchangeRate = exchangeRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case isPrimary = "is_primary"
-        case interestRate = "interest_rate"
+        case availableBalance = "available_balance"
+        case closedAt = "closed_at"
+        case amount = "amount"
+        case settlementDate = "settlement_date"
+        case externalID = "external_i_d"
+        case tags = "tags"
         case createdAt = "created_at"
-        case feeAmount = "fee_amount"
-        case channel = "channel"
-        case branchCode = "branch_code"
-        case postedAt = "posted_at"
-        case region = "region"
+        case reference = "reference"
+        case retryCount = "retry_count"
+        case exchangeRate = "exchange_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "is_primary", "interest_rate", "created_at", "fee_amount", "channel", "branch_code", "posted_at", "region", "status"]
+    public static let csvHeader: [String] = ["id", "available_balance", "closed_at", "amount", "settlement_date", "external_i_d", "tags", "created_at", "reference", "retry_count", "exchange_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            (isPrimary ? "Y" : "N"),
-            String(interestRate),
+            MoneyFormatter.format(availableBalance),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(amount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            externalID,
+            tags.joined(separator: "|"),
             String(Int(createdAt.timeIntervalSince1970)),
-            MoneyFormatter.format(feeAmount),
-            channel,
-            branchCode,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            region,
+            reference,
+            String(retryCount),
+            String(exchangeRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacyHoldRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(channel)"
+        "LegacyHoldRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(amount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacyHoldRecord {
         LegacyHoldRecord(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            isPrimary: seed % 3 == 0,
-            interestRate: Double(seed % 102) / 100.0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-5-\(seed)",
-            branchCode: "\(prefix)-6-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            region: "\(prefix)-8-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            externalID: "\(prefix)-4-\(seed)",
+            tags: ["5", "\(seed)"],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            reference: "\(prefix)-7-\(seed)",
+            retryCount: Int64(seed &* 19),
+            exchangeRate: Double(seed % 109) / 100.0,
             status: LegacyHoldRecordStatus.allCases[seed % LegacyHoldRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyHoldRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyHoldRecord {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> LegacyHoldRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> LegacyHoldRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> LegacyHoldRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> LegacyHoldRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> LegacyHoldRecord {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> LegacyHoldRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> LegacyHoldRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> LegacyHoldRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> LegacyHoldRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> LegacyHoldRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyHoldRecordStatus) -> LegacyHoldRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case amount
+        case settlementDate
+        case externalID
+        case createdAt
+        case reference
+        case retryCount
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [LegacyHoldRecord], by key: SortKey, ascending: Bool = true) -> [LegacyHoldRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyHoldRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

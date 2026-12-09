@@ -4,111 +4,389 @@ import Foundation
 import BankingCore
 
 public enum AnnualHouseholdMemberStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case rejected
-    case submitted
-    case queued
-    case onHold
+    case active
+    case settled
+    case expired
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .rejected: return true
+        case .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: AnnualHouseholdMember.
-public struct AnnualHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var parentID: String?
-    public var externalID: String
     public var channel: String
-    public var reference: String
+    public var accountNumber: String
+    public var isPrimary: Bool
+    public var tags: [String]
+    public var merchantCategoryCode: Int64
     public var effectiveAt: Date
-    public var region: String
-    public var closedAt: Date?
+    public var externalID: String
+    public var requiresReview: Bool
+    public var retryCount: Int64
+    public var limitAmount: Money
+    public var reference: String
+    public var feeAmount: Money
     public var createdAt: Date
-    public var riskScore: Double
+    public var availableBalance: Money
+    public var amount: Money
     public var status: AnnualHouseholdMemberStatus
 
-    public init(id: String, parentID: String?, externalID: String, channel: String, reference: String, effectiveAt: Date, region: String, closedAt: Date?, createdAt: Date, riskScore: Double, status: AnnualHouseholdMemberStatus) {
+    public init(id: String, channel: String, accountNumber: String, isPrimary: Bool, tags: [String], merchantCategoryCode: Int64, effectiveAt: Date, externalID: String, requiresReview: Bool, retryCount: Int64, limitAmount: Money, reference: String, feeAmount: Money, createdAt: Date, availableBalance: Money, amount: Money, status: AnnualHouseholdMemberStatus) {
         self.id = id
-        self.parentID = parentID
-        self.externalID = externalID
         self.channel = channel
-        self.reference = reference
+        self.accountNumber = accountNumber
+        self.isPrimary = isPrimary
+        self.tags = tags
+        self.merchantCategoryCode = merchantCategoryCode
         self.effectiveAt = effectiveAt
-        self.region = region
-        self.closedAt = closedAt
+        self.externalID = externalID
+        self.requiresReview = requiresReview
+        self.retryCount = retryCount
+        self.limitAmount = limitAmount
+        self.reference = reference
+        self.feeAmount = feeAmount
         self.createdAt = createdAt
-        self.riskScore = riskScore
+        self.availableBalance = availableBalance
+        self.amount = amount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case parentID = "parent_i_d"
-        case externalID = "external_i_d"
         case channel = "channel"
-        case reference = "reference"
+        case accountNumber = "account_number"
+        case isPrimary = "is_primary"
+        case tags = "tags"
+        case merchantCategoryCode = "merchant_category_code"
         case effectiveAt = "effective_at"
-        case region = "region"
-        case closedAt = "closed_at"
+        case externalID = "external_i_d"
+        case requiresReview = "requires_review"
+        case retryCount = "retry_count"
+        case limitAmount = "limit_amount"
+        case reference = "reference"
+        case feeAmount = "fee_amount"
         case createdAt = "created_at"
-        case riskScore = "risk_score"
+        case availableBalance = "available_balance"
+        case amount = "amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "external_i_d", "channel", "reference", "effective_at", "region", "closed_at", "created_at", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "account_number", "is_primary", "tags", "merchant_category_code", "effective_at", "external_i_d", "requires_review", "retry_count", "limit_amount", "reference", "fee_amount", "created_at", "available_balance", "amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (parentID ?? ""),
-            externalID,
             channel,
-            reference,
+            accountNumber,
+            (isPrimary ? "Y" : "N"),
+            tags.joined(separator: "|"),
+            String(merchantCategoryCode),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            region,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            externalID,
+            (requiresReview ? "Y" : "N"),
+            String(retryCount),
+            MoneyFormatter.format(limitAmount),
+            reference,
+            MoneyFormatter.format(feeAmount),
             String(Int(createdAt.timeIntervalSince1970)),
-            String(riskScore),
+            MoneyFormatter.format(availableBalance),
+            MoneyFormatter.format(amount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualHouseholdMember \(id) [\(status.rawValue)] \(externalID) · \(channel) · \(reference) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "AnnualHouseholdMember \(id) [\(status.rawValue)] \(channel) · \(accountNumber) · \(String(merchantCategoryCode)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualHouseholdMember {
         AnnualHouseholdMember(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            externalID: "\(prefix)-1-\(seed)",
-            channel: "\(prefix)-2-\(seed)",
-            reference: "\(prefix)-3-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            region: "\(prefix)-5-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            riskScore: Double(seed % 108) / 100.0,
+            channel: "\(prefix)-0-\(seed)",
+            accountNumber: "\(prefix)-1-\(seed)",
+            isPrimary: seed % 4 == 0,
+            tags: ["3", "\(seed)"],
+            merchantCategoryCode: Int64(seed &* 15),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            externalID: "\(prefix)-6-\(seed)",
+            requiresReview: seed % 3 == 0,
+            retryCount: Int64(seed &* 19),
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-10-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            availableBalance: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
             status: AnnualHouseholdMemberStatus.allCases[seed % AnnualHouseholdMemberStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualHouseholdMember) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualHouseholdMember {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> AnnualHouseholdMember {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> AnnualHouseholdMember {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> AnnualHouseholdMember {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> AnnualHouseholdMember {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> AnnualHouseholdMember {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> AnnualHouseholdMember {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> AnnualHouseholdMember {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> AnnualHouseholdMember {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> AnnualHouseholdMember {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> AnnualHouseholdMember {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> AnnualHouseholdMember {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> AnnualHouseholdMember {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> AnnualHouseholdMember {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> AnnualHouseholdMember {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> AnnualHouseholdMember {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualHouseholdMemberStatus) -> AnnualHouseholdMember {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case accountNumber
+        case merchantCategoryCode
+        case effectiveAt
+        case externalID
+        case retryCount
+        case limitAmount
+        case reference
+        case feeAmount
+        case createdAt
+        case availableBalance
+        case amount
+    }
+
+    public static func sorted(_ records: [AnnualHouseholdMember], by key: SortKey, ascending: Bool = true) -> [AnnualHouseholdMember] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualHouseholdMember]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

@@ -6,136 +6,364 @@ import IBAN
 import AccountLedger
 
 public enum DeferredKycReviewStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case expired
-    case approved
-    case reversed
-    case onHold
     case active
-    case queued
+    case reversed
+    case failed
+    case draft
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .expired, .reversed: return true
+        case .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: DeferredKycReview.
-public struct DeferredKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var approvedBy: String?
-    public var sequence: Int64
-    public var customerID: String
-    public var retryCount: Int64
-    public var reference: String
-    public var effectiveAt: Date
-    public var merchantCategoryCode: Int64
-    public var riskScore: Double
-    public var branchCode: String
-    public var settlementDate: Date
-    public var currency: CurrencyCode
-    public var accountNumber: String
     public var externalID: String
+    public var merchantCategoryCode: Int64
+    public var settlementDate: Date
+    public var parentID: String?
+    public var amount: Money
+    public var approvedBy: String?
+    public var effectiveAt: Date
+    public var createdAt: Date
+    public var reference: String
+    public var requiresReview: Bool
+    public var interestRate: Double
+    public var availableBalance: Money
+    public var closedAt: Date?
+    public var exchangeRate: Double
     public var status: DeferredKycReviewStatus
 
-    public init(id: String, approvedBy: String?, sequence: Int64, customerID: String, retryCount: Int64, reference: String, effectiveAt: Date, merchantCategoryCode: Int64, riskScore: Double, branchCode: String, settlementDate: Date, currency: CurrencyCode, accountNumber: String, externalID: String, status: DeferredKycReviewStatus) {
+    public init(id: String, externalID: String, merchantCategoryCode: Int64, settlementDate: Date, parentID: String?, amount: Money, approvedBy: String?, effectiveAt: Date, createdAt: Date, reference: String, requiresReview: Bool, interestRate: Double, availableBalance: Money, closedAt: Date?, exchangeRate: Double, status: DeferredKycReviewStatus) {
         self.id = id
-        self.approvedBy = approvedBy
-        self.sequence = sequence
-        self.customerID = customerID
-        self.retryCount = retryCount
-        self.reference = reference
-        self.effectiveAt = effectiveAt
-        self.merchantCategoryCode = merchantCategoryCode
-        self.riskScore = riskScore
-        self.branchCode = branchCode
-        self.settlementDate = settlementDate
-        self.currency = currency
-        self.accountNumber = accountNumber
         self.externalID = externalID
+        self.merchantCategoryCode = merchantCategoryCode
+        self.settlementDate = settlementDate
+        self.parentID = parentID
+        self.amount = amount
+        self.approvedBy = approvedBy
+        self.effectiveAt = effectiveAt
+        self.createdAt = createdAt
+        self.reference = reference
+        self.requiresReview = requiresReview
+        self.interestRate = interestRate
+        self.availableBalance = availableBalance
+        self.closedAt = closedAt
+        self.exchangeRate = exchangeRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case approvedBy = "approved_by"
-        case sequence = "sequence"
-        case customerID = "customer_i_d"
-        case retryCount = "retry_count"
-        case reference = "reference"
-        case effectiveAt = "effective_at"
-        case merchantCategoryCode = "merchant_category_code"
-        case riskScore = "risk_score"
-        case branchCode = "branch_code"
-        case settlementDate = "settlement_date"
-        case currency = "currency"
-        case accountNumber = "account_number"
         case externalID = "external_i_d"
+        case merchantCategoryCode = "merchant_category_code"
+        case settlementDate = "settlement_date"
+        case parentID = "parent_i_d"
+        case amount = "amount"
+        case approvedBy = "approved_by"
+        case effectiveAt = "effective_at"
+        case createdAt = "created_at"
+        case reference = "reference"
+        case requiresReview = "requires_review"
+        case interestRate = "interest_rate"
+        case availableBalance = "available_balance"
+        case closedAt = "closed_at"
+        case exchangeRate = "exchange_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "approved_by", "sequence", "customer_i_d", "retry_count", "reference", "effective_at", "merchant_category_code", "risk_score", "branch_code", "settlement_date", "currency", "account_number", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "merchant_category_code", "settlement_date", "parent_i_d", "amount", "approved_by", "effective_at", "created_at", "reference", "requires_review", "interest_rate", "available_balance", "closed_at", "exchange_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (approvedBy ?? ""),
-            String(sequence),
-            customerID,
-            String(retryCount),
-            reference,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(merchantCategoryCode),
-            String(riskScore),
-            branchCode,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            currency.rawValue,
-            accountNumber,
             externalID,
+            String(merchantCategoryCode),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (parentID ?? ""),
+            MoneyFormatter.format(amount),
+            (approvedBy ?? ""),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(Int(createdAt.timeIntervalSince1970)),
+            reference,
+            (requiresReview ? "Y" : "N"),
+            String(interestRate),
+            MoneyFormatter.format(availableBalance),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredKycReview \(id) [\(status.rawValue)] \(String(sequence)) · \(customerID) · \(String(retryCount)) · \(reference)"
+        "DeferredKycReview \(id) [\(status.rawValue)] \(externalID) · \(String(merchantCategoryCode)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredKycReview {
         DeferredKycReview(
             id: "\(prefix)-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            sequence: Int64(seed &* 12),
-            customerID: "\(prefix)-2-\(seed)",
-            retryCount: Int64(seed &* 14),
-            reference: "\(prefix)-4-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            merchantCategoryCode: Int64(seed &* 17),
-            riskScore: Double(seed % 107) / 100.0,
-            branchCode: "\(prefix)-8-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            accountNumber: "\(prefix)-11-\(seed)",
-            externalID: "\(prefix)-12-\(seed)",
+            externalID: "\(prefix)-0-\(seed)",
+            merchantCategoryCode: Int64(seed &* 12),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            reference: "\(prefix)-8-\(seed)",
+            requiresReview: seed % 2 == 0,
+            interestRate: Double(seed % 110) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
+            exchangeRate: Double(seed % 113) / 100.0,
             status: DeferredKycReviewStatus.allCases[seed % DeferredKycReviewStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredKycReview) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredKycReview {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DeferredKycReview {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DeferredKycReview {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DeferredKycReview {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DeferredKycReview {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DeferredKycReview {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DeferredKycReview {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredKycReview {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DeferredKycReview {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DeferredKycReview {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DeferredKycReview {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DeferredKycReview {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DeferredKycReview {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DeferredKycReview {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DeferredKycReview {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredKycReviewStatus) -> DeferredKycReview {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case merchantCategoryCode
+        case settlementDate
+        case amount
+        case effectiveAt
+        case createdAt
+        case reference
+        case interestRate
+        case availableBalance
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [DeferredKycReview], by key: SortKey, ascending: Bool = true) -> [DeferredKycReview] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredKycReview]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

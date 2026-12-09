@@ -4,74 +4,61 @@ import Foundation
 import BankingCore
 
 public enum QuarterlyIdentityDocumentStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case archived
-    case inReview
-    case onHold
-    case active
-    case settled
-    case approved
     case cancelled
+    case settled
+    case reversed
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived, .settled, .cancelled: return true
+        case .cancelled, .settled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: QuarterlyIdentityDocument.
-public struct QuarterlyIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var effectiveAt: Date
     public var closedAt: Date?
-    public var availableBalance: Money
-    public var limitAmount: Money
-    public var settlementDate: Date
-    public var tags: [String]
+    public var branchCode: String
     public var counterpartyIBAN: String
-    public var exchangeRate: Double
-    public var currency: CurrencyCode
-    public var feeAmount: Money
-    public var externalID: String
-    public var sequence: Int64
-    public var isReconciled: Bool
+    public var reference: String
+    public var requiresReview: Bool
     public var notes: [String]
+    public var postedAt: Date?
+    public var limitAmount: Money
+    public var createdAt: Date
     public var status: QuarterlyIdentityDocumentStatus
 
-    public init(id: String, closedAt: Date?, availableBalance: Money, limitAmount: Money, settlementDate: Date, tags: [String], counterpartyIBAN: String, exchangeRate: Double, currency: CurrencyCode, feeAmount: Money, externalID: String, sequence: Int64, isReconciled: Bool, notes: [String], status: QuarterlyIdentityDocumentStatus) {
+    public init(id: String, effectiveAt: Date, closedAt: Date?, branchCode: String, counterpartyIBAN: String, reference: String, requiresReview: Bool, notes: [String], postedAt: Date?, limitAmount: Money, createdAt: Date, status: QuarterlyIdentityDocumentStatus) {
         self.id = id
+        self.effectiveAt = effectiveAt
         self.closedAt = closedAt
-        self.availableBalance = availableBalance
-        self.limitAmount = limitAmount
-        self.settlementDate = settlementDate
-        self.tags = tags
+        self.branchCode = branchCode
         self.counterpartyIBAN = counterpartyIBAN
-        self.exchangeRate = exchangeRate
-        self.currency = currency
-        self.feeAmount = feeAmount
-        self.externalID = externalID
-        self.sequence = sequence
-        self.isReconciled = isReconciled
+        self.reference = reference
+        self.requiresReview = requiresReview
         self.notes = notes
+        self.postedAt = postedAt
+        self.limitAmount = limitAmount
+        self.createdAt = createdAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case effectiveAt = "effective_at"
         case closedAt = "closed_at"
-        case availableBalance = "available_balance"
-        case limitAmount = "limit_amount"
-        case settlementDate = "settlement_date"
-        case tags = "tags"
+        case branchCode = "branch_code"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case exchangeRate = "exchange_rate"
-        case currency = "currency"
-        case feeAmount = "fee_amount"
-        case externalID = "external_i_d"
-        case sequence = "sequence"
-        case isReconciled = "is_reconciled"
+        case reference = "reference"
+        case requiresReview = "requires_review"
         case notes = "notes"
+        case postedAt = "posted_at"
+        case limitAmount = "limit_amount"
+        case createdAt = "created_at"
         case status = "status"
     }
 
@@ -79,62 +66,214 @@ public struct QuarterlyIdentityDocument: Codable, Hashable, Sendable, Identifiab
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "available_balance", "limit_amount", "settlement_date", "tags", "counterparty_i_b_a_n", "exchange_rate", "currency", "fee_amount", "external_i_d", "sequence", "is_reconciled", "notes", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "closed_at", "branch_code", "counterparty_i_b_a_n", "reference", "requires_review", "notes", "posted_at", "limit_amount", "created_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(availableBalance),
-            MoneyFormatter.format(limitAmount),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
+            branchCode,
             counterpartyIBAN,
-            String(exchangeRate),
-            currency.rawValue,
-            MoneyFormatter.format(feeAmount),
-            externalID,
-            String(sequence),
-            (isReconciled ? "Y" : "N"),
+            reference,
+            (requiresReview ? "Y" : "N"),
             notes.joined(separator: "|"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(limitAmount),
+            String(Int(createdAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "QuarterlyIdentityDocument \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(counterpartyIBAN)"
+        "QuarterlyIdentityDocument \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(branchCode) · \(counterpartyIBAN) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "QUA") -> QuarterlyIdentityDocument {
         QuarterlyIdentityDocument(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            tags: ["4", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            exchangeRate: Double(seed % 106) / 100.0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-9-\(seed)",
-            sequence: Int64(seed &* 21),
-            isReconciled: seed % 4 == 0,
-            notes: ["12", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            branchCode: "\(prefix)-2-\(seed)",
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            reference: "\(prefix)-4-\(seed)",
+            requiresReview: seed % 4 == 0,
+            notes: ["6", "\(seed)"],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
             status: QuarterlyIdentityDocumentStatus.allCases[seed % QuarterlyIdentityDocumentStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyIdentityDocument) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.reference = Redaction.mask(reference)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyIdentityDocumentStatus) -> QuarterlyIdentityDocument {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case branchCode
+        case counterpartyIBAN
+        case reference
+        case limitAmount
+        case createdAt
+    }
+
+    public static func sorted(_ records: [QuarterlyIdentityDocument], by key: SortKey, ascending: Bool = true) -> [QuarterlyIdentityDocument] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [QuarterlyIdentityDocument]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

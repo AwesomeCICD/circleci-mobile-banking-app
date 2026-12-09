@@ -5,143 +5,256 @@ import BankingCore
 import AccountLedger
 
 public enum JointStatementSummaryStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case active
-    case draft
-    case settled
+    case expired
+    case inReview
+    case submitted
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .settled: return true
+        case .expired, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: JointStatementSummary.
-public struct JointStatementSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointStatementSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var amount: Money
-    public var tags: [String]
-    public var counterpartyIBAN: String
-    public var createdAt: Date
     public var currency: CurrencyCode
-    public var approvedBy: String?
-    public var closedAt: Date?
-    public var feeAmount: Money
-    public var parentID: String?
-    public var requiresReview: Bool
-    public var sequence: Int64
-    public var memo: String?
+    public var createdAt: Date
+    public var isReconciled: Bool
     public var effectiveAt: Date
-    public var settlementDate: Date
+    public var approvedBy: String?
+    public var postedAt: Date?
+    public var channel: String
+    public var branchCode: String
+    public var amount: Money
     public var status: JointStatementSummaryStatus
 
-    public init(id: String, exchangeRate: Double, amount: Money, tags: [String], counterpartyIBAN: String, createdAt: Date, currency: CurrencyCode, approvedBy: String?, closedAt: Date?, feeAmount: Money, parentID: String?, requiresReview: Bool, sequence: Int64, memo: String?, effectiveAt: Date, settlementDate: Date, status: JointStatementSummaryStatus) {
+    public init(id: String, currency: CurrencyCode, createdAt: Date, isReconciled: Bool, effectiveAt: Date, approvedBy: String?, postedAt: Date?, channel: String, branchCode: String, amount: Money, status: JointStatementSummaryStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.amount = amount
-        self.tags = tags
-        self.counterpartyIBAN = counterpartyIBAN
-        self.createdAt = createdAt
         self.currency = currency
-        self.approvedBy = approvedBy
-        self.closedAt = closedAt
-        self.feeAmount = feeAmount
-        self.parentID = parentID
-        self.requiresReview = requiresReview
-        self.sequence = sequence
-        self.memo = memo
+        self.createdAt = createdAt
+        self.isReconciled = isReconciled
         self.effectiveAt = effectiveAt
-        self.settlementDate = settlementDate
+        self.approvedBy = approvedBy
+        self.postedAt = postedAt
+        self.channel = channel
+        self.branchCode = branchCode
+        self.amount = amount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case amount = "amount"
-        case tags = "tags"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case createdAt = "created_at"
         case currency = "currency"
-        case approvedBy = "approved_by"
-        case closedAt = "closed_at"
-        case feeAmount = "fee_amount"
-        case parentID = "parent_i_d"
-        case requiresReview = "requires_review"
-        case sequence = "sequence"
-        case memo = "memo"
+        case createdAt = "created_at"
+        case isReconciled = "is_reconciled"
         case effectiveAt = "effective_at"
-        case settlementDate = "settlement_date"
+        case approvedBy = "approved_by"
+        case postedAt = "posted_at"
+        case channel = "channel"
+        case branchCode = "branch_code"
+        case amount = "amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "amount", "tags", "counterparty_i_b_a_n", "created_at", "currency", "approved_by", "closed_at", "fee_amount", "parent_i_d", "requires_review", "sequence", "memo", "effective_at", "settlement_date", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "created_at", "is_reconciled", "effective_at", "approved_by", "posted_at", "channel", "branch_code", "amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            MoneyFormatter.format(amount),
-            tags.joined(separator: "|"),
-            counterpartyIBAN,
-            String(Int(createdAt.timeIntervalSince1970)),
             currency.rawValue,
-            (approvedBy ?? ""),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(feeAmount),
-            (parentID ?? ""),
-            (requiresReview ? "Y" : "N"),
-            String(sequence),
-            (memo ?? ""),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            String(Int(settlementDate.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            channel,
+            branchCode,
+            MoneyFormatter.format(amount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointStatementSummary \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(counterpartyIBAN) · \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount))"
+        "JointStatementSummary \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(channel) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointStatementSummary {
         JointStatementSummary(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            tags: ["2", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            requiresReview: seed % 3 == 0,
-            sequence: Int64(seed &* 22),
-            memo: seed % 3 == 0 ? nil : "note-12-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 74)),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            isReconciled: seed % 4 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            channel: "\(prefix)-6-\(seed)",
+            branchCode: "\(prefix)-7-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
             status: JointStatementSummaryStatus.allCases[seed % JointStatementSummaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointStatementSummary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointStatementSummary {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.channel = Redaction.mask(channel)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> JointStatementSummary {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> JointStatementSummary {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> JointStatementSummary {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> JointStatementSummary {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> JointStatementSummary {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> JointStatementSummary {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> JointStatementSummary {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> JointStatementSummary {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> JointStatementSummary {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointStatementSummaryStatus) -> JointStatementSummary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case effectiveAt
+        case channel
+        case branchCode
+        case amount
+    }
+
+    public static func sorted(_ records: [JointStatementSummary], by key: SortKey, ascending: Bool = true) -> [JointStatementSummary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointStatementSummary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

@@ -6,130 +6,311 @@ import IBAN
 import AccountLedger
 
 public enum ScheduledAuditTrailEntryStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case settled
-    case failed
-    case archived
-    case active
     case draft
+    case queued
+    case active
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled, .failed, .archived: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: ScheduledAuditTrailEntry.
-public struct ScheduledAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var counterpartyIBAN: String
+    public var customerID: String
     public var reference: String
+    public var parentID: String?
     public var riskScore: Double
     public var interestRate: Double
-    public var accountNumber: String
-    public var parentID: String?
-    public var region: String
-    public var createdAt: Date
-    public var availableBalance: Money
-    public var approvedBy: String?
-    public var memo: String?
+    public var sequence: Int64
+    public var limitAmount: Money
     public var effectiveAt: Date
-    public var notes: [String]
+    public var memo: String?
+    public var closedAt: Date?
     public var status: ScheduledAuditTrailEntryStatus
 
-    public init(id: String, reference: String, riskScore: Double, interestRate: Double, accountNumber: String, parentID: String?, region: String, createdAt: Date, availableBalance: Money, approvedBy: String?, memo: String?, effectiveAt: Date, notes: [String], status: ScheduledAuditTrailEntryStatus) {
+    public init(id: String, counterpartyIBAN: String, customerID: String, reference: String, parentID: String?, riskScore: Double, interestRate: Double, sequence: Int64, limitAmount: Money, effectiveAt: Date, memo: String?, closedAt: Date?, status: ScheduledAuditTrailEntryStatus) {
         self.id = id
+        self.counterpartyIBAN = counterpartyIBAN
+        self.customerID = customerID
         self.reference = reference
+        self.parentID = parentID
         self.riskScore = riskScore
         self.interestRate = interestRate
-        self.accountNumber = accountNumber
-        self.parentID = parentID
-        self.region = region
-        self.createdAt = createdAt
-        self.availableBalance = availableBalance
-        self.approvedBy = approvedBy
-        self.memo = memo
+        self.sequence = sequence
+        self.limitAmount = limitAmount
         self.effectiveAt = effectiveAt
-        self.notes = notes
+        self.memo = memo
+        self.closedAt = closedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case customerID = "customer_i_d"
         case reference = "reference"
+        case parentID = "parent_i_d"
         case riskScore = "risk_score"
         case interestRate = "interest_rate"
-        case accountNumber = "account_number"
-        case parentID = "parent_i_d"
-        case region = "region"
-        case createdAt = "created_at"
-        case availableBalance = "available_balance"
-        case approvedBy = "approved_by"
-        case memo = "memo"
+        case sequence = "sequence"
+        case limitAmount = "limit_amount"
         case effectiveAt = "effective_at"
-        case notes = "notes"
+        case memo = "memo"
+        case closedAt = "closed_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "risk_score", "interest_rate", "account_number", "parent_i_d", "region", "created_at", "available_balance", "approved_by", "memo", "effective_at", "notes", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "customer_i_d", "reference", "parent_i_d", "risk_score", "interest_rate", "sequence", "limit_amount", "effective_at", "memo", "closed_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            counterpartyIBAN,
+            customerID,
             reference,
+            (parentID ?? ""),
             String(riskScore),
             String(interestRate),
-            accountNumber,
-            (parentID ?? ""),
-            region,
-            String(Int(createdAt.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
-            (approvedBy ?? ""),
-            (memo ?? ""),
+            String(sequence),
+            MoneyFormatter.format(limitAmount),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
+            (memo ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledAuditTrailEntry \(id) [\(status.rawValue)] \(reference) · \(accountNumber) · \(region) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "ScheduledAuditTrailEntry \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(customerID) · \(reference) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledAuditTrailEntry {
         ScheduledAuditTrailEntry(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            riskScore: Double(seed % 101) / 100.0,
-            interestRate: Double(seed % 102) / 100.0,
-            accountNumber: "\(prefix)-3-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            region: "\(prefix)-5-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            reference: "\(prefix)-2-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            riskScore: Double(seed % 104) / 100.0,
+            interestRate: Double(seed % 105) / 100.0,
+            sequence: Int64(seed &* 17),
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            notes: ["11", "\(seed)"],
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
             status: ScheduledAuditTrailEntryStatus.allCases[seed % ScheduledAuditTrailEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledAuditTrailEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.customerID = Redaction.mask(customerID)
+        copy.reference = Redaction.mask(reference)
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledAuditTrailEntryStatus) -> ScheduledAuditTrailEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case customerID
+        case reference
+        case riskScore
+        case interestRate
+        case sequence
+        case limitAmount
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [ScheduledAuditTrailEntry], by key: SortKey, ascending: Bool = true) -> [ScheduledAuditTrailEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledAuditTrailEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

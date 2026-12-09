@@ -5,110 +5,374 @@ import BankingCore
 import Cards
 
 public enum RetailDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case inReview
-    case approved
+    case submitted
+    case failed
+    case onHold
+    case queued
     case cancelled
-    case active
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .cancelled: return true
+        case .failed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: RetailDescriptorRule.
-public struct RetailDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RetailDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var isPrimary: Bool
-    public var currency: CurrencyCode
-    public var reference: String
-    public var counterpartyIBAN: String
-    public var parentID: String?
-    public var effectiveAt: Date
-    public var channel: String
+    public var feeAmount: Money
+    public var amount: Money
+    public var branchCode: String
+    public var retryCount: Int64
+    public var approvedBy: String?
+    public var postedAt: Date?
     public var interestRate: Double
+    public var sequence: Int64
+    public var externalID: String
+    public var channel: String
+    public var createdAt: Date
+    public var reference: String
+    public var parentID: String?
+    public var counterpartyIBAN: String
     public var status: RetailDescriptorRuleStatus
 
-    public init(id: String, exchangeRate: Double, isPrimary: Bool, currency: CurrencyCode, reference: String, counterpartyIBAN: String, parentID: String?, effectiveAt: Date, channel: String, interestRate: Double, status: RetailDescriptorRuleStatus) {
+    public init(id: String, feeAmount: Money, amount: Money, branchCode: String, retryCount: Int64, approvedBy: String?, postedAt: Date?, interestRate: Double, sequence: Int64, externalID: String, channel: String, createdAt: Date, reference: String, parentID: String?, counterpartyIBAN: String, status: RetailDescriptorRuleStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.isPrimary = isPrimary
-        self.currency = currency
-        self.reference = reference
-        self.counterpartyIBAN = counterpartyIBAN
-        self.parentID = parentID
-        self.effectiveAt = effectiveAt
-        self.channel = channel
+        self.feeAmount = feeAmount
+        self.amount = amount
+        self.branchCode = branchCode
+        self.retryCount = retryCount
+        self.approvedBy = approvedBy
+        self.postedAt = postedAt
         self.interestRate = interestRate
+        self.sequence = sequence
+        self.externalID = externalID
+        self.channel = channel
+        self.createdAt = createdAt
+        self.reference = reference
+        self.parentID = parentID
+        self.counterpartyIBAN = counterpartyIBAN
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case isPrimary = "is_primary"
-        case currency = "currency"
-        case reference = "reference"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case parentID = "parent_i_d"
-        case effectiveAt = "effective_at"
-        case channel = "channel"
+        case feeAmount = "fee_amount"
+        case amount = "amount"
+        case branchCode = "branch_code"
+        case retryCount = "retry_count"
+        case approvedBy = "approved_by"
+        case postedAt = "posted_at"
         case interestRate = "interest_rate"
+        case sequence = "sequence"
+        case externalID = "external_i_d"
+        case channel = "channel"
+        case createdAt = "created_at"
+        case reference = "reference"
+        case parentID = "parent_i_d"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "is_primary", "currency", "reference", "counterparty_i_b_a_n", "parent_i_d", "effective_at", "channel", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "fee_amount", "amount", "branch_code", "retry_count", "approved_by", "posted_at", "interest_rate", "sequence", "external_i_d", "channel", "created_at", "reference", "parent_i_d", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            (isPrimary ? "Y" : "N"),
-            currency.rawValue,
-            reference,
-            counterpartyIBAN,
-            (parentID ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            channel,
+            MoneyFormatter.format(feeAmount),
+            MoneyFormatter.format(amount),
+            branchCode,
+            String(retryCount),
+            (approvedBy ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(interestRate),
+            String(sequence),
+            externalID,
+            channel,
+            String(Int(createdAt.timeIntervalSince1970)),
+            reference,
+            (parentID ?? ""),
+            counterpartyIBAN,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RetailDescriptorRule \(id) [\(status.rawValue)] \(reference) · \(counterpartyIBAN) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(channel)"
+        "RetailDescriptorRule \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(amount)) · \(branchCode) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "RET") -> RetailDescriptorRule {
         RetailDescriptorRule(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            isPrimary: seed % 3 == 0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            reference: "\(prefix)-3-\(seed)",
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            channel: "\(prefix)-7-\(seed)",
-            interestRate: Double(seed % 108) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-2-\(seed)",
+            retryCount: Int64(seed &* 14),
+            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            interestRate: Double(seed % 106) / 100.0,
+            sequence: Int64(seed &* 18),
+            externalID: "\(prefix)-8-\(seed)",
+            channel: "\(prefix)-9-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            reference: "\(prefix)-11-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            counterpartyIBAN: "\(prefix)-13-\(seed)",
             status: RetailDescriptorRuleStatus.allCases[seed % RetailDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RetailDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RetailDescriptorRule {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.externalID = Redaction.mask(externalID)
+        copy.channel = Redaction.mask(channel)
+        copy.reference = Redaction.mask(reference)
+        copy.parentID = Redaction.mask(parentID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RetailDescriptorRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RetailDescriptorRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RetailDescriptorRule {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RetailDescriptorRule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RetailDescriptorRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RetailDescriptorRule {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RetailDescriptorRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RetailDescriptorRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RetailDescriptorRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RetailDescriptorRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RetailDescriptorRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RetailDescriptorRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RetailDescriptorRule {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RetailDescriptorRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: RetailDescriptorRuleStatus) -> RetailDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case amount
+        case branchCode
+        case retryCount
+        case interestRate
+        case sequence
+        case externalID
+        case channel
+        case createdAt
+        case reference
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [RetailDescriptorRule], by key: SortKey, ascending: Bool = true) -> [RetailDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RetailDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

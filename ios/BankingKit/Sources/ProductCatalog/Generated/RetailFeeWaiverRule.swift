@@ -5,127 +5,385 @@ import BankingCore
 import Fees
 
 public enum RetailFeeWaiverRuleStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case onHold
     case submitted
     case queued
+    case reversed
+    case pending
+    case expired
+    case archived
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected: return true
+        case .reversed, .expired, .archived: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: RetailFeeWaiverRule.
-public struct RetailFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RetailFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var customerID: String
-    public var parentID: String?
+    public var externalID: String
     public var riskScore: Double
+    public var region: String
     public var sequence: Int64
-    public var exchangeRate: Double
+    public var productCode: String
+    public var parentID: String?
     public var isPrimary: Bool
     public var requiresReview: Bool
-    public var isReconciled: Bool
-    public var retryCount: Int64
-    public var closedAt: Date?
-    public var externalID: String
+    public var channel: String
+    public var merchantCategoryCode: Int64
+    public var availableBalance: Money
+    public var settlementDate: Date
+    public var branchCode: String
+    public var counterpartyIBAN: String
+    public var memo: String?
     public var status: RetailFeeWaiverRuleStatus
 
-    public init(id: String, region: String, customerID: String, parentID: String?, riskScore: Double, sequence: Int64, exchangeRate: Double, isPrimary: Bool, requiresReview: Bool, isReconciled: Bool, retryCount: Int64, closedAt: Date?, externalID: String, status: RetailFeeWaiverRuleStatus) {
+    public init(id: String, externalID: String, riskScore: Double, region: String, sequence: Int64, productCode: String, parentID: String?, isPrimary: Bool, requiresReview: Bool, channel: String, merchantCategoryCode: Int64, availableBalance: Money, settlementDate: Date, branchCode: String, counterpartyIBAN: String, memo: String?, status: RetailFeeWaiverRuleStatus) {
         self.id = id
-        self.region = region
-        self.customerID = customerID
-        self.parentID = parentID
+        self.externalID = externalID
         self.riskScore = riskScore
+        self.region = region
         self.sequence = sequence
-        self.exchangeRate = exchangeRate
+        self.productCode = productCode
+        self.parentID = parentID
         self.isPrimary = isPrimary
         self.requiresReview = requiresReview
-        self.isReconciled = isReconciled
-        self.retryCount = retryCount
-        self.closedAt = closedAt
-        self.externalID = externalID
+        self.channel = channel
+        self.merchantCategoryCode = merchantCategoryCode
+        self.availableBalance = availableBalance
+        self.settlementDate = settlementDate
+        self.branchCode = branchCode
+        self.counterpartyIBAN = counterpartyIBAN
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case customerID = "customer_i_d"
-        case parentID = "parent_i_d"
+        case externalID = "external_i_d"
         case riskScore = "risk_score"
+        case region = "region"
         case sequence = "sequence"
-        case exchangeRate = "exchange_rate"
+        case productCode = "product_code"
+        case parentID = "parent_i_d"
         case isPrimary = "is_primary"
         case requiresReview = "requires_review"
-        case isReconciled = "is_reconciled"
-        case retryCount = "retry_count"
-        case closedAt = "closed_at"
-        case externalID = "external_i_d"
+        case channel = "channel"
+        case merchantCategoryCode = "merchant_category_code"
+        case availableBalance = "available_balance"
+        case settlementDate = "settlement_date"
+        case branchCode = "branch_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "customer_i_d", "parent_i_d", "risk_score", "sequence", "exchange_rate", "is_primary", "requires_review", "is_reconciled", "retry_count", "closed_at", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "risk_score", "region", "sequence", "product_code", "parent_i_d", "is_primary", "requires_review", "channel", "merchant_category_code", "available_balance", "settlement_date", "branch_code", "counterparty_i_b_a_n", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            customerID,
-            (parentID ?? ""),
+            externalID,
             String(riskScore),
+            region,
             String(sequence),
-            String(exchangeRate),
+            productCode,
+            (parentID ?? ""),
             (isPrimary ? "Y" : "N"),
             (requiresReview ? "Y" : "N"),
-            (isReconciled ? "Y" : "N"),
-            String(retryCount),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            externalID,
+            channel,
+            String(merchantCategoryCode),
+            MoneyFormatter.format(availableBalance),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            branchCode,
+            counterpartyIBAN,
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RetailFeeWaiverRule \(id) [\(status.rawValue)] \(region) · \(customerID) · \(String(sequence)) · \(String(retryCount))"
+        "RetailFeeWaiverRule \(id) [\(status.rawValue)] \(externalID) · \(region) · \(String(sequence)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "RET") -> RetailFeeWaiverRule {
         RetailFeeWaiverRule(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            customerID: "\(prefix)-1-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            riskScore: Double(seed % 103) / 100.0,
-            sequence: Int64(seed &* 15),
-            exchangeRate: Double(seed % 105) / 100.0,
+            externalID: "\(prefix)-0-\(seed)",
+            riskScore: Double(seed % 101) / 100.0,
+            region: "\(prefix)-2-\(seed)",
+            sequence: Int64(seed &* 14),
+            productCode: "\(prefix)-4-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
             isPrimary: seed % 2 == 0,
             requiresReview: seed % 3 == 0,
-            isReconciled: seed % 4 == 0,
-            retryCount: Int64(seed &* 20),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
-            externalID: "\(prefix)-11-\(seed)",
+            channel: "\(prefix)-8-\(seed)",
+            merchantCategoryCode: Int64(seed &* 20),
+            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            branchCode: "\(prefix)-12-\(seed)",
+            counterpartyIBAN: "\(prefix)-13-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-14-\(seed)",
             status: RetailFeeWaiverRuleStatus.allCases[seed % RetailFeeWaiverRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RetailFeeWaiverRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RetailFeeWaiverRule {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.region = Redaction.mask(region)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.channel = Redaction.mask(channel)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: RetailFeeWaiverRuleStatus) -> RetailFeeWaiverRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case riskScore
+        case region
+        case sequence
+        case productCode
+        case channel
+        case merchantCategoryCode
+        case availableBalance
+        case settlementDate
+        case branchCode
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [RetailFeeWaiverRule], by key: SortKey, ascending: Bool = true) -> [RetailFeeWaiverRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RetailFeeWaiverRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

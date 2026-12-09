@@ -5,140 +5,296 @@ import BankingCore
 import Cards
 
 public enum JointPayoutScheduleStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case pending
-    case inReview
     case active
-    case onHold
+    case submitted
+    case queued
+    case expired
+    case settled
     case rejected
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected: return true
+        case .expired, .settled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: JointPayoutSchedule.
-public struct JointPayoutSchedule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointPayoutSchedule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var counterpartyIBAN: String
-    public var sequence: Int64
+    public var createdAt: Date
     public var amount: Money
-    public var merchantCategoryCode: Int64
-    public var tags: [String]
     public var branchCode: String
-    public var approvedBy: String?
-    public var currency: CurrencyCode
-    public var effectiveAt: Date
+    public var counterpartyIBAN: String
     public var channel: String
-    public var postedAt: Date?
-    public var isPrimary: Bool
-    public var requiresReview: Bool
+    public var exchangeRate: Double
+    public var memo: String?
+    public var closedAt: Date?
+    public var region: String
+    public var merchantCategoryCode: Int64
     public var status: JointPayoutScheduleStatus
 
-    public init(id: String, exchangeRate: Double, counterpartyIBAN: String, sequence: Int64, amount: Money, merchantCategoryCode: Int64, tags: [String], branchCode: String, approvedBy: String?, currency: CurrencyCode, effectiveAt: Date, channel: String, postedAt: Date?, isPrimary: Bool, requiresReview: Bool, status: JointPayoutScheduleStatus) {
+    public init(id: String, createdAt: Date, amount: Money, branchCode: String, counterpartyIBAN: String, channel: String, exchangeRate: Double, memo: String?, closedAt: Date?, region: String, merchantCategoryCode: Int64, status: JointPayoutScheduleStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.counterpartyIBAN = counterpartyIBAN
-        self.sequence = sequence
+        self.createdAt = createdAt
         self.amount = amount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.tags = tags
         self.branchCode = branchCode
-        self.approvedBy = approvedBy
-        self.currency = currency
-        self.effectiveAt = effectiveAt
+        self.counterpartyIBAN = counterpartyIBAN
         self.channel = channel
-        self.postedAt = postedAt
-        self.isPrimary = isPrimary
-        self.requiresReview = requiresReview
+        self.exchangeRate = exchangeRate
+        self.memo = memo
+        self.closedAt = closedAt
+        self.region = region
+        self.merchantCategoryCode = merchantCategoryCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case sequence = "sequence"
+        case createdAt = "created_at"
         case amount = "amount"
-        case merchantCategoryCode = "merchant_category_code"
-        case tags = "tags"
         case branchCode = "branch_code"
-        case approvedBy = "approved_by"
-        case currency = "currency"
-        case effectiveAt = "effective_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case channel = "channel"
-        case postedAt = "posted_at"
-        case isPrimary = "is_primary"
-        case requiresReview = "requires_review"
+        case exchangeRate = "exchange_rate"
+        case memo = "memo"
+        case closedAt = "closed_at"
+        case region = "region"
+        case merchantCategoryCode = "merchant_category_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "counterparty_i_b_a_n", "sequence", "amount", "merchant_category_code", "tags", "branch_code", "approved_by", "currency", "effective_at", "channel", "posted_at", "is_primary", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "amount", "branch_code", "counterparty_i_b_a_n", "channel", "exchange_rate", "memo", "closed_at", "region", "merchant_category_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            counterpartyIBAN,
-            String(sequence),
+            String(Int(createdAt.timeIntervalSince1970)),
             MoneyFormatter.format(amount),
-            String(merchantCategoryCode),
-            tags.joined(separator: "|"),
             branchCode,
-            (approvedBy ?? ""),
-            currency.rawValue,
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            counterpartyIBAN,
             channel,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isPrimary ? "Y" : "N"),
-            (requiresReview ? "Y" : "N"),
+            String(exchangeRate),
+            (memo ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            region,
+            String(merchantCategoryCode),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointPayoutSchedule \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(sequence)) · \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode))"
+        "JointPayoutSchedule \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(branchCode) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointPayoutSchedule {
         JointPayoutSchedule(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            sequence: Int64(seed &* 13),
-            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 15),
-            tags: ["5", "\(seed)"],
-            branchCode: "\(prefix)-6-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            channel: "\(prefix)-10-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
-            isPrimary: seed % 2 == 0,
-            requiresReview: seed % 3 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-2-\(seed)",
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            channel: "\(prefix)-4-\(seed)",
+            exchangeRate: Double(seed % 105) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            region: "\(prefix)-8-\(seed)",
+            merchantCategoryCode: Int64(seed &* 20),
             status: JointPayoutScheduleStatus.allCases[seed % JointPayoutScheduleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointPayoutSchedule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointPayoutSchedule {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.channel = Redaction.mask(channel)
+        copy.memo = Redaction.mask(memo)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> JointPayoutSchedule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> JointPayoutSchedule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> JointPayoutSchedule {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> JointPayoutSchedule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> JointPayoutSchedule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> JointPayoutSchedule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> JointPayoutSchedule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> JointPayoutSchedule {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> JointPayoutSchedule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointPayoutSchedule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointPayoutScheduleStatus) -> JointPayoutSchedule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case amount
+        case branchCode
+        case counterpartyIBAN
+        case channel
+        case exchangeRate
+        case region
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [JointPayoutSchedule], by key: SortKey, ascending: Bool = true) -> [JointPayoutSchedule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointPayoutSchedule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

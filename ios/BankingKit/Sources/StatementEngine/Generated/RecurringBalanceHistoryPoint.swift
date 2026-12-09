@@ -5,118 +5,387 @@ import BankingCore
 import AccountLedger
 
 public enum RecurringBalanceHistoryPointStatus: String, Codable, CaseIterable, Sendable {
+    case queued
+    case draft
+    case onHold
     case approved
-    case inReview
-    case reversed
     case rejected
-    case cancelled
-    case failed
-    case submitted
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .rejected, .cancelled, .failed: return true
+        case .rejected: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: RecurringBalanceHistoryPoint.
-public struct RecurringBalanceHistoryPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringBalanceHistoryPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var effectiveAt: Date
-    public var amount: Money
-    public var isReconciled: Bool
     public var productCode: String
-    public var branchCode: String
-    public var closedAt: Date?
-    public var createdAt: Date
-    public var approvedBy: String?
+    public var feeAmount: Money
+    public var externalID: String
+    public var region: String
+    public var limitAmount: Money
+    public var settlementDate: Date
+    public var isReconciled: Bool
+    public var postedAt: Date?
     public var exchangeRate: Double
+    public var approvedBy: String?
+    public var closedAt: Date?
+    public var customerID: String
+    public var interestRate: Double
+    public var accountNumber: String
+    public var merchantCategoryCode: Int64
     public var status: RecurringBalanceHistoryPointStatus
 
-    public init(id: String, accountNumber: String, effectiveAt: Date, amount: Money, isReconciled: Bool, productCode: String, branchCode: String, closedAt: Date?, createdAt: Date, approvedBy: String?, exchangeRate: Double, status: RecurringBalanceHistoryPointStatus) {
+    public init(id: String, productCode: String, feeAmount: Money, externalID: String, region: String, limitAmount: Money, settlementDate: Date, isReconciled: Bool, postedAt: Date?, exchangeRate: Double, approvedBy: String?, closedAt: Date?, customerID: String, interestRate: Double, accountNumber: String, merchantCategoryCode: Int64, status: RecurringBalanceHistoryPointStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.effectiveAt = effectiveAt
-        self.amount = amount
-        self.isReconciled = isReconciled
         self.productCode = productCode
-        self.branchCode = branchCode
-        self.closedAt = closedAt
-        self.createdAt = createdAt
-        self.approvedBy = approvedBy
+        self.feeAmount = feeAmount
+        self.externalID = externalID
+        self.region = region
+        self.limitAmount = limitAmount
+        self.settlementDate = settlementDate
+        self.isReconciled = isReconciled
+        self.postedAt = postedAt
         self.exchangeRate = exchangeRate
+        self.approvedBy = approvedBy
+        self.closedAt = closedAt
+        self.customerID = customerID
+        self.interestRate = interestRate
+        self.accountNumber = accountNumber
+        self.merchantCategoryCode = merchantCategoryCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case effectiveAt = "effective_at"
-        case amount = "amount"
-        case isReconciled = "is_reconciled"
         case productCode = "product_code"
-        case branchCode = "branch_code"
-        case closedAt = "closed_at"
-        case createdAt = "created_at"
-        case approvedBy = "approved_by"
+        case feeAmount = "fee_amount"
+        case externalID = "external_i_d"
+        case region = "region"
+        case limitAmount = "limit_amount"
+        case settlementDate = "settlement_date"
+        case isReconciled = "is_reconciled"
+        case postedAt = "posted_at"
         case exchangeRate = "exchange_rate"
+        case approvedBy = "approved_by"
+        case closedAt = "closed_at"
+        case customerID = "customer_i_d"
+        case interestRate = "interest_rate"
+        case accountNumber = "account_number"
+        case merchantCategoryCode = "merchant_category_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "effective_at", "amount", "is_reconciled", "product_code", "branch_code", "closed_at", "created_at", "approved_by", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "product_code", "fee_amount", "external_i_d", "region", "limit_amount", "settlement_date", "is_reconciled", "posted_at", "exchange_rate", "approved_by", "closed_at", "customer_i_d", "interest_rate", "account_number", "merchant_category_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
-            (isReconciled ? "Y" : "N"),
             productCode,
-            branchCode,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(createdAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
+            MoneyFormatter.format(feeAmount),
+            externalID,
+            region,
+            MoneyFormatter.format(limitAmount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(exchangeRate),
+            (approvedBy ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            customerID,
+            String(interestRate),
+            accountNumber,
+            String(merchantCategoryCode),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringBalanceHistoryPoint \(id) [\(status.rawValue)] \(accountNumber) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(productCode)"
+        "RecurringBalanceHistoryPoint \(id) [\(status.rawValue)] \(productCode) · \(MoneyFormatter.format(feeAmount)) · \(externalID) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringBalanceHistoryPoint {
         RecurringBalanceHistoryPoint(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-0-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-2-\(seed)",
+            region: "\(prefix)-3-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
             isReconciled: seed % 2 == 0,
-            productCode: "\(prefix)-4-\(seed)",
-            branchCode: "\(prefix)-5-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            exchangeRate: Double(seed % 109) / 100.0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            exchangeRate: Double(seed % 108) / 100.0,
+            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            customerID: "\(prefix)-11-\(seed)",
+            interestRate: Double(seed % 112) / 100.0,
+            accountNumber: "\(prefix)-13-\(seed)",
+            merchantCategoryCode: Int64(seed &* 25),
             status: RecurringBalanceHistoryPointStatus.allCases[seed % RecurringBalanceHistoryPointStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringBalanceHistoryPoint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.region = Redaction.mask(region)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringBalanceHistoryPointStatus) -> RecurringBalanceHistoryPoint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case feeAmount
+        case externalID
+        case region
+        case limitAmount
+        case settlementDate
+        case exchangeRate
+        case customerID
+        case interestRate
+        case accountNumber
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [RecurringBalanceHistoryPoint], by key: SortKey, ascending: Bool = true) -> [RecurringBalanceHistoryPoint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringBalanceHistoryPoint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

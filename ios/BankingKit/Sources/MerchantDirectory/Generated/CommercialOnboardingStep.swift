@@ -5,114 +5,367 @@ import BankingCore
 import Cards
 
 public enum CommercialOnboardingStepStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case draft
-    case cancelled
-    case queued
+    case submitted
+    case expired
     case onHold
-    case reversed
-    case settled
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed, .settled: return true
+        case .expired: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: CommercialOnboardingStep.
-public struct CommercialOnboardingStep: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CommercialOnboardingStep: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var availableBalance: Money
-    public var tags: [String]
+    public var closedAt: Date?
+    public var retryCount: Int64
+    public var isReconciled: Bool
+    public var channel: String
     public var postedAt: Date?
-    public var productCode: String
-    public var exchangeRate: Double
+    public var effectiveAt: Date
+    public var currency: CurrencyCode
+    public var merchantCategoryCode: Int64
+    public var amount: Money
     public var sequence: Int64
-    public var approvedBy: String?
-    public var interestRate: Double
+    public var isPrimary: Bool
     public var requiresReview: Bool
+    public var memo: String?
+    public var tags: [String]
+    public var availableBalance: Money
     public var status: CommercialOnboardingStepStatus
 
-    public init(id: String, availableBalance: Money, tags: [String], postedAt: Date?, productCode: String, exchangeRate: Double, sequence: Int64, approvedBy: String?, interestRate: Double, requiresReview: Bool, status: CommercialOnboardingStepStatus) {
+    public init(id: String, closedAt: Date?, retryCount: Int64, isReconciled: Bool, channel: String, postedAt: Date?, effectiveAt: Date, currency: CurrencyCode, merchantCategoryCode: Int64, amount: Money, sequence: Int64, isPrimary: Bool, requiresReview: Bool, memo: String?, tags: [String], availableBalance: Money, status: CommercialOnboardingStepStatus) {
         self.id = id
-        self.availableBalance = availableBalance
-        self.tags = tags
+        self.closedAt = closedAt
+        self.retryCount = retryCount
+        self.isReconciled = isReconciled
+        self.channel = channel
         self.postedAt = postedAt
-        self.productCode = productCode
-        self.exchangeRate = exchangeRate
+        self.effectiveAt = effectiveAt
+        self.currency = currency
+        self.merchantCategoryCode = merchantCategoryCode
+        self.amount = amount
         self.sequence = sequence
-        self.approvedBy = approvedBy
-        self.interestRate = interestRate
+        self.isPrimary = isPrimary
         self.requiresReview = requiresReview
+        self.memo = memo
+        self.tags = tags
+        self.availableBalance = availableBalance
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case availableBalance = "available_balance"
-        case tags = "tags"
+        case closedAt = "closed_at"
+        case retryCount = "retry_count"
+        case isReconciled = "is_reconciled"
+        case channel = "channel"
         case postedAt = "posted_at"
-        case productCode = "product_code"
-        case exchangeRate = "exchange_rate"
+        case effectiveAt = "effective_at"
+        case currency = "currency"
+        case merchantCategoryCode = "merchant_category_code"
+        case amount = "amount"
         case sequence = "sequence"
-        case approvedBy = "approved_by"
-        case interestRate = "interest_rate"
+        case isPrimary = "is_primary"
         case requiresReview = "requires_review"
+        case memo = "memo"
+        case tags = "tags"
+        case availableBalance = "available_balance"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "available_balance", "tags", "posted_at", "product_code", "exchange_rate", "sequence", "approved_by", "interest_rate", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "retry_count", "is_reconciled", "channel", "posted_at", "effective_at", "currency", "merchant_category_code", "amount", "sequence", "is_primary", "requires_review", "memo", "tags", "available_balance", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(availableBalance),
-            tags.joined(separator: "|"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(retryCount),
+            (isReconciled ? "Y" : "N"),
+            channel,
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            productCode,
-            String(exchangeRate),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            currency.rawValue,
+            String(merchantCategoryCode),
+            MoneyFormatter.format(amount),
             String(sequence),
-            (approvedBy ?? ""),
-            String(interestRate),
+            (isPrimary ? "Y" : "N"),
             (requiresReview ? "Y" : "N"),
+            (memo ?? ""),
+            tags.joined(separator: "|"),
+            MoneyFormatter.format(availableBalance),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CommercialOnboardingStep \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(productCode) · \(String(sequence))"
+        "CommercialOnboardingStep \(id) [\(status.rawValue)] \(String(retryCount)) · \(channel) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "COM") -> CommercialOnboardingStep {
         CommercialOnboardingStep(
             id: "\(prefix)-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            tags: ["1", "\(seed)"],
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            productCode: "\(prefix)-3-\(seed)",
-            exchangeRate: Double(seed % 104) / 100.0,
-            sequence: Int64(seed &* 16),
-            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            interestRate: Double(seed % 107) / 100.0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            retryCount: Int64(seed &* 12),
+            isReconciled: seed % 4 == 0,
+            channel: "\(prefix)-3-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            merchantCategoryCode: Int64(seed &* 18),
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 20),
+            isPrimary: seed % 3 == 0,
             requiresReview: seed % 4 == 0,
+            memo: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            tags: ["13", "\(seed)"],
+            availableBalance: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
             status: CommercialOnboardingStepStatus.allCases[seed % CommercialOnboardingStepStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CommercialOnboardingStep) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CommercialOnboardingStep {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CommercialOnboardingStep {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CommercialOnboardingStep {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CommercialOnboardingStep {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> CommercialOnboardingStep {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CommercialOnboardingStep {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CommercialOnboardingStep {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CommercialOnboardingStep {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CommercialOnboardingStep {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CommercialOnboardingStep {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CommercialOnboardingStep {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CommercialOnboardingStep {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CommercialOnboardingStep {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CommercialOnboardingStep {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CommercialOnboardingStep {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CommercialOnboardingStep {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withStatus(_ value: CommercialOnboardingStepStatus) -> CommercialOnboardingStep {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case channel
+        case effectiveAt
+        case merchantCategoryCode
+        case amount
+        case sequence
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [CommercialOnboardingStep], by key: SortKey, ascending: Bool = true) -> [CommercialOnboardingStep] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CommercialOnboardingStep]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

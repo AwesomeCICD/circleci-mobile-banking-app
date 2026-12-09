@@ -6,119 +6,355 @@ import IBAN
 import AccountLedger
 
 public enum JointAuditTrailEntryStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
     case onHold
-    case pending
-    case rejected
-    case archived
-    case submitted
+    case active
+    case inReview
     case expired
+    case queued
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .rejected, .archived, .expired: return true
+        case .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: JointAuditTrailEntry.
-public struct JointAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isReconciled: Bool
-    public var approvedBy: String?
-    public var limitAmount: Money
+    public var exchangeRate: Double
+    public var counterpartyIBAN: String
+    public var externalID: String
+    public var closedAt: Date?
+    public var productCode: String
     public var parentID: String?
+    public var approvedBy: String?
+    public var settlementDate: Date
+    public var merchantCategoryCode: Int64
+    public var currency: CurrencyCode
     public var memo: String?
     public var channel: String
-    public var accountNumber: String
-    public var createdAt: Date
-    public var retryCount: Int64
-    public var externalID: String
+    public var limitAmount: Money
+    public var isReconciled: Bool
     public var status: JointAuditTrailEntryStatus
 
-    public init(id: String, isReconciled: Bool, approvedBy: String?, limitAmount: Money, parentID: String?, memo: String?, channel: String, accountNumber: String, createdAt: Date, retryCount: Int64, externalID: String, status: JointAuditTrailEntryStatus) {
+    public init(id: String, exchangeRate: Double, counterpartyIBAN: String, externalID: String, closedAt: Date?, productCode: String, parentID: String?, approvedBy: String?, settlementDate: Date, merchantCategoryCode: Int64, currency: CurrencyCode, memo: String?, channel: String, limitAmount: Money, isReconciled: Bool, status: JointAuditTrailEntryStatus) {
         self.id = id
-        self.isReconciled = isReconciled
-        self.approvedBy = approvedBy
-        self.limitAmount = limitAmount
+        self.exchangeRate = exchangeRate
+        self.counterpartyIBAN = counterpartyIBAN
+        self.externalID = externalID
+        self.closedAt = closedAt
+        self.productCode = productCode
         self.parentID = parentID
+        self.approvedBy = approvedBy
+        self.settlementDate = settlementDate
+        self.merchantCategoryCode = merchantCategoryCode
+        self.currency = currency
         self.memo = memo
         self.channel = channel
-        self.accountNumber = accountNumber
-        self.createdAt = createdAt
-        self.retryCount = retryCount
-        self.externalID = externalID
+        self.limitAmount = limitAmount
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isReconciled = "is_reconciled"
-        case approvedBy = "approved_by"
-        case limitAmount = "limit_amount"
+        case exchangeRate = "exchange_rate"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case externalID = "external_i_d"
+        case closedAt = "closed_at"
+        case productCode = "product_code"
         case parentID = "parent_i_d"
+        case approvedBy = "approved_by"
+        case settlementDate = "settlement_date"
+        case merchantCategoryCode = "merchant_category_code"
+        case currency = "currency"
         case memo = "memo"
         case channel = "channel"
-        case accountNumber = "account_number"
-        case createdAt = "created_at"
-        case retryCount = "retry_count"
-        case externalID = "external_i_d"
+        case limitAmount = "limit_amount"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_reconciled", "approved_by", "limit_amount", "parent_i_d", "memo", "channel", "account_number", "created_at", "retry_count", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "counterparty_i_b_a_n", "external_i_d", "closed_at", "product_code", "parent_i_d", "approved_by", "settlement_date", "merchant_category_code", "currency", "memo", "channel", "limit_amount", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isReconciled ? "Y" : "N"),
-            (approvedBy ?? ""),
-            MoneyFormatter.format(limitAmount),
+            String(exchangeRate),
+            counterpartyIBAN,
+            externalID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            productCode,
             (parentID ?? ""),
+            (approvedBy ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(merchantCategoryCode),
+            currency.rawValue,
             (memo ?? ""),
             channel,
-            accountNumber,
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(retryCount),
-            externalID,
+            MoneyFormatter.format(limitAmount),
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointAuditTrailEntry \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(channel) · \(accountNumber) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "JointAuditTrailEntry \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(externalID) · \(productCode) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointAuditTrailEntry {
         JointAuditTrailEntry(
             id: "\(prefix)-\(seed)",
-            isReconciled: seed % 2 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            channel: "\(prefix)-5-\(seed)",
-            accountNumber: "\(prefix)-6-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            retryCount: Int64(seed &* 19),
-            externalID: "\(prefix)-9-\(seed)",
+            exchangeRate: Double(seed % 100) / 100.0,
+            counterpartyIBAN: "\(prefix)-1-\(seed)",
+            externalID: "\(prefix)-2-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            productCode: "\(prefix)-4-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            merchantCategoryCode: Int64(seed &* 19),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            channel: "\(prefix)-11-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            isReconciled: seed % 3 == 0,
             status: JointAuditTrailEntryStatus.allCases[seed % JointAuditTrailEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointAuditTrailEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointAuditTrailEntry {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> JointAuditTrailEntry {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> JointAuditTrailEntry {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> JointAuditTrailEntry {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> JointAuditTrailEntry {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> JointAuditTrailEntry {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> JointAuditTrailEntry {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> JointAuditTrailEntry {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> JointAuditTrailEntry {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointAuditTrailEntry {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> JointAuditTrailEntry {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> JointAuditTrailEntry {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> JointAuditTrailEntry {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> JointAuditTrailEntry {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> JointAuditTrailEntry {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointAuditTrailEntryStatus) -> JointAuditTrailEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case counterpartyIBAN
+        case externalID
+        case productCode
+        case settlementDate
+        case merchantCategoryCode
+        case channel
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [JointAuditTrailEntry], by key: SortKey, ascending: Bool = true) -> [JointAuditTrailEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointAuditTrailEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

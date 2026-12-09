@@ -4,147 +4,323 @@ import Foundation
 import BankingCore
 
 public enum RecurringNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case approved
-    case active
+    case settled
     case rejected
-    case archived
-    case submitted
-    case cancelled
-    case onHold
+    case reversed
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .rejected, .archived, .cancelled: return true
+        case .settled, .rejected, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: RecurringNotificationSetting.
-public struct RecurringNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
-    public var isReconciled: Bool
-    public var productCode: String
-    public var currency: CurrencyCode
-    public var requiresReview: Bool
-    public var approvedBy: String?
-    public var postedAt: Date?
-    public var closedAt: Date?
-    public var settlementDate: Date
-    public var limitAmount: Money
-    public var parentID: String?
-    public var notes: [String]
-    public var counterpartyIBAN: String
-    public var region: String
+    public var createdAt: Date
     public var externalID: String
+    public var region: String
+    public var isPrimary: Bool
+    public var tags: [String]
+    public var sequence: Int64
+    public var effectiveAt: Date
+    public var feeAmount: Money
+    public var amount: Money
+    public var closedAt: Date?
+    public var postedAt: Date?
+    public var exchangeRate: Double
     public var status: RecurringNotificationSettingStatus
 
-    public init(id: String, effectiveAt: Date, isReconciled: Bool, productCode: String, currency: CurrencyCode, requiresReview: Bool, approvedBy: String?, postedAt: Date?, closedAt: Date?, settlementDate: Date, limitAmount: Money, parentID: String?, notes: [String], counterpartyIBAN: String, region: String, externalID: String, status: RecurringNotificationSettingStatus) {
+    public init(id: String, createdAt: Date, externalID: String, region: String, isPrimary: Bool, tags: [String], sequence: Int64, effectiveAt: Date, feeAmount: Money, amount: Money, closedAt: Date?, postedAt: Date?, exchangeRate: Double, status: RecurringNotificationSettingStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
-        self.isReconciled = isReconciled
-        self.productCode = productCode
-        self.currency = currency
-        self.requiresReview = requiresReview
-        self.approvedBy = approvedBy
-        self.postedAt = postedAt
-        self.closedAt = closedAt
-        self.settlementDate = settlementDate
-        self.limitAmount = limitAmount
-        self.parentID = parentID
-        self.notes = notes
-        self.counterpartyIBAN = counterpartyIBAN
-        self.region = region
+        self.createdAt = createdAt
         self.externalID = externalID
+        self.region = region
+        self.isPrimary = isPrimary
+        self.tags = tags
+        self.sequence = sequence
+        self.effectiveAt = effectiveAt
+        self.feeAmount = feeAmount
+        self.amount = amount
+        self.closedAt = closedAt
+        self.postedAt = postedAt
+        self.exchangeRate = exchangeRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
-        case isReconciled = "is_reconciled"
-        case productCode = "product_code"
-        case currency = "currency"
-        case requiresReview = "requires_review"
-        case approvedBy = "approved_by"
-        case postedAt = "posted_at"
-        case closedAt = "closed_at"
-        case settlementDate = "settlement_date"
-        case limitAmount = "limit_amount"
-        case parentID = "parent_i_d"
-        case notes = "notes"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case region = "region"
+        case createdAt = "created_at"
         case externalID = "external_i_d"
+        case region = "region"
+        case isPrimary = "is_primary"
+        case tags = "tags"
+        case sequence = "sequence"
+        case effectiveAt = "effective_at"
+        case feeAmount = "fee_amount"
+        case amount = "amount"
+        case closedAt = "closed_at"
+        case postedAt = "posted_at"
+        case exchangeRate = "exchange_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "is_reconciled", "product_code", "currency", "requires_review", "approved_by", "posted_at", "closed_at", "settlement_date", "limit_amount", "parent_i_d", "notes", "counterparty_i_b_a_n", "region", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "external_i_d", "region", "is_primary", "tags", "sequence", "effective_at", "fee_amount", "amount", "closed_at", "posted_at", "exchange_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
-            productCode,
-            currency.rawValue,
-            (requiresReview ? "Y" : "N"),
-            (approvedBy ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(limitAmount),
-            (parentID ?? ""),
-            notes.joined(separator: "|"),
-            counterpartyIBAN,
-            region,
+            String(Int(createdAt.timeIntervalSince1970)),
             externalID,
+            region,
+            (isPrimary ? "Y" : "N"),
+            tags.joined(separator: "|"),
+            String(sequence),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            MoneyFormatter.format(feeAmount),
+            MoneyFormatter.format(amount),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringNotificationSetting \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(productCode) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount))"
+        "RecurringNotificationSetting \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(externalID) · \(region) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringNotificationSetting {
         RecurringNotificationSetting(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            isReconciled: seed % 3 == 0,
-            productCode: "\(prefix)-2-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            requiresReview: seed % 3 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            notes: ["11", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-12-\(seed)",
-            region: "\(prefix)-13-\(seed)",
-            externalID: "\(prefix)-14-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            externalID: "\(prefix)-1-\(seed)",
+            region: "\(prefix)-2-\(seed)",
+            isPrimary: seed % 2 == 0,
+            tags: ["4", "\(seed)"],
+            sequence: Int64(seed &* 16),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            exchangeRate: Double(seed % 111) / 100.0,
             status: RecurringNotificationSettingStatus.allCases[seed % RecurringNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringNotificationSetting {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.region = Redaction.mask(region)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RecurringNotificationSetting {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RecurringNotificationSetting {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RecurringNotificationSetting {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RecurringNotificationSetting {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RecurringNotificationSetting {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RecurringNotificationSetting {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RecurringNotificationSetting {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RecurringNotificationSetting {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RecurringNotificationSetting {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RecurringNotificationSetting {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RecurringNotificationSetting {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RecurringNotificationSetting {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringNotificationSettingStatus) -> RecurringNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case externalID
+        case region
+        case sequence
+        case effectiveAt
+        case feeAmount
+        case amount
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [RecurringNotificationSetting], by key: SortKey, ascending: Bool = true) -> [RecurringNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

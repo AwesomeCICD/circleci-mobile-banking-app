@@ -5,119 +5,355 @@ import BankingCore
 import Payments
 
 public enum DeferredPartnerOfferStatus: String, Codable, CaseIterable, Sendable {
+    case cancelled
     case rejected
+    case draft
+    case approved
     case settled
-    case archived
-    case onHold
-    case pending
-    case submitted
+    case queued
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .settled, .archived: return true
+        case .cancelled, .rejected, .settled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: DeferredPartnerOffer.
-public struct DeferredPartnerOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredPartnerOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var currency: CurrencyCode
-    public var amount: Money
-    public var productCode: String
-    public var retryCount: Int64
+    public var notes: [String]
+    public var isReconciled: Bool
+    public var branchCode: String
+    public var feeAmount: Money
+    public var limitAmount: Money
+    public var availableBalance: Money
+    public var memo: String?
+    public var sequence: Int64
+    public var effectiveAt: Date
+    public var merchantCategoryCode: Int64
     public var interestRate: Double
-    public var closedAt: Date?
-    public var accountNumber: String
-    public var customerID: String
-    public var riskScore: Double
+    public var approvedBy: String?
+    public var reference: String
     public var status: DeferredPartnerOfferStatus
 
-    public init(id: String, exchangeRate: Double, currency: CurrencyCode, amount: Money, productCode: String, retryCount: Int64, interestRate: Double, closedAt: Date?, accountNumber: String, customerID: String, riskScore: Double, status: DeferredPartnerOfferStatus) {
+    public init(id: String, notes: [String], isReconciled: Bool, branchCode: String, feeAmount: Money, limitAmount: Money, availableBalance: Money, memo: String?, sequence: Int64, effectiveAt: Date, merchantCategoryCode: Int64, interestRate: Double, approvedBy: String?, reference: String, status: DeferredPartnerOfferStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.currency = currency
-        self.amount = amount
-        self.productCode = productCode
-        self.retryCount = retryCount
+        self.notes = notes
+        self.isReconciled = isReconciled
+        self.branchCode = branchCode
+        self.feeAmount = feeAmount
+        self.limitAmount = limitAmount
+        self.availableBalance = availableBalance
+        self.memo = memo
+        self.sequence = sequence
+        self.effectiveAt = effectiveAt
+        self.merchantCategoryCode = merchantCategoryCode
         self.interestRate = interestRate
-        self.closedAt = closedAt
-        self.accountNumber = accountNumber
-        self.customerID = customerID
-        self.riskScore = riskScore
+        self.approvedBy = approvedBy
+        self.reference = reference
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case currency = "currency"
-        case amount = "amount"
-        case productCode = "product_code"
-        case retryCount = "retry_count"
+        case notes = "notes"
+        case isReconciled = "is_reconciled"
+        case branchCode = "branch_code"
+        case feeAmount = "fee_amount"
+        case limitAmount = "limit_amount"
+        case availableBalance = "available_balance"
+        case memo = "memo"
+        case sequence = "sequence"
+        case effectiveAt = "effective_at"
+        case merchantCategoryCode = "merchant_category_code"
         case interestRate = "interest_rate"
-        case closedAt = "closed_at"
-        case accountNumber = "account_number"
-        case customerID = "customer_i_d"
-        case riskScore = "risk_score"
+        case approvedBy = "approved_by"
+        case reference = "reference"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "currency", "amount", "product_code", "retry_count", "interest_rate", "closed_at", "account_number", "customer_i_d", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "is_reconciled", "branch_code", "fee_amount", "limit_amount", "available_balance", "memo", "sequence", "effective_at", "merchant_category_code", "interest_rate", "approved_by", "reference", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            currency.rawValue,
-            MoneyFormatter.format(amount),
-            productCode,
-            String(retryCount),
+            notes.joined(separator: "|"),
+            (isReconciled ? "Y" : "N"),
+            branchCode,
+            MoneyFormatter.format(feeAmount),
+            MoneyFormatter.format(limitAmount),
+            MoneyFormatter.format(availableBalance),
+            (memo ?? ""),
+            String(sequence),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(merchantCategoryCode),
             String(interestRate),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            accountNumber,
-            customerID,
-            String(riskScore),
+            (approvedBy ?? ""),
+            reference,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredPartnerOffer \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(productCode) · \(String(retryCount)) · \(accountNumber)"
+        "DeferredPartnerOffer \(id) [\(status.rawValue)] \(branchCode) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredPartnerOffer {
         DeferredPartnerOffer(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-3-\(seed)",
-            retryCount: Int64(seed &* 15),
-            interestRate: Double(seed % 105) / 100.0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            accountNumber: "\(prefix)-7-\(seed)",
-            customerID: "\(prefix)-8-\(seed)",
-            riskScore: Double(seed % 109) / 100.0,
+            notes: ["0", "\(seed)"],
+            isReconciled: seed % 3 == 0,
+            branchCode: "\(prefix)-2-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            sequence: Int64(seed &* 18),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            merchantCategoryCode: Int64(seed &* 20),
+            interestRate: Double(seed % 110) / 100.0,
+            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            reference: "\(prefix)-12-\(seed)",
             status: DeferredPartnerOfferStatus.allCases[seed % DeferredPartnerOfferStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredPartnerOffer) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredPartnerOffer {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DeferredPartnerOffer {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DeferredPartnerOffer {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DeferredPartnerOffer {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DeferredPartnerOffer {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DeferredPartnerOffer {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DeferredPartnerOffer {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DeferredPartnerOffer {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DeferredPartnerOffer {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredPartnerOffer {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DeferredPartnerOffer {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DeferredPartnerOffer {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DeferredPartnerOffer {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DeferredPartnerOffer {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredPartnerOfferStatus) -> DeferredPartnerOffer {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case branchCode
+        case feeAmount
+        case limitAmount
+        case availableBalance
+        case sequence
+        case effectiveAt
+        case merchantCategoryCode
+        case interestRate
+        case reference
+    }
+
+    public static func sorted(_ records: [DeferredPartnerOffer], by key: SortKey, ascending: Bool = true) -> [DeferredPartnerOffer] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredPartnerOffer]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

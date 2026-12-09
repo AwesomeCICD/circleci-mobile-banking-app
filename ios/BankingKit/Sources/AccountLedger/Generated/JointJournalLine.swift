@@ -4,118 +4,304 @@ import Foundation
 import BankingCore
 
 public enum JointJournalLineStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case onHold
-    case draft
+    case cancelled
     case active
+    case settled
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .archived: return true
+        case .cancelled, .settled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: JointJournalLine.
-public struct JointJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var availableBalance: Money
-    public var tags: [String]
-    public var channel: String
-    public var reference: String
-    public var feeAmount: Money
+    public var memo: String?
+    public var merchantCategoryCode: Int64
+    public var closedAt: Date?
     public var exchangeRate: Double
-    public var postedAt: Date?
-    public var externalID: String
-    public var retryCount: Int64
+    public var isReconciled: Bool
+    public var reference: String
+    public var createdAt: Date
+    public var parentID: String?
+    public var sequence: Int64
+    public var accountNumber: String
+    public var counterpartyIBAN: String
     public var status: JointJournalLineStatus
 
-    public init(id: String, accountNumber: String, availableBalance: Money, tags: [String], channel: String, reference: String, feeAmount: Money, exchangeRate: Double, postedAt: Date?, externalID: String, retryCount: Int64, status: JointJournalLineStatus) {
+    public init(id: String, memo: String?, merchantCategoryCode: Int64, closedAt: Date?, exchangeRate: Double, isReconciled: Bool, reference: String, createdAt: Date, parentID: String?, sequence: Int64, accountNumber: String, counterpartyIBAN: String, status: JointJournalLineStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.availableBalance = availableBalance
-        self.tags = tags
-        self.channel = channel
-        self.reference = reference
-        self.feeAmount = feeAmount
+        self.memo = memo
+        self.merchantCategoryCode = merchantCategoryCode
+        self.closedAt = closedAt
         self.exchangeRate = exchangeRate
-        self.postedAt = postedAt
-        self.externalID = externalID
-        self.retryCount = retryCount
+        self.isReconciled = isReconciled
+        self.reference = reference
+        self.createdAt = createdAt
+        self.parentID = parentID
+        self.sequence = sequence
+        self.accountNumber = accountNumber
+        self.counterpartyIBAN = counterpartyIBAN
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case availableBalance = "available_balance"
-        case tags = "tags"
-        case channel = "channel"
-        case reference = "reference"
-        case feeAmount = "fee_amount"
+        case memo = "memo"
+        case merchantCategoryCode = "merchant_category_code"
+        case closedAt = "closed_at"
         case exchangeRate = "exchange_rate"
-        case postedAt = "posted_at"
-        case externalID = "external_i_d"
-        case retryCount = "retry_count"
+        case isReconciled = "is_reconciled"
+        case reference = "reference"
+        case createdAt = "created_at"
+        case parentID = "parent_i_d"
+        case sequence = "sequence"
+        case accountNumber = "account_number"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "available_balance", "tags", "channel", "reference", "fee_amount", "exchange_rate", "posted_at", "external_i_d", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "merchant_category_code", "closed_at", "exchange_rate", "is_reconciled", "reference", "created_at", "parent_i_d", "sequence", "account_number", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            MoneyFormatter.format(availableBalance),
-            tags.joined(separator: "|"),
-            channel,
-            reference,
-            MoneyFormatter.format(feeAmount),
+            (memo ?? ""),
+            String(merchantCategoryCode),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(exchangeRate),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            externalID,
-            String(retryCount),
+            (isReconciled ? "Y" : "N"),
+            reference,
+            String(Int(createdAt.timeIntervalSince1970)),
+            (parentID ?? ""),
+            String(sequence),
+            accountNumber,
+            counterpartyIBAN,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointJournalLine \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(availableBalance)) · \(channel) · \(reference)"
+        "JointJournalLine \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(reference) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointJournalLine {
         JointJournalLine(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            tags: ["2", "\(seed)"],
-            channel: "\(prefix)-3-\(seed)",
-            reference: "\(prefix)-4-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 106) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            externalID: "\(prefix)-8-\(seed)",
-            retryCount: Int64(seed &* 20),
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            merchantCategoryCode: Int64(seed &* 12),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            exchangeRate: Double(seed % 103) / 100.0,
+            isReconciled: seed % 3 == 0,
+            reference: "\(prefix)-5-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            sequence: Int64(seed &* 19),
+            accountNumber: "\(prefix)-9-\(seed)",
+            counterpartyIBAN: "\(prefix)-10-\(seed)",
             status: JointJournalLineStatus.allCases[seed % JointJournalLineStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointJournalLine) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointJournalLine {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        copy.parentID = Redaction.mask(parentID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> JointJournalLine {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointJournalLine {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> JointJournalLine {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> JointJournalLine {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> JointJournalLine {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> JointJournalLine {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> JointJournalLine {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> JointJournalLine {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> JointJournalLine {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> JointJournalLine {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> JointJournalLine {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointJournalLineStatus) -> JointJournalLine {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case exchangeRate
+        case reference
+        case createdAt
+        case sequence
+        case accountNumber
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [JointJournalLine], by key: SortKey, ascending: Bool = true) -> [JointJournalLine] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointJournalLine]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

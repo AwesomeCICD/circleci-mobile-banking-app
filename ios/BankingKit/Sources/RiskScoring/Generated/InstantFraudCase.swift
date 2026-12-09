@@ -6,138 +6,342 @@ import Cards
 import Limits
 
 public enum InstantFraudCaseStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case active
     case archived
+    case expired
+    case draft
+    case cancelled
+    case approved
     case submitted
-    case rejected
-    case queued
-    case inReview
-    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected: return true
+        case .archived, .expired, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: InstantFraudCase.
-public struct InstantFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var currency: CurrencyCode
-    public var externalID: String
-    public var counterpartyIBAN: String
-    public var sequence: Int64
-    public var riskScore: Double
-    public var parentID: String?
-    public var merchantCategoryCode: Int64
-    public var reference: String
-    public var approvedBy: String?
+    public var memo: String?
     public var channel: String
-    public var createdAt: Date
+    public var accountNumber: String
+    public var sequence: Int64
+    public var isReconciled: Bool
     public var closedAt: Date?
+    public var branchCode: String
+    public var settlementDate: Date
+    public var approvedBy: String?
+    public var createdAt: Date
+    public var availableBalance: Money
+    public var reference: String
+    public var retryCount: Int64
     public var status: InstantFraudCaseStatus
 
-    public init(id: String, region: String, currency: CurrencyCode, externalID: String, counterpartyIBAN: String, sequence: Int64, riskScore: Double, parentID: String?, merchantCategoryCode: Int64, reference: String, approvedBy: String?, channel: String, createdAt: Date, closedAt: Date?, status: InstantFraudCaseStatus) {
+    public init(id: String, memo: String?, channel: String, accountNumber: String, sequence: Int64, isReconciled: Bool, closedAt: Date?, branchCode: String, settlementDate: Date, approvedBy: String?, createdAt: Date, availableBalance: Money, reference: String, retryCount: Int64, status: InstantFraudCaseStatus) {
         self.id = id
-        self.region = region
-        self.currency = currency
-        self.externalID = externalID
-        self.counterpartyIBAN = counterpartyIBAN
-        self.sequence = sequence
-        self.riskScore = riskScore
-        self.parentID = parentID
-        self.merchantCategoryCode = merchantCategoryCode
-        self.reference = reference
-        self.approvedBy = approvedBy
+        self.memo = memo
         self.channel = channel
-        self.createdAt = createdAt
+        self.accountNumber = accountNumber
+        self.sequence = sequence
+        self.isReconciled = isReconciled
         self.closedAt = closedAt
+        self.branchCode = branchCode
+        self.settlementDate = settlementDate
+        self.approvedBy = approvedBy
+        self.createdAt = createdAt
+        self.availableBalance = availableBalance
+        self.reference = reference
+        self.retryCount = retryCount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case currency = "currency"
-        case externalID = "external_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case sequence = "sequence"
-        case riskScore = "risk_score"
-        case parentID = "parent_i_d"
-        case merchantCategoryCode = "merchant_category_code"
-        case reference = "reference"
-        case approvedBy = "approved_by"
+        case memo = "memo"
         case channel = "channel"
-        case createdAt = "created_at"
+        case accountNumber = "account_number"
+        case sequence = "sequence"
+        case isReconciled = "is_reconciled"
         case closedAt = "closed_at"
+        case branchCode = "branch_code"
+        case settlementDate = "settlement_date"
+        case approvedBy = "approved_by"
+        case createdAt = "created_at"
+        case availableBalance = "available_balance"
+        case reference = "reference"
+        case retryCount = "retry_count"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "currency", "external_i_d", "counterparty_i_b_a_n", "sequence", "risk_score", "parent_i_d", "merchant_category_code", "reference", "approved_by", "channel", "created_at", "closed_at", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "channel", "account_number", "sequence", "is_reconciled", "closed_at", "branch_code", "settlement_date", "approved_by", "created_at", "available_balance", "reference", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            currency.rawValue,
-            externalID,
-            counterpartyIBAN,
-            String(sequence),
-            String(riskScore),
-            (parentID ?? ""),
-            String(merchantCategoryCode),
-            reference,
-            (approvedBy ?? ""),
+            (memo ?? ""),
             channel,
-            String(Int(createdAt.timeIntervalSince1970)),
+            accountNumber,
+            String(sequence),
+            (isReconciled ? "Y" : "N"),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            branchCode,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(availableBalance),
+            reference,
+            String(retryCount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantFraudCase \(id) [\(status.rawValue)] \(region) · \(externalID) · \(counterpartyIBAN) · \(String(sequence))"
+        "InstantFraudCase \(id) [\(status.rawValue)] \(channel) · \(accountNumber) · \(String(sequence)) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantFraudCase {
         InstantFraudCase(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            externalID: "\(prefix)-2-\(seed)",
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            sequence: Int64(seed &* 15),
-            riskScore: Double(seed % 105) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            merchantCategoryCode: Int64(seed &* 18),
-            reference: "\(prefix)-8-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            channel: "\(prefix)-10-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            channel: "\(prefix)-1-\(seed)",
+            accountNumber: "\(prefix)-2-\(seed)",
+            sequence: Int64(seed &* 14),
+            isReconciled: seed % 3 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            branchCode: "\(prefix)-6-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-11-\(seed)",
+            retryCount: Int64(seed &* 23),
             status: InstantFraudCaseStatus.allCases[seed % InstantFraudCaseStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantFraudCase) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantFraudCase {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.channel = Redaction.mask(channel)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InstantFraudCase {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> InstantFraudCase {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InstantFraudCase {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> InstantFraudCase {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InstantFraudCase {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> InstantFraudCase {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> InstantFraudCase {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InstantFraudCase {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> InstantFraudCase {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InstantFraudCase {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> InstantFraudCase {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InstantFraudCase {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InstantFraudCase {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantFraudCaseStatus) -> InstantFraudCase {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case accountNumber
+        case sequence
+        case branchCode
+        case settlementDate
+        case createdAt
+        case availableBalance
+        case reference
+        case retryCount
+    }
+
+    public static func sorted(_ records: [InstantFraudCase], by key: SortKey, ascending: Bool = true) -> [InstantFraudCase] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantFraudCase]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

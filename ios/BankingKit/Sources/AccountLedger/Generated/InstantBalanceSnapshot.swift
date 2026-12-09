@@ -4,148 +4,320 @@ import Foundation
 import BankingCore
 
 public enum InstantBalanceSnapshotStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case settled
-    case draft
-    case archived
-    case approved
+    case expired
     case reversed
+    case failed
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived, .reversed: return true
+        case .expired, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: InstantBalanceSnapshot.
-public struct InstantBalanceSnapshot: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantBalanceSnapshot: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var availableBalance: Money
-    public var productCode: String
-    public var sequence: Int64
-    public var customerID: String
-    public var externalID: String
-    public var interestRate: Double
+    public var exchangeRate: Double
     public var requiresReview: Bool
-    public var merchantCategoryCode: Int64
+    public var riskScore: Double
+    public var productCode: String
+    public var retryCount: Int64
+    public var reference: String
+    public var settlementDate: Date
     public var parentID: String?
-    public var region: String
+    public var externalID: String
     public var isReconciled: Bool
-    public var channel: String
-    public var accountNumber: String
-    public var closedAt: Date?
+    public var createdAt: Date
+    public var approvedBy: String?
     public var status: InstantBalanceSnapshotStatus
 
-    public init(id: String, tags: [String], availableBalance: Money, productCode: String, sequence: Int64, customerID: String, externalID: String, interestRate: Double, requiresReview: Bool, merchantCategoryCode: Int64, parentID: String?, region: String, isReconciled: Bool, channel: String, accountNumber: String, closedAt: Date?, status: InstantBalanceSnapshotStatus) {
+    public init(id: String, exchangeRate: Double, requiresReview: Bool, riskScore: Double, productCode: String, retryCount: Int64, reference: String, settlementDate: Date, parentID: String?, externalID: String, isReconciled: Bool, createdAt: Date, approvedBy: String?, status: InstantBalanceSnapshotStatus) {
         self.id = id
-        self.tags = tags
-        self.availableBalance = availableBalance
-        self.productCode = productCode
-        self.sequence = sequence
-        self.customerID = customerID
-        self.externalID = externalID
-        self.interestRate = interestRate
+        self.exchangeRate = exchangeRate
         self.requiresReview = requiresReview
-        self.merchantCategoryCode = merchantCategoryCode
+        self.riskScore = riskScore
+        self.productCode = productCode
+        self.retryCount = retryCount
+        self.reference = reference
+        self.settlementDate = settlementDate
         self.parentID = parentID
-        self.region = region
+        self.externalID = externalID
         self.isReconciled = isReconciled
-        self.channel = channel
-        self.accountNumber = accountNumber
-        self.closedAt = closedAt
+        self.createdAt = createdAt
+        self.approvedBy = approvedBy
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case availableBalance = "available_balance"
-        case productCode = "product_code"
-        case sequence = "sequence"
-        case customerID = "customer_i_d"
-        case externalID = "external_i_d"
-        case interestRate = "interest_rate"
+        case exchangeRate = "exchange_rate"
         case requiresReview = "requires_review"
-        case merchantCategoryCode = "merchant_category_code"
+        case riskScore = "risk_score"
+        case productCode = "product_code"
+        case retryCount = "retry_count"
+        case reference = "reference"
+        case settlementDate = "settlement_date"
         case parentID = "parent_i_d"
-        case region = "region"
+        case externalID = "external_i_d"
         case isReconciled = "is_reconciled"
-        case channel = "channel"
-        case accountNumber = "account_number"
-        case closedAt = "closed_at"
+        case createdAt = "created_at"
+        case approvedBy = "approved_by"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "available_balance", "product_code", "sequence", "customer_i_d", "external_i_d", "interest_rate", "requires_review", "merchant_category_code", "parent_i_d", "region", "is_reconciled", "channel", "account_number", "closed_at", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "requires_review", "risk_score", "product_code", "retry_count", "reference", "settlement_date", "parent_i_d", "external_i_d", "is_reconciled", "created_at", "approved_by", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(availableBalance),
-            productCode,
-            String(sequence),
-            customerID,
-            externalID,
-            String(interestRate),
+            String(exchangeRate),
             (requiresReview ? "Y" : "N"),
-            String(merchantCategoryCode),
+            String(riskScore),
+            productCode,
+            String(retryCount),
+            reference,
+            String(Int(settlementDate.timeIntervalSince1970)),
             (parentID ?? ""),
-            region,
+            externalID,
             (isReconciled ? "Y" : "N"),
-            channel,
-            accountNumber,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(createdAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantBalanceSnapshot \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(productCode) · \(String(sequence)) · \(customerID)"
+        "InstantBalanceSnapshot \(id) [\(status.rawValue)] \(productCode) · \(String(retryCount)) · \(reference) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantBalanceSnapshot {
         InstantBalanceSnapshot(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-2-\(seed)",
-            sequence: Int64(seed &* 14),
-            customerID: "\(prefix)-4-\(seed)",
-            externalID: "\(prefix)-5-\(seed)",
-            interestRate: Double(seed % 106) / 100.0,
+            exchangeRate: Double(seed % 100) / 100.0,
             requiresReview: seed % 3 == 0,
-            merchantCategoryCode: Int64(seed &* 19),
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            region: "\(prefix)-10-\(seed)",
-            isReconciled: seed % 4 == 0,
-            channel: "\(prefix)-12-\(seed)",
-            accountNumber: "\(prefix)-13-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 104)) : nil,
+            riskScore: Double(seed % 102) / 100.0,
+            productCode: "\(prefix)-3-\(seed)",
+            retryCount: Int64(seed &* 15),
+            reference: "\(prefix)-5-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            externalID: "\(prefix)-8-\(seed)",
+            isReconciled: seed % 2 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
             status: InstantBalanceSnapshotStatus.allCases[seed % InstantBalanceSnapshotStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantBalanceSnapshot) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantBalanceSnapshot {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.reference = Redaction.mask(reference)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantBalanceSnapshotStatus) -> InstantBalanceSnapshot {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case riskScore
+        case productCode
+        case retryCount
+        case reference
+        case settlementDate
+        case externalID
+        case createdAt
+    }
+
+    public static func sorted(_ records: [InstantBalanceSnapshot], by key: SortKey, ascending: Bool = true) -> [InstantBalanceSnapshot] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantBalanceSnapshot]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

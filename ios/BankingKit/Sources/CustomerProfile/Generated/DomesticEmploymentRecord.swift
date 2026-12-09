@@ -4,131 +4,311 @@ import Foundation
 import BankingCore
 
 public enum DomesticEmploymentRecordStatus: String, Codable, CaseIterable, Sendable {
+    case settled
     case archived
-    case active
-    case approved
-    case queued
-    case expired
-    case draft
     case submitted
-    case rejected
+    case approved
+    case expired
+    case failed
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .expired, .rejected: return true
+        case .settled, .archived, .expired, .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: DomesticEmploymentRecord.
-public struct DomesticEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var riskScore: Double
-    public var region: String
-    public var customerID: String
     public var settlementDate: Date
+    public var approvedBy: String?
     public var productCode: String
-    public var limitAmount: Money
-    public var createdAt: Date
-    public var tags: [String]
+    public var availableBalance: Money
     public var parentID: String?
-    public var exchangeRate: Double
-    public var effectiveAt: Date
+    public var region: String
     public var accountNumber: String
+    public var isPrimary: Bool
+    public var branchCode: String
+    public var limitAmount: Money
+    public var sequence: Int64
     public var status: DomesticEmploymentRecordStatus
 
-    public init(id: String, riskScore: Double, region: String, customerID: String, settlementDate: Date, productCode: String, limitAmount: Money, createdAt: Date, tags: [String], parentID: String?, exchangeRate: Double, effectiveAt: Date, accountNumber: String, status: DomesticEmploymentRecordStatus) {
+    public init(id: String, settlementDate: Date, approvedBy: String?, productCode: String, availableBalance: Money, parentID: String?, region: String, accountNumber: String, isPrimary: Bool, branchCode: String, limitAmount: Money, sequence: Int64, status: DomesticEmploymentRecordStatus) {
         self.id = id
-        self.riskScore = riskScore
-        self.region = region
-        self.customerID = customerID
         self.settlementDate = settlementDate
+        self.approvedBy = approvedBy
         self.productCode = productCode
-        self.limitAmount = limitAmount
-        self.createdAt = createdAt
-        self.tags = tags
+        self.availableBalance = availableBalance
         self.parentID = parentID
-        self.exchangeRate = exchangeRate
-        self.effectiveAt = effectiveAt
+        self.region = region
         self.accountNumber = accountNumber
+        self.isPrimary = isPrimary
+        self.branchCode = branchCode
+        self.limitAmount = limitAmount
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case riskScore = "risk_score"
-        case region = "region"
-        case customerID = "customer_i_d"
         case settlementDate = "settlement_date"
+        case approvedBy = "approved_by"
         case productCode = "product_code"
-        case limitAmount = "limit_amount"
-        case createdAt = "created_at"
-        case tags = "tags"
+        case availableBalance = "available_balance"
         case parentID = "parent_i_d"
-        case exchangeRate = "exchange_rate"
-        case effectiveAt = "effective_at"
+        case region = "region"
         case accountNumber = "account_number"
+        case isPrimary = "is_primary"
+        case branchCode = "branch_code"
+        case limitAmount = "limit_amount"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "risk_score", "region", "customer_i_d", "settlement_date", "product_code", "limit_amount", "created_at", "tags", "parent_i_d", "exchange_rate", "effective_at", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "approved_by", "product_code", "available_balance", "parent_i_d", "region", "account_number", "is_primary", "branch_code", "limit_amount", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(riskScore),
-            region,
-            customerID,
             String(Int(settlementDate.timeIntervalSince1970)),
+            (approvedBy ?? ""),
             productCode,
-            MoneyFormatter.format(limitAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
+            MoneyFormatter.format(availableBalance),
             (parentID ?? ""),
-            String(exchangeRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            region,
             accountNumber,
+            (isPrimary ? "Y" : "N"),
+            branchCode,
+            MoneyFormatter.format(limitAmount),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticEmploymentRecord \(id) [\(status.rawValue)] \(region) · \(customerID) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(productCode)"
+        "DomesticEmploymentRecord \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(productCode) · \(MoneyFormatter.format(availableBalance)) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticEmploymentRecord {
         DomesticEmploymentRecord(
             id: "\(prefix)-\(seed)",
-            riskScore: Double(seed % 100) / 100.0,
-            region: "\(prefix)-1-\(seed)",
-            customerID: "\(prefix)-2-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            productCode: "\(prefix)-4-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            tags: ["7", "\(seed)"],
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            exchangeRate: Double(seed % 109) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            accountNumber: "\(prefix)-11-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            productCode: "\(prefix)-2-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            region: "\(prefix)-5-\(seed)",
+            accountNumber: "\(prefix)-6-\(seed)",
+            isPrimary: seed % 3 == 0,
+            branchCode: "\(prefix)-8-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 21),
             status: DomesticEmploymentRecordStatus.allCases[seed % DomesticEmploymentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticEmploymentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticEmploymentRecord {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.region = Redaction.mask(region)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticEmploymentRecordStatus) -> DomesticEmploymentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case productCode
+        case availableBalance
+        case region
+        case accountNumber
+        case branchCode
+        case limitAmount
+        case sequence
+    }
+
+    public static func sorted(_ records: [DomesticEmploymentRecord], by key: SortKey, ascending: Bool = true) -> [DomesticEmploymentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticEmploymentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

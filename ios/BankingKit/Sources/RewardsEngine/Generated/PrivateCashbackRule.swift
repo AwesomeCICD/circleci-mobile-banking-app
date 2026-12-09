@@ -5,119 +5,288 @@ import BankingCore
 import Payments
 
 public enum PrivateCashbackRuleStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case cancelled
-    case draft
-    case inReview
+    case approved
+    case rejected
+    case expired
+    case submitted
+    case queued
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .cancelled: return true
+        case .rejected, .expired, .archived: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: PrivateCashbackRule.
-public struct PrivateCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var settlementDate: Date
+    public var limitAmount: Money
+    public var postedAt: Date?
+    public var counterpartyIBAN: String
+    public var tags: [String]
     public var branchCode: String
-    public var riskScore: Double
-    public var interestRate: Double
-    public var isPrimary: Bool
-    public var retryCount: Int64
-    public var createdAt: Date
-    public var approvedBy: String?
-    public var effectiveAt: Date
-    public var exchangeRate: Double
-    public var currency: CurrencyCode
+    public var externalID: String
+    public var closedAt: Date?
+    public var amount: Money
+    public var productCode: String
     public var status: PrivateCashbackRuleStatus
 
-    public init(id: String, settlementDate: Date, branchCode: String, riskScore: Double, interestRate: Double, isPrimary: Bool, retryCount: Int64, createdAt: Date, approvedBy: String?, effectiveAt: Date, exchangeRate: Double, currency: CurrencyCode, status: PrivateCashbackRuleStatus) {
+    public init(id: String, settlementDate: Date, limitAmount: Money, postedAt: Date?, counterpartyIBAN: String, tags: [String], branchCode: String, externalID: String, closedAt: Date?, amount: Money, productCode: String, status: PrivateCashbackRuleStatus) {
         self.id = id
         self.settlementDate = settlementDate
+        self.limitAmount = limitAmount
+        self.postedAt = postedAt
+        self.counterpartyIBAN = counterpartyIBAN
+        self.tags = tags
         self.branchCode = branchCode
-        self.riskScore = riskScore
-        self.interestRate = interestRate
-        self.isPrimary = isPrimary
-        self.retryCount = retryCount
-        self.createdAt = createdAt
-        self.approvedBy = approvedBy
-        self.effectiveAt = effectiveAt
-        self.exchangeRate = exchangeRate
-        self.currency = currency
+        self.externalID = externalID
+        self.closedAt = closedAt
+        self.amount = amount
+        self.productCode = productCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
         case settlementDate = "settlement_date"
+        case limitAmount = "limit_amount"
+        case postedAt = "posted_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case tags = "tags"
         case branchCode = "branch_code"
-        case riskScore = "risk_score"
-        case interestRate = "interest_rate"
-        case isPrimary = "is_primary"
-        case retryCount = "retry_count"
-        case createdAt = "created_at"
-        case approvedBy = "approved_by"
-        case effectiveAt = "effective_at"
-        case exchangeRate = "exchange_rate"
-        case currency = "currency"
+        case externalID = "external_i_d"
+        case closedAt = "closed_at"
+        case amount = "amount"
+        case productCode = "product_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "branch_code", "risk_score", "interest_rate", "is_primary", "retry_count", "created_at", "approved_by", "effective_at", "exchange_rate", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "limit_amount", "posted_at", "counterparty_i_b_a_n", "tags", "branch_code", "external_i_d", "closed_at", "amount", "product_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
             String(Int(settlementDate.timeIntervalSince1970)),
+            MoneyFormatter.format(limitAmount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            counterpartyIBAN,
+            tags.joined(separator: "|"),
             branchCode,
-            String(riskScore),
-            String(interestRate),
-            (isPrimary ? "Y" : "N"),
-            String(retryCount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(exchangeRate),
-            currency.rawValue,
+            externalID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(amount),
+            productCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateCashbackRule \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(branchCode) · \(String(retryCount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "PrivateCashbackRule \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(counterpartyIBAN) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateCashbackRule {
         PrivateCashbackRule(
             id: "\(prefix)-\(seed)",
             settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            branchCode: "\(prefix)-1-\(seed)",
-            riskScore: Double(seed % 102) / 100.0,
-            interestRate: Double(seed % 103) / 100.0,
-            isPrimary: seed % 3 == 0,
-            retryCount: Int64(seed &* 16),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            exchangeRate: Double(seed % 109) / 100.0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            tags: ["4", "\(seed)"],
+            branchCode: "\(prefix)-5-\(seed)",
+            externalID: "\(prefix)-6-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-9-\(seed)",
             status: PrivateCashbackRuleStatus.allCases[seed % PrivateCashbackRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateCashbackRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateCashbackRule {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.tags = Redaction.mask(tags)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PrivateCashbackRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PrivateCashbackRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PrivateCashbackRule {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PrivateCashbackRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> PrivateCashbackRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> PrivateCashbackRule {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PrivateCashbackRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PrivateCashbackRule {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> PrivateCashbackRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PrivateCashbackRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateCashbackRuleStatus) -> PrivateCashbackRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case limitAmount
+        case counterpartyIBAN
+        case branchCode
+        case externalID
+        case amount
+        case productCode
+    }
+
+    public static func sorted(_ records: [PrivateCashbackRule], by key: SortKey, ascending: Bool = true) -> [PrivateCashbackRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateCashbackRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

@@ -4,135 +4,296 @@ import Foundation
 import BankingCore
 
 public enum RecurringSuspenseItemStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case approved
-    case queued
-    case reversed
+    case pending
+    case active
     case cancelled
+    case failed
     case settled
+    case onHold
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .cancelled, .settled: return true
+        case .cancelled, .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: RecurringSuspenseItem.
-public struct RecurringSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var notes: [String]
-    public var requiresReview: Bool
     public var currency: CurrencyCode
-    public var settlementDate: Date
-    public var exchangeRate: Double
-    public var tags: [String]
-    public var merchantCategoryCode: Int64
-    public var riskScore: Double
-    public var availableBalance: Money
-    public var retryCount: Int64
-    public var closedAt: Date?
-    public var sequence: Int64
+    public var requiresReview: Bool
     public var accountNumber: String
+    public var limitAmount: Money
+    public var createdAt: Date
+    public var memo: String?
+    public var approvedBy: String?
+    public var retryCount: Int64
+    public var isReconciled: Bool
+    public var branchCode: String
+    public var settlementDate: Date
     public var status: RecurringSuspenseItemStatus
 
-    public init(id: String, notes: [String], requiresReview: Bool, currency: CurrencyCode, settlementDate: Date, exchangeRate: Double, tags: [String], merchantCategoryCode: Int64, riskScore: Double, availableBalance: Money, retryCount: Int64, closedAt: Date?, sequence: Int64, accountNumber: String, status: RecurringSuspenseItemStatus) {
+    public init(id: String, currency: CurrencyCode, requiresReview: Bool, accountNumber: String, limitAmount: Money, createdAt: Date, memo: String?, approvedBy: String?, retryCount: Int64, isReconciled: Bool, branchCode: String, settlementDate: Date, status: RecurringSuspenseItemStatus) {
         self.id = id
-        self.notes = notes
-        self.requiresReview = requiresReview
         self.currency = currency
-        self.settlementDate = settlementDate
-        self.exchangeRate = exchangeRate
-        self.tags = tags
-        self.merchantCategoryCode = merchantCategoryCode
-        self.riskScore = riskScore
-        self.availableBalance = availableBalance
-        self.retryCount = retryCount
-        self.closedAt = closedAt
-        self.sequence = sequence
+        self.requiresReview = requiresReview
         self.accountNumber = accountNumber
+        self.limitAmount = limitAmount
+        self.createdAt = createdAt
+        self.memo = memo
+        self.approvedBy = approvedBy
+        self.retryCount = retryCount
+        self.isReconciled = isReconciled
+        self.branchCode = branchCode
+        self.settlementDate = settlementDate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case notes = "notes"
-        case requiresReview = "requires_review"
         case currency = "currency"
-        case settlementDate = "settlement_date"
-        case exchangeRate = "exchange_rate"
-        case tags = "tags"
-        case merchantCategoryCode = "merchant_category_code"
-        case riskScore = "risk_score"
-        case availableBalance = "available_balance"
-        case retryCount = "retry_count"
-        case closedAt = "closed_at"
-        case sequence = "sequence"
+        case requiresReview = "requires_review"
         case accountNumber = "account_number"
+        case limitAmount = "limit_amount"
+        case createdAt = "created_at"
+        case memo = "memo"
+        case approvedBy = "approved_by"
+        case retryCount = "retry_count"
+        case isReconciled = "is_reconciled"
+        case branchCode = "branch_code"
+        case settlementDate = "settlement_date"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "notes", "requires_review", "currency", "settlement_date", "exchange_rate", "tags", "merchant_category_code", "risk_score", "available_balance", "retry_count", "closed_at", "sequence", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "requires_review", "account_number", "limit_amount", "created_at", "memo", "approved_by", "retry_count", "is_reconciled", "branch_code", "settlement_date", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            notes.joined(separator: "|"),
-            (requiresReview ? "Y" : "N"),
             currency.rawValue,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(exchangeRate),
-            tags.joined(separator: "|"),
-            String(merchantCategoryCode),
-            String(riskScore),
-            MoneyFormatter.format(availableBalance),
-            String(retryCount),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(sequence),
+            (requiresReview ? "Y" : "N"),
             accountNumber,
+            MoneyFormatter.format(limitAmount),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (memo ?? ""),
+            (approvedBy ?? ""),
+            String(retryCount),
+            (isReconciled ? "Y" : "N"),
+            branchCode,
+            String(Int(settlementDate.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringSuspenseItem \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(availableBalance)) · \(String(retryCount))"
+        "RecurringSuspenseItem \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringSuspenseItem {
         RecurringSuspenseItem(
             id: "\(prefix)-\(seed)",
-            notes: ["0", "\(seed)"],
-            requiresReview: seed % 3 == 0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            exchangeRate: Double(seed % 104) / 100.0,
-            tags: ["5", "\(seed)"],
-            merchantCategoryCode: Int64(seed &* 17),
-            riskScore: Double(seed % 107) / 100.0,
-            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 20),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
-            sequence: Int64(seed &* 22),
-            accountNumber: "\(prefix)-12-\(seed)",
+            requiresReview: seed % 3 == 0,
+            accountNumber: "\(prefix)-2-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            retryCount: Int64(seed &* 18),
+            isReconciled: seed % 4 == 0,
+            branchCode: "\(prefix)-9-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
             status: RecurringSuspenseItemStatus.allCases[seed % RecurringSuspenseItemStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringSuspenseItem) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringSuspenseItem {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.memo = Redaction.mask(memo)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RecurringSuspenseItem {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RecurringSuspenseItem {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RecurringSuspenseItem {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RecurringSuspenseItem {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RecurringSuspenseItem {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RecurringSuspenseItem {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RecurringSuspenseItem {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RecurringSuspenseItem {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RecurringSuspenseItem {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RecurringSuspenseItem {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RecurringSuspenseItem {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringSuspenseItemStatus) -> RecurringSuspenseItem {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case limitAmount
+        case createdAt
+        case retryCount
+        case branchCode
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [RecurringSuspenseItem], by key: SortKey, ascending: Bool = true) -> [RecurringSuspenseItem] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringSuspenseItem]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

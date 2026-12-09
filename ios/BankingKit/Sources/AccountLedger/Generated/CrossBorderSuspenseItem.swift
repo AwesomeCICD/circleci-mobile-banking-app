@@ -4,123 +4,383 @@ import Foundation
 import BankingCore
 
 public enum CrossBorderSuspenseItemStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case approved
-    case queued
-    case expired
-    case active
-    case inReview
-    case submitted
+    case archived
+    case draft
+    case cancelled
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .expired: return true
+        case .archived, .cancelled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: CrossBorderSuspenseItem.
-public struct CrossBorderSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var memo: String?
-    public var settlementDate: Date
-    public var channel: String
-    public var exchangeRate: Double
-    public var availableBalance: Money
-    public var effectiveAt: Date
-    public var accountNumber: String
-    public var notes: [String]
-    public var externalID: String
-    public var isReconciled: Bool
     public var currency: CurrencyCode
+    public var productCode: String
+    public var requiresReview: Bool
+    public var externalID: String
+    public var channel: String
+    public var amount: Money
+    public var postedAt: Date?
+    public var exchangeRate: Double
+    public var feeAmount: Money
+    public var tags: [String]
+    public var riskScore: Double
+    public var customerID: String
+    public var reference: String
+    public var availableBalance: Money
+    public var parentID: String?
     public var status: CrossBorderSuspenseItemStatus
 
-    public init(id: String, memo: String?, settlementDate: Date, channel: String, exchangeRate: Double, availableBalance: Money, effectiveAt: Date, accountNumber: String, notes: [String], externalID: String, isReconciled: Bool, currency: CurrencyCode, status: CrossBorderSuspenseItemStatus) {
+    public init(id: String, currency: CurrencyCode, productCode: String, requiresReview: Bool, externalID: String, channel: String, amount: Money, postedAt: Date?, exchangeRate: Double, feeAmount: Money, tags: [String], riskScore: Double, customerID: String, reference: String, availableBalance: Money, parentID: String?, status: CrossBorderSuspenseItemStatus) {
         self.id = id
-        self.memo = memo
-        self.settlementDate = settlementDate
-        self.channel = channel
-        self.exchangeRate = exchangeRate
-        self.availableBalance = availableBalance
-        self.effectiveAt = effectiveAt
-        self.accountNumber = accountNumber
-        self.notes = notes
-        self.externalID = externalID
-        self.isReconciled = isReconciled
         self.currency = currency
+        self.productCode = productCode
+        self.requiresReview = requiresReview
+        self.externalID = externalID
+        self.channel = channel
+        self.amount = amount
+        self.postedAt = postedAt
+        self.exchangeRate = exchangeRate
+        self.feeAmount = feeAmount
+        self.tags = tags
+        self.riskScore = riskScore
+        self.customerID = customerID
+        self.reference = reference
+        self.availableBalance = availableBalance
+        self.parentID = parentID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case memo = "memo"
-        case settlementDate = "settlement_date"
-        case channel = "channel"
-        case exchangeRate = "exchange_rate"
-        case availableBalance = "available_balance"
-        case effectiveAt = "effective_at"
-        case accountNumber = "account_number"
-        case notes = "notes"
-        case externalID = "external_i_d"
-        case isReconciled = "is_reconciled"
         case currency = "currency"
+        case productCode = "product_code"
+        case requiresReview = "requires_review"
+        case externalID = "external_i_d"
+        case channel = "channel"
+        case amount = "amount"
+        case postedAt = "posted_at"
+        case exchangeRate = "exchange_rate"
+        case feeAmount = "fee_amount"
+        case tags = "tags"
+        case riskScore = "risk_score"
+        case customerID = "customer_i_d"
+        case reference = "reference"
+        case availableBalance = "available_balance"
+        case parentID = "parent_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "memo", "settlement_date", "channel", "exchange_rate", "available_balance", "effective_at", "account_number", "notes", "external_i_d", "is_reconciled", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "product_code", "requires_review", "external_i_d", "channel", "amount", "posted_at", "exchange_rate", "fee_amount", "tags", "risk_score", "customer_i_d", "reference", "available_balance", "parent_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (memo ?? ""),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            channel,
-            String(exchangeRate),
-            MoneyFormatter.format(availableBalance),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            accountNumber,
-            notes.joined(separator: "|"),
-            externalID,
-            (isReconciled ? "Y" : "N"),
             currency.rawValue,
+            productCode,
+            (requiresReview ? "Y" : "N"),
+            externalID,
+            channel,
+            MoneyFormatter.format(amount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
+            MoneyFormatter.format(feeAmount),
+            tags.joined(separator: "|"),
+            String(riskScore),
+            customerID,
+            reference,
+            MoneyFormatter.format(availableBalance),
+            (parentID ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderSuspenseItem \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(channel) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "CrossBorderSuspenseItem \(id) [\(status.rawValue)] \(productCode) · \(externalID) · \(channel) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderSuspenseItem {
         CrossBorderSuspenseItem(
             id: "\(prefix)-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            channel: "\(prefix)-2-\(seed)",
-            exchangeRate: Double(seed % 103) / 100.0,
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            accountNumber: "\(prefix)-6-\(seed)",
-            notes: ["7", "\(seed)"],
-            externalID: "\(prefix)-8-\(seed)",
-            isReconciled: seed % 2 == 0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            productCode: "\(prefix)-1-\(seed)",
+            requiresReview: seed % 4 == 0,
+            externalID: "\(prefix)-3-\(seed)",
+            channel: "\(prefix)-4-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            exchangeRate: Double(seed % 107) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            tags: ["9", "\(seed)"],
+            riskScore: Double(seed % 110) / 100.0,
+            customerID: "\(prefix)-11-\(seed)",
+            reference: "\(prefix)-12-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-14-\(seed)",
             status: CrossBorderSuspenseItemStatus.allCases[seed % CrossBorderSuspenseItemStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderSuspenseItem) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        copy.customerID = Redaction.mask(customerID)
+        copy.reference = Redaction.mask(reference)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderSuspenseItemStatus) -> CrossBorderSuspenseItem {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case externalID
+        case channel
+        case amount
+        case exchangeRate
+        case feeAmount
+        case riskScore
+        case customerID
+        case reference
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [CrossBorderSuspenseItem], by key: SortKey, ascending: Bool = true) -> [CrossBorderSuspenseItem] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderSuspenseItem]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

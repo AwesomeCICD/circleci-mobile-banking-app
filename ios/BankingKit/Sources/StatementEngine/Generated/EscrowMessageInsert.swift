@@ -5,129 +5,276 @@ import BankingCore
 import AccountLedger
 
 public enum EscrowMessageInsertStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case approved
-    case pending
-    case submitted
     case queued
-    case rejected
-    case expired
+    case submitted
+    case pending
+    case failed
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .expired: return true
+        case .failed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: EscrowMessageInsert.
-public struct EscrowMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var currency: CurrencyCode
-    public var region: String
-    public var notes: [String]
-    public var effectiveAt: Date
-    public var isReconciled: Bool
     public var channel: String
-    public var amount: Money
-    public var productCode: String
-    public var externalID: String
-    public var parentID: String?
-    public var branchCode: String
-    public var createdAt: Date
+    public var tags: [String]
+    public var accountNumber: String
+    public var settlementDate: Date
+    public var postedAt: Date?
+    public var currency: CurrencyCode
+    public var riskScore: Double
+    public var isReconciled: Bool
+    public var sequence: Int64
+    public var isPrimary: Bool
     public var status: EscrowMessageInsertStatus
 
-    public init(id: String, currency: CurrencyCode, region: String, notes: [String], effectiveAt: Date, isReconciled: Bool, channel: String, amount: Money, productCode: String, externalID: String, parentID: String?, branchCode: String, createdAt: Date, status: EscrowMessageInsertStatus) {
+    public init(id: String, channel: String, tags: [String], accountNumber: String, settlementDate: Date, postedAt: Date?, currency: CurrencyCode, riskScore: Double, isReconciled: Bool, sequence: Int64, isPrimary: Bool, status: EscrowMessageInsertStatus) {
         self.id = id
-        self.currency = currency
-        self.region = region
-        self.notes = notes
-        self.effectiveAt = effectiveAt
-        self.isReconciled = isReconciled
         self.channel = channel
-        self.amount = amount
-        self.productCode = productCode
-        self.externalID = externalID
-        self.parentID = parentID
-        self.branchCode = branchCode
-        self.createdAt = createdAt
+        self.tags = tags
+        self.accountNumber = accountNumber
+        self.settlementDate = settlementDate
+        self.postedAt = postedAt
+        self.currency = currency
+        self.riskScore = riskScore
+        self.isReconciled = isReconciled
+        self.sequence = sequence
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case currency = "currency"
-        case region = "region"
-        case notes = "notes"
-        case effectiveAt = "effective_at"
-        case isReconciled = "is_reconciled"
         case channel = "channel"
-        case amount = "amount"
-        case productCode = "product_code"
-        case externalID = "external_i_d"
-        case parentID = "parent_i_d"
-        case branchCode = "branch_code"
-        case createdAt = "created_at"
+        case tags = "tags"
+        case accountNumber = "account_number"
+        case settlementDate = "settlement_date"
+        case postedAt = "posted_at"
+        case currency = "currency"
+        case riskScore = "risk_score"
+        case isReconciled = "is_reconciled"
+        case sequence = "sequence"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "currency", "region", "notes", "effective_at", "is_reconciled", "channel", "amount", "product_code", "external_i_d", "parent_i_d", "branch_code", "created_at", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "tags", "account_number", "settlement_date", "posted_at", "currency", "risk_score", "is_reconciled", "sequence", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            currency.rawValue,
-            region,
-            notes.joined(separator: "|"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
             channel,
-            MoneyFormatter.format(amount),
-            productCode,
-            externalID,
-            (parentID ?? ""),
-            branchCode,
-            String(Int(createdAt.timeIntervalSince1970)),
+            tags.joined(separator: "|"),
+            accountNumber,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            currency.rawValue,
+            String(riskScore),
+            (isReconciled ? "Y" : "N"),
+            String(sequence),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowMessageInsert \(id) [\(status.rawValue)] \(region) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(channel) · \(MoneyFormatter.format(amount))"
+        "EscrowMessageInsert \(id) [\(status.rawValue)] \(channel) · \(accountNumber) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowMessageInsert {
         EscrowMessageInsert(
             id: "\(prefix)-\(seed)",
+            channel: "\(prefix)-0-\(seed)",
+            tags: ["1", "\(seed)"],
+            accountNumber: "\(prefix)-2-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            region: "\(prefix)-1-\(seed)",
-            notes: ["2", "\(seed)"],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            riskScore: Double(seed % 106) / 100.0,
             isReconciled: seed % 3 == 0,
-            channel: "\(prefix)-5-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-7-\(seed)",
-            externalID: "\(prefix)-8-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            branchCode: "\(prefix)-10-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            sequence: Int64(seed &* 19),
+            isPrimary: seed % 2 == 0,
             status: EscrowMessageInsertStatus.allCases[seed % EscrowMessageInsertStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowMessageInsert) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowMessageInsert {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> EscrowMessageInsert {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> EscrowMessageInsert {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> EscrowMessageInsert {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> EscrowMessageInsert {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> EscrowMessageInsert {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> EscrowMessageInsert {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> EscrowMessageInsert {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> EscrowMessageInsert {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> EscrowMessageInsert {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> EscrowMessageInsert {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowMessageInsertStatus) -> EscrowMessageInsert {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case accountNumber
+        case settlementDate
+        case riskScore
+        case sequence
+    }
+
+    public static func sorted(_ records: [EscrowMessageInsert], by key: SortKey, ascending: Bool = true) -> [EscrowMessageInsert] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowMessageInsert]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

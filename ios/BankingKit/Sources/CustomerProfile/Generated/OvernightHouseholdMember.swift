@@ -4,72 +4,64 @@ import Foundation
 import BankingCore
 
 public enum OvernightHouseholdMemberStatus: String, Codable, CaseIterable, Sendable {
-    case expired
+    case archived
     case failed
-    case settled
-    case onHold
-    case reversed
+    case expired
+    case active
     case approved
-    case draft
+    case reversed
+    case pending
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .failed, .settled, .reversed: return true
+        case .archived, .failed, .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: OvernightHouseholdMember.
-public struct OvernightHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
     public var feeAmount: Money
-    public var branchCode: String
-    public var currency: CurrencyCode
-    public var amount: Money
-    public var effectiveAt: Date
-    public var isReconciled: Bool
-    public var closedAt: Date?
-    public var availableBalance: Money
-    public var exchangeRate: Double
+    public var notes: [String]
     public var interestRate: Double
     public var reference: String
+    public var amount: Money
+    public var productCode: String
+    public var postedAt: Date?
+    public var effectiveAt: Date
+    public var currency: CurrencyCode
     public var accountNumber: String
     public var status: OvernightHouseholdMemberStatus
 
-    public init(id: String, channel: String, feeAmount: Money, branchCode: String, currency: CurrencyCode, amount: Money, effectiveAt: Date, isReconciled: Bool, closedAt: Date?, availableBalance: Money, exchangeRate: Double, interestRate: Double, reference: String, accountNumber: String, status: OvernightHouseholdMemberStatus) {
+    public init(id: String, feeAmount: Money, notes: [String], interestRate: Double, reference: String, amount: Money, productCode: String, postedAt: Date?, effectiveAt: Date, currency: CurrencyCode, accountNumber: String, status: OvernightHouseholdMemberStatus) {
         self.id = id
-        self.channel = channel
         self.feeAmount = feeAmount
-        self.branchCode = branchCode
-        self.currency = currency
-        self.amount = amount
-        self.effectiveAt = effectiveAt
-        self.isReconciled = isReconciled
-        self.closedAt = closedAt
-        self.availableBalance = availableBalance
-        self.exchangeRate = exchangeRate
+        self.notes = notes
         self.interestRate = interestRate
         self.reference = reference
+        self.amount = amount
+        self.productCode = productCode
+        self.postedAt = postedAt
+        self.effectiveAt = effectiveAt
+        self.currency = currency
         self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
         case feeAmount = "fee_amount"
-        case branchCode = "branch_code"
-        case currency = "currency"
-        case amount = "amount"
-        case effectiveAt = "effective_at"
-        case isReconciled = "is_reconciled"
-        case closedAt = "closed_at"
-        case availableBalance = "available_balance"
-        case exchangeRate = "exchange_rate"
+        case notes = "notes"
         case interestRate = "interest_rate"
         case reference = "reference"
+        case amount = "amount"
+        case productCode = "product_code"
+        case postedAt = "posted_at"
+        case effectiveAt = "effective_at"
+        case currency = "currency"
         case accountNumber = "account_number"
         case status = "status"
     }
@@ -77,63 +69,227 @@ public struct OvernightHouseholdMember: Codable, Hashable, Sendable, Identifiabl
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "fee_amount", "branch_code", "currency", "amount", "effective_at", "is_reconciled", "closed_at", "available_balance", "exchange_rate", "interest_rate", "reference", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "fee_amount", "notes", "interest_rate", "reference", "amount", "product_code", "posted_at", "effective_at", "currency", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
             MoneyFormatter.format(feeAmount),
-            branchCode,
-            currency.rawValue,
-            MoneyFormatter.format(amount),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(availableBalance),
-            String(exchangeRate),
+            notes.joined(separator: "|"),
             String(interestRate),
             reference,
+            MoneyFormatter.format(amount),
+            productCode,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            currency.rawValue,
             accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightHouseholdMember \(id) [\(status.rawValue)] \(channel) · \(MoneyFormatter.format(feeAmount)) · \(branchCode) · \(MoneyFormatter.format(amount))"
+        "OvernightHouseholdMember \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(reference) · \(MoneyFormatter.format(amount)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightHouseholdMember {
         OvernightHouseholdMember(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            branchCode: "\(prefix)-2-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            notes: ["1", "\(seed)"],
+            interestRate: Double(seed % 102) / 100.0,
+            reference: "\(prefix)-3-\(seed)",
             amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            isReconciled: seed % 2 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 109) / 100.0,
-            interestRate: Double(seed % 110) / 100.0,
-            reference: "\(prefix)-11-\(seed)",
-            accountNumber: "\(prefix)-12-\(seed)",
+            productCode: "\(prefix)-5-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            accountNumber: "\(prefix)-9-\(seed)",
             status: OvernightHouseholdMemberStatus.allCases[seed % OvernightHouseholdMemberStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightHouseholdMember) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightHouseholdMember {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.reference = Redaction.mask(reference)
+        copy.productCode = Redaction.mask(productCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> OvernightHouseholdMember {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> OvernightHouseholdMember {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> OvernightHouseholdMember {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> OvernightHouseholdMember {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> OvernightHouseholdMember {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> OvernightHouseholdMember {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> OvernightHouseholdMember {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> OvernightHouseholdMember {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> OvernightHouseholdMember {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> OvernightHouseholdMember {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightHouseholdMemberStatus) -> OvernightHouseholdMember {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case interestRate
+        case reference
+        case amount
+        case productCode
+        case effectiveAt
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [OvernightHouseholdMember], by key: SortKey, ascending: Bool = true) -> [OvernightHouseholdMember] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightHouseholdMember]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

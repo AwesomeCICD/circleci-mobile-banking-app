@@ -5,137 +5,312 @@ import BankingCore
 import Payments
 
 public enum TreasuryExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case draft
     case settled
-    case onHold
-    case archived
+    case draft
     case inReview
+    case active
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived: return true
+        case .settled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: TreasuryExpiryNotice.
-public struct TreasuryExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct TreasuryExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var riskScore: Double
-    public var merchantCategoryCode: Int64
-    public var customerID: String
-    public var closedAt: Date?
-    public var effectiveAt: Date
-    public var postedAt: Date?
-    public var feeAmount: Money
-    public var channel: String
-    public var retryCount: Int64
-    public var reference: String
+    public var tags: [String]
+    public var createdAt: Date
     public var productCode: String
-    public var externalID: String
+    public var region: String
+    public var settlementDate: Date
+    public var requiresReview: Bool
+    public var riskScore: Double
+    public var channel: String
+    public var notes: [String]
+    public var approvedBy: String?
+    public var isPrimary: Bool
+    public var customerID: String
     public var status: TreasuryExpiryNoticeStatus
 
-    public init(id: String, amount: Money, riskScore: Double, merchantCategoryCode: Int64, customerID: String, closedAt: Date?, effectiveAt: Date, postedAt: Date?, feeAmount: Money, channel: String, retryCount: Int64, reference: String, productCode: String, externalID: String, status: TreasuryExpiryNoticeStatus) {
+    public init(id: String, tags: [String], createdAt: Date, productCode: String, region: String, settlementDate: Date, requiresReview: Bool, riskScore: Double, channel: String, notes: [String], approvedBy: String?, isPrimary: Bool, customerID: String, status: TreasuryExpiryNoticeStatus) {
         self.id = id
-        self.amount = amount
-        self.riskScore = riskScore
-        self.merchantCategoryCode = merchantCategoryCode
-        self.customerID = customerID
-        self.closedAt = closedAt
-        self.effectiveAt = effectiveAt
-        self.postedAt = postedAt
-        self.feeAmount = feeAmount
-        self.channel = channel
-        self.retryCount = retryCount
-        self.reference = reference
+        self.tags = tags
+        self.createdAt = createdAt
         self.productCode = productCode
-        self.externalID = externalID
+        self.region = region
+        self.settlementDate = settlementDate
+        self.requiresReview = requiresReview
+        self.riskScore = riskScore
+        self.channel = channel
+        self.notes = notes
+        self.approvedBy = approvedBy
+        self.isPrimary = isPrimary
+        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case riskScore = "risk_score"
-        case merchantCategoryCode = "merchant_category_code"
-        case customerID = "customer_i_d"
-        case closedAt = "closed_at"
-        case effectiveAt = "effective_at"
-        case postedAt = "posted_at"
-        case feeAmount = "fee_amount"
-        case channel = "channel"
-        case retryCount = "retry_count"
-        case reference = "reference"
+        case tags = "tags"
+        case createdAt = "created_at"
         case productCode = "product_code"
-        case externalID = "external_i_d"
+        case region = "region"
+        case settlementDate = "settlement_date"
+        case requiresReview = "requires_review"
+        case riskScore = "risk_score"
+        case channel = "channel"
+        case notes = "notes"
+        case approvedBy = "approved_by"
+        case isPrimary = "is_primary"
+        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "risk_score", "merchant_category_code", "customer_i_d", "closed_at", "effective_at", "posted_at", "fee_amount", "channel", "retry_count", "reference", "product_code", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "tags", "created_at", "product_code", "region", "settlement_date", "requires_review", "risk_score", "channel", "notes", "approved_by", "is_primary", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            String(riskScore),
-            String(merchantCategoryCode),
-            customerID,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(feeAmount),
-            channel,
-            String(retryCount),
-            reference,
+            tags.joined(separator: "|"),
+            String(Int(createdAt.timeIntervalSince1970)),
             productCode,
-            externalID,
+            region,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
+            String(riskScore),
+            channel,
+            notes.joined(separator: "|"),
+            (approvedBy ?? ""),
+            (isPrimary ? "Y" : "N"),
+            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "TreasuryExpiryNotice \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode)) · \(customerID) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "TreasuryExpiryNotice \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(productCode) · \(region) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "TRE") -> TreasuryExpiryNotice {
         TreasuryExpiryNotice(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            riskScore: Double(seed % 101) / 100.0,
-            merchantCategoryCode: Int64(seed &* 13),
-            customerID: "\(prefix)-3-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-8-\(seed)",
-            retryCount: Int64(seed &* 20),
-            reference: "\(prefix)-10-\(seed)",
-            productCode: "\(prefix)-11-\(seed)",
-            externalID: "\(prefix)-12-\(seed)",
+            tags: ["0", "\(seed)"],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            productCode: "\(prefix)-2-\(seed)",
+            region: "\(prefix)-3-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            requiresReview: seed % 4 == 0,
+            riskScore: Double(seed % 106) / 100.0,
+            channel: "\(prefix)-7-\(seed)",
+            notes: ["8", "\(seed)"],
+            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            isPrimary: seed % 3 == 0,
+            customerID: "\(prefix)-11-\(seed)",
             status: TreasuryExpiryNoticeStatus.allCases[seed % TreasuryExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: TreasuryExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> TreasuryExpiryNotice {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        copy.notes = Redaction.mask(notes)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: TreasuryExpiryNoticeStatus) -> TreasuryExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case productCode
+        case region
+        case settlementDate
+        case riskScore
+        case channel
+        case customerID
+    }
+
+    public static func sorted(_ records: [TreasuryExpiryNotice], by key: SortKey, ascending: Bool = true) -> [TreasuryExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [TreasuryExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

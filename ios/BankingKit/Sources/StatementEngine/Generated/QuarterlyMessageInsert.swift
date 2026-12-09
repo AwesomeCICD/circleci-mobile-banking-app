@@ -5,145 +5,290 @@ import BankingCore
 import AccountLedger
 
 public enum QuarterlyMessageInsertStatus: String, Codable, CaseIterable, Sendable {
-    case archived
+    case rejected
+    case failed
     case queued
-    case active
-    case settled
-    case inReview
-    case draft
-    case onHold
-    case approved
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled: return true
+        case .rejected, .failed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: QuarterlyMessageInsert.
-public struct QuarterlyMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var riskScore: Double
-    public var createdAt: Date
-    public var counterpartyIBAN: String
-    public var approvedBy: String?
-    public var externalID: String
+    public var branchCode: String
+    public var settlementDate: Date
+    public var currency: CurrencyCode
+    public var amount: Money
+    public var parentID: String?
+    public var isPrimary: Bool
     public var exchangeRate: Double
-    public var tags: [String]
-    public var availableBalance: Money
-    public var notes: [String]
-    public var interestRate: Double
-    public var sequence: Int64
+    public var externalID: String
+    public var merchantCategoryCode: Int64
     public var retryCount: Int64
-    public var customerID: String
     public var status: QuarterlyMessageInsertStatus
 
-    public init(id: String, region: String, riskScore: Double, createdAt: Date, counterpartyIBAN: String, approvedBy: String?, externalID: String, exchangeRate: Double, tags: [String], availableBalance: Money, notes: [String], interestRate: Double, sequence: Int64, retryCount: Int64, customerID: String, status: QuarterlyMessageInsertStatus) {
+    public init(id: String, branchCode: String, settlementDate: Date, currency: CurrencyCode, amount: Money, parentID: String?, isPrimary: Bool, exchangeRate: Double, externalID: String, merchantCategoryCode: Int64, retryCount: Int64, status: QuarterlyMessageInsertStatus) {
         self.id = id
-        self.region = region
-        self.riskScore = riskScore
-        self.createdAt = createdAt
-        self.counterpartyIBAN = counterpartyIBAN
-        self.approvedBy = approvedBy
-        self.externalID = externalID
+        self.branchCode = branchCode
+        self.settlementDate = settlementDate
+        self.currency = currency
+        self.amount = amount
+        self.parentID = parentID
+        self.isPrimary = isPrimary
         self.exchangeRate = exchangeRate
-        self.tags = tags
-        self.availableBalance = availableBalance
-        self.notes = notes
-        self.interestRate = interestRate
-        self.sequence = sequence
+        self.externalID = externalID
+        self.merchantCategoryCode = merchantCategoryCode
         self.retryCount = retryCount
-        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case riskScore = "risk_score"
-        case createdAt = "created_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case approvedBy = "approved_by"
-        case externalID = "external_i_d"
+        case branchCode = "branch_code"
+        case settlementDate = "settlement_date"
+        case currency = "currency"
+        case amount = "amount"
+        case parentID = "parent_i_d"
+        case isPrimary = "is_primary"
         case exchangeRate = "exchange_rate"
-        case tags = "tags"
-        case availableBalance = "available_balance"
-        case notes = "notes"
-        case interestRate = "interest_rate"
-        case sequence = "sequence"
+        case externalID = "external_i_d"
+        case merchantCategoryCode = "merchant_category_code"
         case retryCount = "retry_count"
-        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "risk_score", "created_at", "counterparty_i_b_a_n", "approved_by", "external_i_d", "exchange_rate", "tags", "available_balance", "notes", "interest_rate", "sequence", "retry_count", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "branch_code", "settlement_date", "currency", "amount", "parent_i_d", "is_primary", "exchange_rate", "external_i_d", "merchant_category_code", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            String(riskScore),
-            String(Int(createdAt.timeIntervalSince1970)),
-            counterpartyIBAN,
-            (approvedBy ?? ""),
-            externalID,
+            branchCode,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            currency.rawValue,
+            MoneyFormatter.format(amount),
+            (parentID ?? ""),
+            (isPrimary ? "Y" : "N"),
             String(exchangeRate),
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(availableBalance),
-            notes.joined(separator: "|"),
-            String(interestRate),
-            String(sequence),
+            externalID,
+            String(merchantCategoryCode),
             String(retryCount),
-            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "QuarterlyMessageInsert \(id) [\(status.rawValue)] \(region) · \(String(Int(createdAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(externalID)"
+        "QuarterlyMessageInsert \(id) [\(status.rawValue)] \(branchCode) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "QUA") -> QuarterlyMessageInsert {
         QuarterlyMessageInsert(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            riskScore: Double(seed % 101) / 100.0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            externalID: "\(prefix)-5-\(seed)",
+            branchCode: "\(prefix)-0-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            isPrimary: seed % 4 == 0,
             exchangeRate: Double(seed % 106) / 100.0,
-            tags: ["7", "\(seed)"],
-            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            notes: ["9", "\(seed)"],
-            interestRate: Double(seed % 110) / 100.0,
-            sequence: Int64(seed &* 22),
-            retryCount: Int64(seed &* 23),
-            customerID: "\(prefix)-13-\(seed)",
+            externalID: "\(prefix)-7-\(seed)",
+            merchantCategoryCode: Int64(seed &* 19),
+            retryCount: Int64(seed &* 20),
             status: QuarterlyMessageInsertStatus.allCases[seed % QuarterlyMessageInsertStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyMessageInsert) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyMessageInsert {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> QuarterlyMessageInsert {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> QuarterlyMessageInsert {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> QuarterlyMessageInsert {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> QuarterlyMessageInsert {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> QuarterlyMessageInsert {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> QuarterlyMessageInsert {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> QuarterlyMessageInsert {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> QuarterlyMessageInsert {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> QuarterlyMessageInsert {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> QuarterlyMessageInsert {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyMessageInsertStatus) -> QuarterlyMessageInsert {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case branchCode
+        case settlementDate
+        case amount
+        case exchangeRate
+        case externalID
+        case merchantCategoryCode
+        case retryCount
+    }
+
+    public static func sorted(_ records: [QuarterlyMessageInsert], by key: SortKey, ascending: Bool = true) -> [QuarterlyMessageInsert] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [QuarterlyMessageInsert]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

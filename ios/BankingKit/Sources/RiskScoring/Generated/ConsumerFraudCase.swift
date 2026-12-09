@@ -6,112 +6,353 @@ import Cards
 import Limits
 
 public enum ConsumerFraudCaseStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case inReview
+    case onHold
     case settled
-    case reversed
-    case archived
-    case active
+    case cancelled
+    case expired
+    case failed
+    case approved
+    case pending
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed, .archived: return true
+        case .settled, .cancelled, .expired, .failed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: ConsumerFraudCase.
-public struct ConsumerFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var reference: String
-    public var region: String
     public var externalID: String
-    public var sequence: Int64
-    public var availableBalance: Money
-    public var createdAt: Date
-    public var customerID: String
-    public var settlementDate: Date
+    public var exchangeRate: Double
+    public var riskScore: Double
+    public var interestRate: Double
     public var limitAmount: Money
+    public var sequence: Int64
+    public var isPrimary: Bool
+    public var settlementDate: Date
+    public var accountNumber: String
+    public var notes: [String]
+    public var feeAmount: Money
+    public var currency: CurrencyCode
+    public var closedAt: Date?
     public var status: ConsumerFraudCaseStatus
 
-    public init(id: String, reference: String, region: String, externalID: String, sequence: Int64, availableBalance: Money, createdAt: Date, customerID: String, settlementDate: Date, limitAmount: Money, status: ConsumerFraudCaseStatus) {
+    public init(id: String, externalID: String, exchangeRate: Double, riskScore: Double, interestRate: Double, limitAmount: Money, sequence: Int64, isPrimary: Bool, settlementDate: Date, accountNumber: String, notes: [String], feeAmount: Money, currency: CurrencyCode, closedAt: Date?, status: ConsumerFraudCaseStatus) {
         self.id = id
-        self.reference = reference
-        self.region = region
         self.externalID = externalID
-        self.sequence = sequence
-        self.availableBalance = availableBalance
-        self.createdAt = createdAt
-        self.customerID = customerID
-        self.settlementDate = settlementDate
+        self.exchangeRate = exchangeRate
+        self.riskScore = riskScore
+        self.interestRate = interestRate
         self.limitAmount = limitAmount
+        self.sequence = sequence
+        self.isPrimary = isPrimary
+        self.settlementDate = settlementDate
+        self.accountNumber = accountNumber
+        self.notes = notes
+        self.feeAmount = feeAmount
+        self.currency = currency
+        self.closedAt = closedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case reference = "reference"
-        case region = "region"
         case externalID = "external_i_d"
-        case sequence = "sequence"
-        case availableBalance = "available_balance"
-        case createdAt = "created_at"
-        case customerID = "customer_i_d"
-        case settlementDate = "settlement_date"
+        case exchangeRate = "exchange_rate"
+        case riskScore = "risk_score"
+        case interestRate = "interest_rate"
         case limitAmount = "limit_amount"
+        case sequence = "sequence"
+        case isPrimary = "is_primary"
+        case settlementDate = "settlement_date"
+        case accountNumber = "account_number"
+        case notes = "notes"
+        case feeAmount = "fee_amount"
+        case currency = "currency"
+        case closedAt = "closed_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "region", "external_i_d", "sequence", "available_balance", "created_at", "customer_i_d", "settlement_date", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "exchange_rate", "risk_score", "interest_rate", "limit_amount", "sequence", "is_primary", "settlement_date", "account_number", "notes", "fee_amount", "currency", "closed_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            reference,
-            region,
             externalID,
-            String(sequence),
-            MoneyFormatter.format(availableBalance),
-            String(Int(createdAt.timeIntervalSince1970)),
-            customerID,
-            String(Int(settlementDate.timeIntervalSince1970)),
+            String(exchangeRate),
+            String(riskScore),
+            String(interestRate),
             MoneyFormatter.format(limitAmount),
+            String(sequence),
+            (isPrimary ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            accountNumber,
+            notes.joined(separator: "|"),
+            MoneyFormatter.format(feeAmount),
+            currency.rawValue,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerFraudCase \(id) [\(status.rawValue)] \(reference) · \(region) · \(externalID) · \(String(sequence))"
+        "ConsumerFraudCase \(id) [\(status.rawValue)] \(externalID) · \(MoneyFormatter.format(limitAmount)) · \(String(sequence)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerFraudCase {
         ConsumerFraudCase(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            region: "\(prefix)-1-\(seed)",
-            externalID: "\(prefix)-2-\(seed)",
-            sequence: Int64(seed &* 14),
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            customerID: "\(prefix)-6-\(seed)",
+            externalID: "\(prefix)-0-\(seed)",
+            exchangeRate: Double(seed % 101) / 100.0,
+            riskScore: Double(seed % 102) / 100.0,
+            interestRate: Double(seed % 103) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 16),
+            isPrimary: seed % 2 == 0,
             settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-8-\(seed)",
+            notes: ["9", "\(seed)"],
+            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
             status: ConsumerFraudCaseStatus.allCases[seed % ConsumerFraudCaseStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerFraudCase) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerFraudCase {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ConsumerFraudCase {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ConsumerFraudCase {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> ConsumerFraudCase {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> ConsumerFraudCase {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ConsumerFraudCase {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> ConsumerFraudCase {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ConsumerFraudCase {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ConsumerFraudCase {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ConsumerFraudCase {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ConsumerFraudCase {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> ConsumerFraudCase {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> ConsumerFraudCase {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ConsumerFraudCase {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerFraudCaseStatus) -> ConsumerFraudCase {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case exchangeRate
+        case riskScore
+        case interestRate
+        case limitAmount
+        case sequence
+        case settlementDate
+        case accountNumber
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [ConsumerFraudCase], by key: SortKey, ascending: Bool = true) -> [ConsumerFraudCase] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerFraudCase]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

@@ -6,133 +6,381 @@ import IBAN
 import AccountLedger
 
 public enum SweepTaxWithholdingStatus: String, Codable, CaseIterable, Sendable {
-    case active
     case onHold
-    case expired
-    case submitted
-    case inReview
-    case reversed
+    case queued
+    case cancelled
     case draft
-    case pending
+    case failed
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed: return true
+        case .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: SweepTaxWithholding.
-public struct SweepTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var merchantCategoryCode: Int64
-    public var feeAmount: Money
-    public var currency: CurrencyCode
-    public var retryCount: Int64
-    public var interestRate: Double
-    public var tags: [String]
-    public var approvedBy: String?
-    public var parentID: String?
-    public var region: String
-    public var sequence: Int64
-    public var memo: String?
+    public var exchangeRate: Double
+    public var riskScore: Double
+    public var customerID: String
     public var amount: Money
+    public var accountNumber: String
+    public var counterpartyIBAN: String
+    public var merchantCategoryCode: Int64
+    public var memo: String?
+    public var limitAmount: Money
+    public var reference: String
+    public var parentID: String?
+    public var availableBalance: Money
+    public var isPrimary: Bool
+    public var feeAmount: Money
     public var status: SweepTaxWithholdingStatus
 
-    public init(id: String, merchantCategoryCode: Int64, feeAmount: Money, currency: CurrencyCode, retryCount: Int64, interestRate: Double, tags: [String], approvedBy: String?, parentID: String?, region: String, sequence: Int64, memo: String?, amount: Money, status: SweepTaxWithholdingStatus) {
+    public init(id: String, exchangeRate: Double, riskScore: Double, customerID: String, amount: Money, accountNumber: String, counterpartyIBAN: String, merchantCategoryCode: Int64, memo: String?, limitAmount: Money, reference: String, parentID: String?, availableBalance: Money, isPrimary: Bool, feeAmount: Money, status: SweepTaxWithholdingStatus) {
         self.id = id
-        self.merchantCategoryCode = merchantCategoryCode
-        self.feeAmount = feeAmount
-        self.currency = currency
-        self.retryCount = retryCount
-        self.interestRate = interestRate
-        self.tags = tags
-        self.approvedBy = approvedBy
-        self.parentID = parentID
-        self.region = region
-        self.sequence = sequence
-        self.memo = memo
+        self.exchangeRate = exchangeRate
+        self.riskScore = riskScore
+        self.customerID = customerID
         self.amount = amount
+        self.accountNumber = accountNumber
+        self.counterpartyIBAN = counterpartyIBAN
+        self.merchantCategoryCode = merchantCategoryCode
+        self.memo = memo
+        self.limitAmount = limitAmount
+        self.reference = reference
+        self.parentID = parentID
+        self.availableBalance = availableBalance
+        self.isPrimary = isPrimary
+        self.feeAmount = feeAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case merchantCategoryCode = "merchant_category_code"
-        case feeAmount = "fee_amount"
-        case currency = "currency"
-        case retryCount = "retry_count"
-        case interestRate = "interest_rate"
-        case tags = "tags"
-        case approvedBy = "approved_by"
-        case parentID = "parent_i_d"
-        case region = "region"
-        case sequence = "sequence"
-        case memo = "memo"
+        case exchangeRate = "exchange_rate"
+        case riskScore = "risk_score"
+        case customerID = "customer_i_d"
         case amount = "amount"
+        case accountNumber = "account_number"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case merchantCategoryCode = "merchant_category_code"
+        case memo = "memo"
+        case limitAmount = "limit_amount"
+        case reference = "reference"
+        case parentID = "parent_i_d"
+        case availableBalance = "available_balance"
+        case isPrimary = "is_primary"
+        case feeAmount = "fee_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "fee_amount", "currency", "retry_count", "interest_rate", "tags", "approved_by", "parent_i_d", "region", "sequence", "memo", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "risk_score", "customer_i_d", "amount", "account_number", "counterparty_i_b_a_n", "merchant_category_code", "memo", "limit_amount", "reference", "parent_i_d", "available_balance", "is_primary", "fee_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(merchantCategoryCode),
-            MoneyFormatter.format(feeAmount),
-            currency.rawValue,
-            String(retryCount),
-            String(interestRate),
-            tags.joined(separator: "|"),
-            (approvedBy ?? ""),
-            (parentID ?? ""),
-            region,
-            String(sequence),
-            (memo ?? ""),
+            String(exchangeRate),
+            String(riskScore),
+            customerID,
             MoneyFormatter.format(amount),
+            accountNumber,
+            counterpartyIBAN,
+            String(merchantCategoryCode),
+            (memo ?? ""),
+            MoneyFormatter.format(limitAmount),
+            reference,
+            (parentID ?? ""),
+            MoneyFormatter.format(availableBalance),
+            (isPrimary ? "Y" : "N"),
+            MoneyFormatter.format(feeAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepTaxWithholding \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(MoneyFormatter.format(feeAmount)) · \(String(retryCount)) · \(region)"
+        "SweepTaxWithholding \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(amount)) · \(accountNumber) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepTaxWithholding {
         SweepTaxWithholding(
             id: "\(prefix)-\(seed)",
-            merchantCategoryCode: Int64(seed &* 11),
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            retryCount: Int64(seed &* 14),
-            interestRate: Double(seed % 104) / 100.0,
-            tags: ["5", "\(seed)"],
-            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            region: "\(prefix)-8-\(seed)",
-            sequence: Int64(seed &* 20),
-            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 100) / 100.0,
+            riskScore: Double(seed % 101) / 100.0,
+            customerID: "\(prefix)-2-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-4-\(seed)",
+            counterpartyIBAN: "\(prefix)-5-\(seed)",
+            merchantCategoryCode: Int64(seed &* 17),
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-9-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            isPrimary: seed % 2 == 0,
+            feeAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
             status: SweepTaxWithholdingStatus.allCases[seed % SweepTaxWithholdingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepTaxWithholding) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepTaxWithholding {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> SweepTaxWithholding {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> SweepTaxWithholding {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> SweepTaxWithholding {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> SweepTaxWithholding {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> SweepTaxWithholding {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> SweepTaxWithholding {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> SweepTaxWithholding {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> SweepTaxWithholding {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> SweepTaxWithholding {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> SweepTaxWithholding {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> SweepTaxWithholding {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> SweepTaxWithholding {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> SweepTaxWithholding {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> SweepTaxWithholding {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepTaxWithholdingStatus) -> SweepTaxWithholding {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case riskScore
+        case customerID
+        case amount
+        case accountNumber
+        case counterpartyIBAN
+        case merchantCategoryCode
+        case limitAmount
+        case reference
+        case availableBalance
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [SweepTaxWithholding], by key: SortKey, ascending: Bool = true) -> [SweepTaxWithholding] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [SweepTaxWithholding]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

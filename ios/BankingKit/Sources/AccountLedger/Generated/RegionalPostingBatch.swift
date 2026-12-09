@@ -4,121 +4,273 @@ import Foundation
 import BankingCore
 
 public enum RegionalPostingBatchStatus: String, Codable, CaseIterable, Sendable {
-    case approved
     case failed
-    case reversed
-    case active
+    case settled
+    case cancelled
+    case expired
+    case queued
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .reversed: return true
+        case .failed, .settled, .cancelled, .expired: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: RegionalPostingBatch.
-public struct RegionalPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var memo: String?
+    public var merchantCategoryCode: Int64
+    public var accountNumber: String
+    public var isReconciled: Bool
+    public var reference: String
+    public var sequence: Int64
     public var createdAt: Date
-    public var region: String
-    public var limitAmount: Money
-    public var exchangeRate: Double
-    public var effectiveAt: Date
-    public var notes: [String]
-    public var counterpartyIBAN: String
-    public var currency: CurrencyCode
     public var riskScore: Double
-    public var parentID: String?
-    public var postedAt: Date?
+    public var effectiveAt: Date
     public var status: RegionalPostingBatchStatus
 
-    public init(id: String, createdAt: Date, region: String, limitAmount: Money, exchangeRate: Double, effectiveAt: Date, notes: [String], counterpartyIBAN: String, currency: CurrencyCode, riskScore: Double, parentID: String?, postedAt: Date?, status: RegionalPostingBatchStatus) {
+    public init(id: String, memo: String?, merchantCategoryCode: Int64, accountNumber: String, isReconciled: Bool, reference: String, sequence: Int64, createdAt: Date, riskScore: Double, effectiveAt: Date, status: RegionalPostingBatchStatus) {
         self.id = id
+        self.memo = memo
+        self.merchantCategoryCode = merchantCategoryCode
+        self.accountNumber = accountNumber
+        self.isReconciled = isReconciled
+        self.reference = reference
+        self.sequence = sequence
         self.createdAt = createdAt
-        self.region = region
-        self.limitAmount = limitAmount
-        self.exchangeRate = exchangeRate
-        self.effectiveAt = effectiveAt
-        self.notes = notes
-        self.counterpartyIBAN = counterpartyIBAN
-        self.currency = currency
         self.riskScore = riskScore
-        self.parentID = parentID
-        self.postedAt = postedAt
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case memo = "memo"
+        case merchantCategoryCode = "merchant_category_code"
+        case accountNumber = "account_number"
+        case isReconciled = "is_reconciled"
+        case reference = "reference"
+        case sequence = "sequence"
         case createdAt = "created_at"
-        case region = "region"
-        case limitAmount = "limit_amount"
-        case exchangeRate = "exchange_rate"
-        case effectiveAt = "effective_at"
-        case notes = "notes"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case currency = "currency"
         case riskScore = "risk_score"
-        case parentID = "parent_i_d"
-        case postedAt = "posted_at"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "created_at", "region", "limit_amount", "exchange_rate", "effective_at", "notes", "counterparty_i_b_a_n", "currency", "risk_score", "parent_i_d", "posted_at", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "merchant_category_code", "account_number", "is_reconciled", "reference", "sequence", "created_at", "risk_score", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            (memo ?? ""),
+            String(merchantCategoryCode),
+            accountNumber,
+            (isReconciled ? "Y" : "N"),
+            reference,
+            String(sequence),
             String(Int(createdAt.timeIntervalSince1970)),
-            region,
-            MoneyFormatter.format(limitAmount),
-            String(exchangeRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
-            counterpartyIBAN,
-            currency.rawValue,
             String(riskScore),
-            (parentID ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalPostingBatch \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(region) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "RegionalPostingBatch \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(accountNumber) · \(reference) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalPostingBatch {
         RegionalPostingBatch(
             id: "\(prefix)-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            region: "\(prefix)-1-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 103) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            notes: ["5", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-6-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            riskScore: Double(seed % 108) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            merchantCategoryCode: Int64(seed &* 12),
+            accountNumber: "\(prefix)-2-\(seed)",
+            isReconciled: seed % 2 == 0,
+            reference: "\(prefix)-4-\(seed)",
+            sequence: Int64(seed &* 16),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            riskScore: Double(seed % 107) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             status: RegionalPostingBatchStatus.allCases[seed % RegionalPostingBatchStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalPostingBatch) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalPostingBatch {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RegionalPostingBatch {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RegionalPostingBatch {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RegionalPostingBatch {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RegionalPostingBatch {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RegionalPostingBatch {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RegionalPostingBatch {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RegionalPostingBatch {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RegionalPostingBatch {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RegionalPostingBatch {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalPostingBatchStatus) -> RegionalPostingBatch {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case accountNumber
+        case reference
+        case sequence
+        case createdAt
+        case riskScore
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [RegionalPostingBatch], by key: SortKey, ascending: Bool = true) -> [RegionalPostingBatch] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalPostingBatch]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

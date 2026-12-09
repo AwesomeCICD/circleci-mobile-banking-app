@@ -5,112 +5,295 @@ import BankingCore
 import Cards
 
 public enum WholesalePayoutScheduleStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case pending
-    case reversed
+    case inReview
     case expired
-    case rejected
+    case submitted
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .expired, .rejected: return true
+        case .expired: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: WholesalePayoutSchedule.
-public struct WholesalePayoutSchedule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesalePayoutSchedule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var retryCount: Int64
-    public var counterpartyIBAN: String
-    public var riskScore: Double
-    public var limitAmount: Money
-    public var interestRate: Double
-    public var reference: String
+    public var exchangeRate: Double
+    public var approvedBy: String?
+    public var sequence: Int64
     public var isReconciled: Bool
-    public var notes: [String]
+    public var amount: Money
+    public var retryCount: Int64
+    public var isPrimary: Bool
+    public var memo: String?
+    public var requiresReview: Bool
+    public var parentID: String?
+    public var currency: CurrencyCode
     public var status: WholesalePayoutScheduleStatus
 
-    public init(id: String, tags: [String], retryCount: Int64, counterpartyIBAN: String, riskScore: Double, limitAmount: Money, interestRate: Double, reference: String, isReconciled: Bool, notes: [String], status: WholesalePayoutScheduleStatus) {
+    public init(id: String, exchangeRate: Double, approvedBy: String?, sequence: Int64, isReconciled: Bool, amount: Money, retryCount: Int64, isPrimary: Bool, memo: String?, requiresReview: Bool, parentID: String?, currency: CurrencyCode, status: WholesalePayoutScheduleStatus) {
         self.id = id
-        self.tags = tags
-        self.retryCount = retryCount
-        self.counterpartyIBAN = counterpartyIBAN
-        self.riskScore = riskScore
-        self.limitAmount = limitAmount
-        self.interestRate = interestRate
-        self.reference = reference
+        self.exchangeRate = exchangeRate
+        self.approvedBy = approvedBy
+        self.sequence = sequence
         self.isReconciled = isReconciled
-        self.notes = notes
+        self.amount = amount
+        self.retryCount = retryCount
+        self.isPrimary = isPrimary
+        self.memo = memo
+        self.requiresReview = requiresReview
+        self.parentID = parentID
+        self.currency = currency
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case retryCount = "retry_count"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case riskScore = "risk_score"
-        case limitAmount = "limit_amount"
-        case interestRate = "interest_rate"
-        case reference = "reference"
+        case exchangeRate = "exchange_rate"
+        case approvedBy = "approved_by"
+        case sequence = "sequence"
         case isReconciled = "is_reconciled"
-        case notes = "notes"
+        case amount = "amount"
+        case retryCount = "retry_count"
+        case isPrimary = "is_primary"
+        case memo = "memo"
+        case requiresReview = "requires_review"
+        case parentID = "parent_i_d"
+        case currency = "currency"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "retry_count", "counterparty_i_b_a_n", "risk_score", "limit_amount", "interest_rate", "reference", "is_reconciled", "notes", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "approved_by", "sequence", "is_reconciled", "amount", "retry_count", "is_primary", "memo", "requires_review", "parent_i_d", "currency", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            String(retryCount),
-            counterpartyIBAN,
-            String(riskScore),
-            MoneyFormatter.format(limitAmount),
-            String(interestRate),
-            reference,
+            String(exchangeRate),
+            (approvedBy ?? ""),
+            String(sequence),
             (isReconciled ? "Y" : "N"),
-            notes.joined(separator: "|"),
+            MoneyFormatter.format(amount),
+            String(retryCount),
+            (isPrimary ? "Y" : "N"),
+            (memo ?? ""),
+            (requiresReview ? "Y" : "N"),
+            (parentID ?? ""),
+            currency.rawValue,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "WholesalePayoutSchedule \(id) [\(status.rawValue)] \(String(retryCount)) · \(counterpartyIBAN) · \(MoneyFormatter.format(limitAmount)) · \(reference)"
+        "WholesalePayoutSchedule \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(amount)) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "WHO") -> WholesalePayoutSchedule {
         WholesalePayoutSchedule(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            retryCount: Int64(seed &* 12),
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            riskScore: Double(seed % 103) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 105) / 100.0,
-            reference: "\(prefix)-6-\(seed)",
-            isReconciled: seed % 3 == 0,
-            notes: ["8", "\(seed)"],
+            exchangeRate: Double(seed % 100) / 100.0,
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            sequence: Int64(seed &* 13),
+            isReconciled: seed % 2 == 0,
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 16),
+            isPrimary: seed % 2 == 0,
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            requiresReview: seed % 4 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
             status: WholesalePayoutScheduleStatus.allCases[seed % WholesalePayoutScheduleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesalePayoutSchedule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesalePayoutSchedule {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesalePayoutScheduleStatus) -> WholesalePayoutSchedule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case sequence
+        case amount
+        case retryCount
+    }
+
+    public static func sorted(_ records: [WholesalePayoutSchedule], by key: SortKey, ascending: Bool = true) -> [WholesalePayoutSchedule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [WholesalePayoutSchedule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

@@ -6,125 +6,376 @@ import Cards
 import Limits
 
 public enum JointGeoAnomalyStatus: String, Codable, CaseIterable, Sendable {
+    case approved
+    case cancelled
     case settled
-    case reversed
-    case archived
-    case queued
+    case draft
+    case inReview
     case rejected
-    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed, .archived, .rejected: return true
+        case .cancelled, .settled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: JointGeoAnomaly.
-public struct JointGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
-    public var riskScore: Double
+    public var retryCount: Int64
+    public var tags: [String]
+    public var effectiveAt: Date
+    public var reference: String
     public var region: String
-    public var externalID: String
-    public var accountNumber: String
-    public var merchantCategoryCode: Int64
-    public var currency: CurrencyCode
-    public var sequence: Int64
-    public var branchCode: String
-    public var limitAmount: Money
     public var feeAmount: Money
+    public var riskScore: Double
+    public var createdAt: Date
+    public var approvedBy: String?
+    public var accountNumber: String
+    public var productCode: String
+    public var availableBalance: Money
+    public var channel: String
+    public var limitAmount: Money
     public var status: JointGeoAnomalyStatus
 
-    public init(id: String, channel: String, riskScore: Double, region: String, externalID: String, accountNumber: String, merchantCategoryCode: Int64, currency: CurrencyCode, sequence: Int64, branchCode: String, limitAmount: Money, feeAmount: Money, status: JointGeoAnomalyStatus) {
+    public init(id: String, retryCount: Int64, tags: [String], effectiveAt: Date, reference: String, region: String, feeAmount: Money, riskScore: Double, createdAt: Date, approvedBy: String?, accountNumber: String, productCode: String, availableBalance: Money, channel: String, limitAmount: Money, status: JointGeoAnomalyStatus) {
         self.id = id
-        self.channel = channel
-        self.riskScore = riskScore
+        self.retryCount = retryCount
+        self.tags = tags
+        self.effectiveAt = effectiveAt
+        self.reference = reference
         self.region = region
-        self.externalID = externalID
-        self.accountNumber = accountNumber
-        self.merchantCategoryCode = merchantCategoryCode
-        self.currency = currency
-        self.sequence = sequence
-        self.branchCode = branchCode
-        self.limitAmount = limitAmount
         self.feeAmount = feeAmount
+        self.riskScore = riskScore
+        self.createdAt = createdAt
+        self.approvedBy = approvedBy
+        self.accountNumber = accountNumber
+        self.productCode = productCode
+        self.availableBalance = availableBalance
+        self.channel = channel
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
-        case riskScore = "risk_score"
+        case retryCount = "retry_count"
+        case tags = "tags"
+        case effectiveAt = "effective_at"
+        case reference = "reference"
         case region = "region"
-        case externalID = "external_i_d"
-        case accountNumber = "account_number"
-        case merchantCategoryCode = "merchant_category_code"
-        case currency = "currency"
-        case sequence = "sequence"
-        case branchCode = "branch_code"
-        case limitAmount = "limit_amount"
         case feeAmount = "fee_amount"
+        case riskScore = "risk_score"
+        case createdAt = "created_at"
+        case approvedBy = "approved_by"
+        case accountNumber = "account_number"
+        case productCode = "product_code"
+        case availableBalance = "available_balance"
+        case channel = "channel"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "risk_score", "region", "external_i_d", "account_number", "merchant_category_code", "currency", "sequence", "branch_code", "limit_amount", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "tags", "effective_at", "reference", "region", "fee_amount", "risk_score", "created_at", "approved_by", "account_number", "product_code", "available_balance", "channel", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
-            String(riskScore),
+            String(retryCount),
+            tags.joined(separator: "|"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            reference,
             region,
-            externalID,
-            accountNumber,
-            String(merchantCategoryCode),
-            currency.rawValue,
-            String(sequence),
-            branchCode,
-            MoneyFormatter.format(limitAmount),
             MoneyFormatter.format(feeAmount),
+            String(riskScore),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            accountNumber,
+            productCode,
+            MoneyFormatter.format(availableBalance),
+            channel,
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointGeoAnomaly \(id) [\(status.rawValue)] \(channel) · \(region) · \(externalID) · \(accountNumber)"
+        "JointGeoAnomaly \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(reference) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointGeoAnomaly {
         JointGeoAnomaly(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
-            riskScore: Double(seed % 101) / 100.0,
-            region: "\(prefix)-2-\(seed)",
-            externalID: "\(prefix)-3-\(seed)",
-            accountNumber: "\(prefix)-4-\(seed)",
-            merchantCategoryCode: Int64(seed &* 16),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            sequence: Int64(seed &* 18),
-            branchCode: "\(prefix)-8-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 11),
+            tags: ["1", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            reference: "\(prefix)-3-\(seed)",
+            region: "\(prefix)-4-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 106) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            accountNumber: "\(prefix)-9-\(seed)",
+            productCode: "\(prefix)-10-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-12-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
             status: JointGeoAnomalyStatus.allCases[seed % JointGeoAnomalyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointGeoAnomaly) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointGeoAnomaly {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        copy.region = Redaction.mask(region)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.productCode = Redaction.mask(productCode)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> JointGeoAnomaly {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> JointGeoAnomaly {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> JointGeoAnomaly {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> JointGeoAnomaly {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> JointGeoAnomaly {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> JointGeoAnomaly {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> JointGeoAnomaly {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> JointGeoAnomaly {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> JointGeoAnomaly {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> JointGeoAnomaly {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> JointGeoAnomaly {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> JointGeoAnomaly {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> JointGeoAnomaly {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> JointGeoAnomaly {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointGeoAnomalyStatus) -> JointGeoAnomaly {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case effectiveAt
+        case reference
+        case region
+        case feeAmount
+        case riskScore
+        case createdAt
+        case accountNumber
+        case productCode
+        case availableBalance
+        case channel
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [JointGeoAnomaly], by key: SortKey, ascending: Bool = true) -> [JointGeoAnomaly] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointGeoAnomaly]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

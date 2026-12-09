@@ -5,141 +5,312 @@ import BankingCore
 import Cards
 
 public enum BatchPayoutScheduleStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case reversed
-    case failed
-    case onHold
-    case rejected
+    case queued
+    case settled
+    case inReview
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed, .failed, .rejected: return true
+        case .settled, .archived: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: BatchPayoutSchedule.
-public struct BatchPayoutSchedule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchPayoutSchedule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
-    public var interestRate: Double
-    public var amount: Money
-    public var postedAt: Date?
-    public var feeAmount: Money
-    public var riskScore: Double
     public var limitAmount: Money
+    public var region: String
+    public var amount: Money
+    public var memo: String?
     public var effectiveAt: Date
-    public var availableBalance: Money
-    public var customerID: String
-    public var accountNumber: String
     public var reference: String
-    public var requiresReview: Bool
-    public var tags: [String]
+    public var channel: String
+    public var accountNumber: String
+    public var branchCode: String
+    public var closedAt: Date?
+    public var exchangeRate: Double
     public var status: BatchPayoutScheduleStatus
 
-    public init(id: String, channel: String, interestRate: Double, amount: Money, postedAt: Date?, feeAmount: Money, riskScore: Double, limitAmount: Money, effectiveAt: Date, availableBalance: Money, customerID: String, accountNumber: String, reference: String, requiresReview: Bool, tags: [String], status: BatchPayoutScheduleStatus) {
+    public init(id: String, limitAmount: Money, region: String, amount: Money, memo: String?, effectiveAt: Date, reference: String, channel: String, accountNumber: String, branchCode: String, closedAt: Date?, exchangeRate: Double, status: BatchPayoutScheduleStatus) {
         self.id = id
-        self.channel = channel
-        self.interestRate = interestRate
-        self.amount = amount
-        self.postedAt = postedAt
-        self.feeAmount = feeAmount
-        self.riskScore = riskScore
         self.limitAmount = limitAmount
+        self.region = region
+        self.amount = amount
+        self.memo = memo
         self.effectiveAt = effectiveAt
-        self.availableBalance = availableBalance
-        self.customerID = customerID
-        self.accountNumber = accountNumber
         self.reference = reference
-        self.requiresReview = requiresReview
-        self.tags = tags
+        self.channel = channel
+        self.accountNumber = accountNumber
+        self.branchCode = branchCode
+        self.closedAt = closedAt
+        self.exchangeRate = exchangeRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
-        case interestRate = "interest_rate"
-        case amount = "amount"
-        case postedAt = "posted_at"
-        case feeAmount = "fee_amount"
-        case riskScore = "risk_score"
         case limitAmount = "limit_amount"
+        case region = "region"
+        case amount = "amount"
+        case memo = "memo"
         case effectiveAt = "effective_at"
-        case availableBalance = "available_balance"
-        case customerID = "customer_i_d"
-        case accountNumber = "account_number"
         case reference = "reference"
-        case requiresReview = "requires_review"
-        case tags = "tags"
+        case channel = "channel"
+        case accountNumber = "account_number"
+        case branchCode = "branch_code"
+        case closedAt = "closed_at"
+        case exchangeRate = "exchange_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "interest_rate", "amount", "posted_at", "fee_amount", "risk_score", "limit_amount", "effective_at", "available_balance", "customer_i_d", "account_number", "reference", "requires_review", "tags", "status"]
+    public static let csvHeader: [String] = ["id", "limit_amount", "region", "amount", "memo", "effective_at", "reference", "channel", "account_number", "branch_code", "closed_at", "exchange_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
-            String(interestRate),
-            MoneyFormatter.format(amount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(feeAmount),
-            String(riskScore),
             MoneyFormatter.format(limitAmount),
+            region,
+            MoneyFormatter.format(amount),
+            (memo ?? ""),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
-            customerID,
-            accountNumber,
             reference,
-            (requiresReview ? "Y" : "N"),
-            tags.joined(separator: "|"),
+            channel,
+            accountNumber,
+            branchCode,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchPayoutSchedule \(id) [\(status.rawValue)] \(channel) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(limitAmount))"
+        "BatchPayoutSchedule \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(region) · \(MoneyFormatter.format(amount)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchPayoutSchedule {
         BatchPayoutSchedule(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
-            interestRate: Double(seed % 101) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            region: "\(prefix)-1-\(seed)",
             amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            riskScore: Double(seed % 105) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            customerID: "\(prefix)-9-\(seed)",
-            accountNumber: "\(prefix)-10-\(seed)",
-            reference: "\(prefix)-11-\(seed)",
-            requiresReview: seed % 2 == 0,
-            tags: ["13", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            reference: "\(prefix)-5-\(seed)",
+            channel: "\(prefix)-6-\(seed)",
+            accountNumber: "\(prefix)-7-\(seed)",
+            branchCode: "\(prefix)-8-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
+            exchangeRate: Double(seed % 110) / 100.0,
             status: BatchPayoutScheduleStatus.allCases[seed % BatchPayoutScheduleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchPayoutSchedule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchPayoutSchedule {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        copy.channel = Redaction.mask(channel)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BatchPayoutSchedule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BatchPayoutSchedule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BatchPayoutSchedule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BatchPayoutSchedule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchPayoutSchedule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> BatchPayoutSchedule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BatchPayoutSchedule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BatchPayoutSchedule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> BatchPayoutSchedule {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> BatchPayoutSchedule {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> BatchPayoutSchedule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchPayoutScheduleStatus) -> BatchPayoutSchedule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case region
+        case amount
+        case effectiveAt
+        case reference
+        case channel
+        case accountNumber
+        case branchCode
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [BatchPayoutSchedule], by key: SortKey, ascending: Bool = true) -> [BatchPayoutSchedule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [BatchPayoutSchedule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

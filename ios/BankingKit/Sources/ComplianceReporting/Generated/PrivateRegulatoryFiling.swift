@@ -6,139 +6,343 @@ import IBAN
 import AccountLedger
 
 public enum PrivateRegulatoryFilingStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case settled
-    case onHold
     case archived
+    case pending
+    case onHold
+    case inReview
+    case settled
+    case active
     case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .settled, .archived, .failed: return true
+        case .archived, .settled, .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: PrivateRegulatoryFiling.
-public struct PrivateRegulatoryFiling: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateRegulatoryFiling: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var memo: String?
-    public var availableBalance: Money
-    public var retryCount: Int64
-    public var postedAt: Date?
-    public var sequence: Int64
+    public var approvedBy: String?
+    public var productCode: String
+    public var notes: [String]
+    public var currency: CurrencyCode
     public var effectiveAt: Date
-    public var reference: String
+    public var riskScore: Double
+    public var memo: String?
     public var limitAmount: Money
-    public var createdAt: Date
-    public var settlementDate: Date
-    public var interestRate: Double
+    public var parentID: String?
+    public var region: String
+    public var externalID: String
     public var customerID: String
-    public var feeAmount: Money
-    public var requiresReview: Bool
+    public var interestRate: Double
     public var status: PrivateRegulatoryFilingStatus
 
-    public init(id: String, memo: String?, availableBalance: Money, retryCount: Int64, postedAt: Date?, sequence: Int64, effectiveAt: Date, reference: String, limitAmount: Money, createdAt: Date, settlementDate: Date, interestRate: Double, customerID: String, feeAmount: Money, requiresReview: Bool, status: PrivateRegulatoryFilingStatus) {
+    public init(id: String, approvedBy: String?, productCode: String, notes: [String], currency: CurrencyCode, effectiveAt: Date, riskScore: Double, memo: String?, limitAmount: Money, parentID: String?, region: String, externalID: String, customerID: String, interestRate: Double, status: PrivateRegulatoryFilingStatus) {
         self.id = id
-        self.memo = memo
-        self.availableBalance = availableBalance
-        self.retryCount = retryCount
-        self.postedAt = postedAt
-        self.sequence = sequence
+        self.approvedBy = approvedBy
+        self.productCode = productCode
+        self.notes = notes
+        self.currency = currency
         self.effectiveAt = effectiveAt
-        self.reference = reference
+        self.riskScore = riskScore
+        self.memo = memo
         self.limitAmount = limitAmount
-        self.createdAt = createdAt
-        self.settlementDate = settlementDate
-        self.interestRate = interestRate
+        self.parentID = parentID
+        self.region = region
+        self.externalID = externalID
         self.customerID = customerID
-        self.feeAmount = feeAmount
-        self.requiresReview = requiresReview
+        self.interestRate = interestRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case memo = "memo"
-        case availableBalance = "available_balance"
-        case retryCount = "retry_count"
-        case postedAt = "posted_at"
-        case sequence = "sequence"
+        case approvedBy = "approved_by"
+        case productCode = "product_code"
+        case notes = "notes"
+        case currency = "currency"
         case effectiveAt = "effective_at"
-        case reference = "reference"
+        case riskScore = "risk_score"
+        case memo = "memo"
         case limitAmount = "limit_amount"
-        case createdAt = "created_at"
-        case settlementDate = "settlement_date"
-        case interestRate = "interest_rate"
+        case parentID = "parent_i_d"
+        case region = "region"
+        case externalID = "external_i_d"
         case customerID = "customer_i_d"
-        case feeAmount = "fee_amount"
-        case requiresReview = "requires_review"
+        case interestRate = "interest_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "memo", "available_balance", "retry_count", "posted_at", "sequence", "effective_at", "reference", "limit_amount", "created_at", "settlement_date", "interest_rate", "customer_i_d", "fee_amount", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "approved_by", "product_code", "notes", "currency", "effective_at", "risk_score", "memo", "limit_amount", "parent_i_d", "region", "external_i_d", "customer_i_d", "interest_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (memo ?? ""),
-            MoneyFormatter.format(availableBalance),
-            String(retryCount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(sequence),
+            (approvedBy ?? ""),
+            productCode,
+            notes.joined(separator: "|"),
+            currency.rawValue,
             String(Int(effectiveAt.timeIntervalSince1970)),
-            reference,
+            String(riskScore),
+            (memo ?? ""),
             MoneyFormatter.format(limitAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(interestRate),
+            (parentID ?? ""),
+            region,
+            externalID,
             customerID,
-            MoneyFormatter.format(feeAmount),
-            (requiresReview ? "Y" : "N"),
+            String(interestRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateRegulatoryFiling \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(String(retryCount)) · \(String(sequence)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "PrivateRegulatoryFiling \(id) [\(status.rawValue)] \(productCode) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateRegulatoryFiling {
         PrivateRegulatoryFiling(
             id: "\(prefix)-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 13),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            sequence: Int64(seed &* 15),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            reference: "\(prefix)-6-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            productCode: "\(prefix)-1-\(seed)",
+            notes: ["2", "\(seed)"],
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            riskScore: Double(seed % 105) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
             limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            interestRate: Double(seed % 110) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            region: "\(prefix)-9-\(seed)",
+            externalID: "\(prefix)-10-\(seed)",
             customerID: "\(prefix)-11-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
-            requiresReview: seed % 3 == 0,
+            interestRate: Double(seed % 112) / 100.0,
             status: PrivateRegulatoryFilingStatus.allCases[seed % PrivateRegulatoryFilingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateRegulatoryFiling) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        copy.region = Redaction.mask(region)
+        copy.externalID = Redaction.mask(externalID)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateRegulatoryFilingStatus) -> PrivateRegulatoryFiling {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case effectiveAt
+        case riskScore
+        case limitAmount
+        case region
+        case externalID
+        case customerID
+        case interestRate
+    }
+
+    public static func sorted(_ records: [PrivateRegulatoryFiling], by key: SortKey, ascending: Bool = true) -> [PrivateRegulatoryFiling] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateRegulatoryFiling]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

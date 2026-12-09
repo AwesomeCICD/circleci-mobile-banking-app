@@ -4,120 +4,381 @@ import Foundation
 import BankingCore
 
 public enum PremierNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case failed
-    case expired
-    case active
-    case approved
-    case reversed
-    case pending
     case queued
+    case expired
+    case rejected
+    case approved
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .failed, .expired, .reversed: return true
+        case .expired, .rejected, .settled: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: PremierNotificationSetting.
-public struct PremierNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var feeAmount: Money
-    public var notes: [String]
-    public var interestRate: Double
-    public var reference: String
-    public var amount: Money
     public var productCode: String
-    public var postedAt: Date?
-    public var effectiveAt: Date
+    public var interestRate: Double
+    public var requiresReview: Bool
+    public var closedAt: Date?
+    public var parentID: String?
+    public var merchantCategoryCode: Int64
     public var currency: CurrencyCode
-    public var accountNumber: String
+    public var externalID: String
+    public var memo: String?
+    public var channel: String
+    public var feeAmount: Money
+    public var reference: String
+    public var limitAmount: Money
+    public var approvedBy: String?
+    public var exchangeRate: Double
     public var status: PremierNotificationSettingStatus
 
-    public init(id: String, feeAmount: Money, notes: [String], interestRate: Double, reference: String, amount: Money, productCode: String, postedAt: Date?, effectiveAt: Date, currency: CurrencyCode, accountNumber: String, status: PremierNotificationSettingStatus) {
+    public init(id: String, productCode: String, interestRate: Double, requiresReview: Bool, closedAt: Date?, parentID: String?, merchantCategoryCode: Int64, currency: CurrencyCode, externalID: String, memo: String?, channel: String, feeAmount: Money, reference: String, limitAmount: Money, approvedBy: String?, exchangeRate: Double, status: PremierNotificationSettingStatus) {
         self.id = id
-        self.feeAmount = feeAmount
-        self.notes = notes
-        self.interestRate = interestRate
-        self.reference = reference
-        self.amount = amount
         self.productCode = productCode
-        self.postedAt = postedAt
-        self.effectiveAt = effectiveAt
+        self.interestRate = interestRate
+        self.requiresReview = requiresReview
+        self.closedAt = closedAt
+        self.parentID = parentID
+        self.merchantCategoryCode = merchantCategoryCode
         self.currency = currency
-        self.accountNumber = accountNumber
+        self.externalID = externalID
+        self.memo = memo
+        self.channel = channel
+        self.feeAmount = feeAmount
+        self.reference = reference
+        self.limitAmount = limitAmount
+        self.approvedBy = approvedBy
+        self.exchangeRate = exchangeRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case feeAmount = "fee_amount"
-        case notes = "notes"
-        case interestRate = "interest_rate"
-        case reference = "reference"
-        case amount = "amount"
         case productCode = "product_code"
-        case postedAt = "posted_at"
-        case effectiveAt = "effective_at"
+        case interestRate = "interest_rate"
+        case requiresReview = "requires_review"
+        case closedAt = "closed_at"
+        case parentID = "parent_i_d"
+        case merchantCategoryCode = "merchant_category_code"
         case currency = "currency"
-        case accountNumber = "account_number"
+        case externalID = "external_i_d"
+        case memo = "memo"
+        case channel = "channel"
+        case feeAmount = "fee_amount"
+        case reference = "reference"
+        case limitAmount = "limit_amount"
+        case approvedBy = "approved_by"
+        case exchangeRate = "exchange_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "fee_amount", "notes", "interest_rate", "reference", "amount", "product_code", "posted_at", "effective_at", "currency", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "product_code", "interest_rate", "requires_review", "closed_at", "parent_i_d", "merchant_category_code", "currency", "external_i_d", "memo", "channel", "fee_amount", "reference", "limit_amount", "approved_by", "exchange_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(feeAmount),
-            notes.joined(separator: "|"),
-            String(interestRate),
-            reference,
-            MoneyFormatter.format(amount),
             productCode,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(interestRate),
+            (requiresReview ? "Y" : "N"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (parentID ?? ""),
+            String(merchantCategoryCode),
             currency.rawValue,
-            accountNumber,
+            externalID,
+            (memo ?? ""),
+            channel,
+            MoneyFormatter.format(feeAmount),
+            reference,
+            MoneyFormatter.format(limitAmount),
+            (approvedBy ?? ""),
+            String(exchangeRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierNotificationSetting \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(reference) · \(MoneyFormatter.format(amount)) · \(productCode)"
+        "PremierNotificationSetting \(id) [\(status.rawValue)] \(productCode) · \(String(merchantCategoryCode)) · \(externalID) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierNotificationSetting {
         PremierNotificationSetting(
             id: "\(prefix)-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            notes: ["1", "\(seed)"],
-            interestRate: Double(seed % 102) / 100.0,
-            reference: "\(prefix)-3-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-5-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            productCode: "\(prefix)-0-\(seed)",
+            interestRate: Double(seed % 101) / 100.0,
+            requiresReview: seed % 4 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            merchantCategoryCode: Int64(seed &* 16),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            accountNumber: "\(prefix)-9-\(seed)",
+            externalID: "\(prefix)-7-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            channel: "\(prefix)-9-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-11-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-13-\(seed)",
+            exchangeRate: Double(seed % 114) / 100.0,
             status: PremierNotificationSettingStatus.allCases[seed % PremierNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierNotificationSetting {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        copy.channel = Redaction.mask(channel)
+        copy.reference = Redaction.mask(reference)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PremierNotificationSetting {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PremierNotificationSetting {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PremierNotificationSetting {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PremierNotificationSetting {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PremierNotificationSetting {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PremierNotificationSetting {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PremierNotificationSetting {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PremierNotificationSetting {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PremierNotificationSetting {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PremierNotificationSetting {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PremierNotificationSetting {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> PremierNotificationSetting {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PremierNotificationSetting {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PremierNotificationSetting {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> PremierNotificationSetting {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierNotificationSettingStatus) -> PremierNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case interestRate
+        case merchantCategoryCode
+        case externalID
+        case channel
+        case feeAmount
+        case reference
+        case limitAmount
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [PremierNotificationSetting], by key: SortKey, ascending: Bool = true) -> [PremierNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PremierNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

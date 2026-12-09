@@ -5,142 +5,294 @@ import BankingCore
 import Cards
 
 public enum DeferredDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
+    case settled
+    case active
     case draft
     case failed
-    case onHold
-    case archived
     case queued
+    case onHold
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed, .archived: return true
+        case .settled, .failed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: DeferredDescriptorRule.
-public struct DeferredDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var sequence: Int64
-    public var effectiveAt: Date
     public var region: String
-    public var riskScore: Double
-    public var parentID: String?
-    public var amount: Money
-    public var memo: String?
-    public var availableBalance: Money
-    public var accountNumber: String
-    public var approvedBy: String?
-    public var externalID: String
+    public var feeAmount: Money
+    public var channel: String
+    public var postedAt: Date?
+    public var interestRate: Double
+    public var closedAt: Date?
     public var branchCode: String
-    public var requiresReview: Bool
     public var productCode: String
+    public var memo: String?
+    public var riskScore: Double
     public var status: DeferredDescriptorRuleStatus
 
-    public init(id: String, sequence: Int64, effectiveAt: Date, region: String, riskScore: Double, parentID: String?, amount: Money, memo: String?, availableBalance: Money, accountNumber: String, approvedBy: String?, externalID: String, branchCode: String, requiresReview: Bool, productCode: String, status: DeferredDescriptorRuleStatus) {
+    public init(id: String, region: String, feeAmount: Money, channel: String, postedAt: Date?, interestRate: Double, closedAt: Date?, branchCode: String, productCode: String, memo: String?, riskScore: Double, status: DeferredDescriptorRuleStatus) {
         self.id = id
-        self.sequence = sequence
-        self.effectiveAt = effectiveAt
         self.region = region
-        self.riskScore = riskScore
-        self.parentID = parentID
-        self.amount = amount
-        self.memo = memo
-        self.availableBalance = availableBalance
-        self.accountNumber = accountNumber
-        self.approvedBy = approvedBy
-        self.externalID = externalID
+        self.feeAmount = feeAmount
+        self.channel = channel
+        self.postedAt = postedAt
+        self.interestRate = interestRate
+        self.closedAt = closedAt
         self.branchCode = branchCode
-        self.requiresReview = requiresReview
         self.productCode = productCode
+        self.memo = memo
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case sequence = "sequence"
-        case effectiveAt = "effective_at"
         case region = "region"
-        case riskScore = "risk_score"
-        case parentID = "parent_i_d"
-        case amount = "amount"
-        case memo = "memo"
-        case availableBalance = "available_balance"
-        case accountNumber = "account_number"
-        case approvedBy = "approved_by"
-        case externalID = "external_i_d"
+        case feeAmount = "fee_amount"
+        case channel = "channel"
+        case postedAt = "posted_at"
+        case interestRate = "interest_rate"
+        case closedAt = "closed_at"
         case branchCode = "branch_code"
-        case requiresReview = "requires_review"
         case productCode = "product_code"
+        case memo = "memo"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "sequence", "effective_at", "region", "risk_score", "parent_i_d", "amount", "memo", "available_balance", "account_number", "approved_by", "external_i_d", "branch_code", "requires_review", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "region", "fee_amount", "channel", "posted_at", "interest_rate", "closed_at", "branch_code", "product_code", "memo", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(sequence),
-            String(Int(effectiveAt.timeIntervalSince1970)),
             region,
-            String(riskScore),
-            (parentID ?? ""),
-            MoneyFormatter.format(amount),
-            (memo ?? ""),
-            MoneyFormatter.format(availableBalance),
-            accountNumber,
-            (approvedBy ?? ""),
-            externalID,
+            MoneyFormatter.format(feeAmount),
+            channel,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(interestRate),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             branchCode,
-            (requiresReview ? "Y" : "N"),
             productCode,
+            (memo ?? ""),
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredDescriptorRule \(id) [\(status.rawValue)] \(String(sequence)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region) · \(MoneyFormatter.format(amount))"
+        "DeferredDescriptorRule \(id) [\(status.rawValue)] \(region) · \(MoneyFormatter.format(feeAmount)) · \(channel) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredDescriptorRule {
         DeferredDescriptorRule(
             id: "\(prefix)-\(seed)",
-            sequence: Int64(seed &* 11),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            region: "\(prefix)-2-\(seed)",
-            riskScore: Double(seed % 103) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            accountNumber: "\(prefix)-8-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            externalID: "\(prefix)-10-\(seed)",
-            branchCode: "\(prefix)-11-\(seed)",
-            requiresReview: seed % 2 == 0,
-            productCode: "\(prefix)-13-\(seed)",
+            region: "\(prefix)-0-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-2-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            interestRate: Double(seed % 104) / 100.0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            branchCode: "\(prefix)-6-\(seed)",
+            productCode: "\(prefix)-7-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            riskScore: Double(seed % 109) / 100.0,
             status: DeferredDescriptorRuleStatus.allCases[seed % DeferredDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredDescriptorRule {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.productCode = Redaction.mask(productCode)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DeferredDescriptorRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DeferredDescriptorRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DeferredDescriptorRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DeferredDescriptorRule {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DeferredDescriptorRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DeferredDescriptorRule {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DeferredDescriptorRule {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DeferredDescriptorRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DeferredDescriptorRule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DeferredDescriptorRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredDescriptorRuleStatus) -> DeferredDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case feeAmount
+        case channel
+        case interestRate
+        case branchCode
+        case productCode
+        case riskScore
+    }
+
+    public static func sorted(_ records: [DeferredDescriptorRule], by key: SortKey, ascending: Bool = true) -> [DeferredDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

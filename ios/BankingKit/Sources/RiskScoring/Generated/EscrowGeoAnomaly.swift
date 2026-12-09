@@ -6,134 +6,329 @@ import Cards
 import Limits
 
 public enum EscrowGeoAnomalyStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case expired
-    case settled
-    case archived
-    case failed
+    case draft
+    case submitted
     case rejected
+    case active
+    case pending
+    case archived
+    case cancelled
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .expired, .settled, .archived, .failed, .rejected: return true
+        case .rejected, .archived, .cancelled, .failed: return true
+        default: return false
         }
     }
 }
 
 /// RiskScoring record: EscrowGeoAnomaly.
-public struct EscrowGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var sequence: Int64
-    public var tags: [String]
-    public var externalID: String
-    public var availableBalance: Money
-    public var exchangeRate: Double
-    public var requiresReview: Bool
+    public var interestRate: Double
     public var feeAmount: Money
-    public var merchantCategoryCode: Int64
-    public var productCode: String
-    public var currency: CurrencyCode
-    public var region: String
+    public var customerID: String
+    public var notes: [String]
+    public var isPrimary: Bool
+    public var approvedBy: String?
+    public var postedAt: Date?
     public var channel: String
+    public var tags: [String]
+    public var exchangeRate: Double
+    public var externalID: String
+    public var retryCount: Int64
     public var status: EscrowGeoAnomalyStatus
 
-    public init(id: String, isPrimary: Bool, sequence: Int64, tags: [String], externalID: String, availableBalance: Money, exchangeRate: Double, requiresReview: Bool, feeAmount: Money, merchantCategoryCode: Int64, productCode: String, currency: CurrencyCode, region: String, channel: String, status: EscrowGeoAnomalyStatus) {
+    public init(id: String, interestRate: Double, feeAmount: Money, customerID: String, notes: [String], isPrimary: Bool, approvedBy: String?, postedAt: Date?, channel: String, tags: [String], exchangeRate: Double, externalID: String, retryCount: Int64, status: EscrowGeoAnomalyStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.sequence = sequence
-        self.tags = tags
-        self.externalID = externalID
-        self.availableBalance = availableBalance
-        self.exchangeRate = exchangeRate
-        self.requiresReview = requiresReview
+        self.interestRate = interestRate
         self.feeAmount = feeAmount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.productCode = productCode
-        self.currency = currency
-        self.region = region
+        self.customerID = customerID
+        self.notes = notes
+        self.isPrimary = isPrimary
+        self.approvedBy = approvedBy
+        self.postedAt = postedAt
         self.channel = channel
+        self.tags = tags
+        self.exchangeRate = exchangeRate
+        self.externalID = externalID
+        self.retryCount = retryCount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case sequence = "sequence"
-        case tags = "tags"
-        case externalID = "external_i_d"
-        case availableBalance = "available_balance"
-        case exchangeRate = "exchange_rate"
-        case requiresReview = "requires_review"
+        case interestRate = "interest_rate"
         case feeAmount = "fee_amount"
-        case merchantCategoryCode = "merchant_category_code"
-        case productCode = "product_code"
-        case currency = "currency"
-        case region = "region"
+        case customerID = "customer_i_d"
+        case notes = "notes"
+        case isPrimary = "is_primary"
+        case approvedBy = "approved_by"
+        case postedAt = "posted_at"
         case channel = "channel"
+        case tags = "tags"
+        case exchangeRate = "exchange_rate"
+        case externalID = "external_i_d"
+        case retryCount = "retry_count"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "sequence", "tags", "external_i_d", "available_balance", "exchange_rate", "requires_review", "fee_amount", "merchant_category_code", "product_code", "currency", "region", "channel", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "fee_amount", "customer_i_d", "notes", "is_primary", "approved_by", "posted_at", "channel", "tags", "exchange_rate", "external_i_d", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            String(sequence),
-            tags.joined(separator: "|"),
-            externalID,
-            MoneyFormatter.format(availableBalance),
-            String(exchangeRate),
-            (requiresReview ? "Y" : "N"),
+            String(interestRate),
             MoneyFormatter.format(feeAmount),
-            String(merchantCategoryCode),
-            productCode,
-            currency.rawValue,
-            region,
+            customerID,
+            notes.joined(separator: "|"),
+            (isPrimary ? "Y" : "N"),
+            (approvedBy ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             channel,
+            tags.joined(separator: "|"),
+            String(exchangeRate),
+            externalID,
+            String(retryCount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowGeoAnomaly \(id) [\(status.rawValue)] \(String(sequence)) · \(externalID) · \(MoneyFormatter.format(availableBalance)) · \(MoneyFormatter.format(feeAmount))"
+        "EscrowGeoAnomaly \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(customerID) · \(channel) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowGeoAnomaly {
         EscrowGeoAnomaly(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            sequence: Int64(seed &* 12),
-            tags: ["2", "\(seed)"],
-            externalID: "\(prefix)-3-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 105) / 100.0,
-            requiresReview: seed % 2 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 19),
-            productCode: "\(prefix)-9-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            region: "\(prefix)-11-\(seed)",
-            channel: "\(prefix)-12-\(seed)",
+            interestRate: Double(seed % 100) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-2-\(seed)",
+            notes: ["3", "\(seed)"],
+            isPrimary: seed % 3 == 0,
+            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            channel: "\(prefix)-7-\(seed)",
+            tags: ["8", "\(seed)"],
+            exchangeRate: Double(seed % 109) / 100.0,
+            externalID: "\(prefix)-10-\(seed)",
+            retryCount: Int64(seed &* 22),
             status: EscrowGeoAnomalyStatus.allCases[seed % EscrowGeoAnomalyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowGeoAnomaly) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowGeoAnomaly {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowGeoAnomalyStatus) -> EscrowGeoAnomaly {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case feeAmount
+        case customerID
+        case channel
+        case exchangeRate
+        case externalID
+        case retryCount
+    }
+
+    public static func sorted(_ records: [EscrowGeoAnomaly], by key: SortKey, ascending: Bool = true) -> [EscrowGeoAnomaly] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowGeoAnomaly]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

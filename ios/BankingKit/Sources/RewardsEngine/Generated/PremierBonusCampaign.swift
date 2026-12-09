@@ -5,136 +5,260 @@ import BankingCore
 import Payments
 
 public enum PremierBonusCampaignStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case cancelled
+    case draft
     case onHold
-    case settled
-    case expired
+    case cancelled
+    case approved
     case queued
+    case settled
+    case rejected
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .cancelled, .settled, .expired: return true
+        case .cancelled, .settled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: PremierBonusCampaign.
-public struct PremierBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var currency: CurrencyCode
-    public var notes: [String]
-    public var channel: String
-    public var postedAt: Date?
-    public var retryCount: Int64
-    public var productCode: String
-    public var availableBalance: Money
-    public var approvedBy: String?
-    public var counterpartyIBAN: String
-    public var closedAt: Date?
-    public var feeAmount: Money
-    public var createdAt: Date
+    public var settlementDate: Date
+    public var requiresReview: Bool
+    public var isReconciled: Bool
+    public var merchantCategoryCode: Int64
+    public var memo: String?
     public var interestRate: Double
+    public var currency: CurrencyCode
+    public var createdAt: Date
+    public var effectiveAt: Date
     public var status: PremierBonusCampaignStatus
 
-    public init(id: String, currency: CurrencyCode, notes: [String], channel: String, postedAt: Date?, retryCount: Int64, productCode: String, availableBalance: Money, approvedBy: String?, counterpartyIBAN: String, closedAt: Date?, feeAmount: Money, createdAt: Date, interestRate: Double, status: PremierBonusCampaignStatus) {
+    public init(id: String, settlementDate: Date, requiresReview: Bool, isReconciled: Bool, merchantCategoryCode: Int64, memo: String?, interestRate: Double, currency: CurrencyCode, createdAt: Date, effectiveAt: Date, status: PremierBonusCampaignStatus) {
         self.id = id
-        self.currency = currency
-        self.notes = notes
-        self.channel = channel
-        self.postedAt = postedAt
-        self.retryCount = retryCount
-        self.productCode = productCode
-        self.availableBalance = availableBalance
-        self.approvedBy = approvedBy
-        self.counterpartyIBAN = counterpartyIBAN
-        self.closedAt = closedAt
-        self.feeAmount = feeAmount
-        self.createdAt = createdAt
+        self.settlementDate = settlementDate
+        self.requiresReview = requiresReview
+        self.isReconciled = isReconciled
+        self.merchantCategoryCode = merchantCategoryCode
+        self.memo = memo
         self.interestRate = interestRate
+        self.currency = currency
+        self.createdAt = createdAt
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case currency = "currency"
-        case notes = "notes"
-        case channel = "channel"
-        case postedAt = "posted_at"
-        case retryCount = "retry_count"
-        case productCode = "product_code"
-        case availableBalance = "available_balance"
-        case approvedBy = "approved_by"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case closedAt = "closed_at"
-        case feeAmount = "fee_amount"
-        case createdAt = "created_at"
+        case settlementDate = "settlement_date"
+        case requiresReview = "requires_review"
+        case isReconciled = "is_reconciled"
+        case merchantCategoryCode = "merchant_category_code"
+        case memo = "memo"
         case interestRate = "interest_rate"
+        case currency = "currency"
+        case createdAt = "created_at"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "currency", "notes", "channel", "posted_at", "retry_count", "product_code", "available_balance", "approved_by", "counterparty_i_b_a_n", "closed_at", "fee_amount", "created_at", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "requires_review", "is_reconciled", "merchant_category_code", "memo", "interest_rate", "currency", "created_at", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            currency.rawValue,
-            notes.joined(separator: "|"),
-            channel,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(retryCount),
-            productCode,
-            MoneyFormatter.format(availableBalance),
-            (approvedBy ?? ""),
-            counterpartyIBAN,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(feeAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
+            (isReconciled ? "Y" : "N"),
+            String(merchantCategoryCode),
+            (memo ?? ""),
             String(interestRate),
+            currency.rawValue,
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierBonusCampaign \(id) [\(status.rawValue)] \(channel) · \(String(retryCount)) · \(productCode) · \(MoneyFormatter.format(availableBalance))"
+        "PremierBonusCampaign \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierBonusCampaign {
         PremierBonusCampaign(
             id: "\(prefix)-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            requiresReview: seed % 3 == 0,
+            isReconciled: seed % 4 == 0,
+            merchantCategoryCode: Int64(seed &* 14),
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            interestRate: Double(seed % 105) / 100.0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            notes: ["1", "\(seed)"],
-            channel: "\(prefix)-2-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            retryCount: Int64(seed &* 15),
-            productCode: "\(prefix)-5-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            counterpartyIBAN: "\(prefix)-8-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            interestRate: Double(seed % 112) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             status: PremierBonusCampaignStatus.allCases[seed % PremierBonusCampaignStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierBonusCampaign) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierBonusCampaign {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PremierBonusCampaign {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PremierBonusCampaign {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PremierBonusCampaign {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PremierBonusCampaign {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PremierBonusCampaign {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PremierBonusCampaign {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PremierBonusCampaign {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PremierBonusCampaign {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PremierBonusCampaign {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierBonusCampaignStatus) -> PremierBonusCampaign {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case merchantCategoryCode
+        case interestRate
+        case createdAt
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [PremierBonusCampaign], by key: SortKey, ascending: Bool = true) -> [PremierBonusCampaign] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PremierBonusCampaign]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

@@ -5,124 +5,343 @@ import BankingCore
 import Cards
 
 public enum ScheduledCategoryOverrideStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case rejected
-    case archived
-    case reversed
-    case submitted
+    case settled
+    case onHold
+    case draft
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .rejected, .archived, .reversed: return true
+        case .settled: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: ScheduledCategoryOverride.
-public struct ScheduledCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var sequence: Int64
-    public var limitAmount: Money
     public var closedAt: Date?
-    public var counterpartyIBAN: String
-    public var approvedBy: String?
-    public var productCode: String
+    public var channel: String
     public var parentID: String?
-    public var availableBalance: Money
-    public var amount: Money
+    public var isPrimary: Bool
     public var effectiveAt: Date
-    public var branchCode: String
+    public var amount: Money
+    public var customerID: String
+    public var exchangeRate: Double
+    public var createdAt: Date
+    public var currency: CurrencyCode
+    public var tags: [String]
+    public var memo: String?
+    public var counterpartyIBAN: String
+    public var isReconciled: Bool
     public var status: ScheduledCategoryOverrideStatus
 
-    public init(id: String, sequence: Int64, limitAmount: Money, closedAt: Date?, counterpartyIBAN: String, approvedBy: String?, productCode: String, parentID: String?, availableBalance: Money, amount: Money, effectiveAt: Date, branchCode: String, status: ScheduledCategoryOverrideStatus) {
+    public init(id: String, closedAt: Date?, channel: String, parentID: String?, isPrimary: Bool, effectiveAt: Date, amount: Money, customerID: String, exchangeRate: Double, createdAt: Date, currency: CurrencyCode, tags: [String], memo: String?, counterpartyIBAN: String, isReconciled: Bool, status: ScheduledCategoryOverrideStatus) {
         self.id = id
-        self.sequence = sequence
-        self.limitAmount = limitAmount
         self.closedAt = closedAt
-        self.counterpartyIBAN = counterpartyIBAN
-        self.approvedBy = approvedBy
-        self.productCode = productCode
+        self.channel = channel
         self.parentID = parentID
-        self.availableBalance = availableBalance
-        self.amount = amount
+        self.isPrimary = isPrimary
         self.effectiveAt = effectiveAt
-        self.branchCode = branchCode
+        self.amount = amount
+        self.customerID = customerID
+        self.exchangeRate = exchangeRate
+        self.createdAt = createdAt
+        self.currency = currency
+        self.tags = tags
+        self.memo = memo
+        self.counterpartyIBAN = counterpartyIBAN
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case sequence = "sequence"
-        case limitAmount = "limit_amount"
         case closedAt = "closed_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case approvedBy = "approved_by"
-        case productCode = "product_code"
+        case channel = "channel"
         case parentID = "parent_i_d"
-        case availableBalance = "available_balance"
-        case amount = "amount"
+        case isPrimary = "is_primary"
         case effectiveAt = "effective_at"
-        case branchCode = "branch_code"
+        case amount = "amount"
+        case customerID = "customer_i_d"
+        case exchangeRate = "exchange_rate"
+        case createdAt = "created_at"
+        case currency = "currency"
+        case tags = "tags"
+        case memo = "memo"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "sequence", "limit_amount", "closed_at", "counterparty_i_b_a_n", "approved_by", "product_code", "parent_i_d", "available_balance", "amount", "effective_at", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "channel", "parent_i_d", "is_primary", "effective_at", "amount", "customer_i_d", "exchange_rate", "created_at", "currency", "tags", "memo", "counterparty_i_b_a_n", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(sequence),
-            MoneyFormatter.format(limitAmount),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            counterpartyIBAN,
-            (approvedBy ?? ""),
-            productCode,
+            channel,
             (parentID ?? ""),
-            MoneyFormatter.format(availableBalance),
-            MoneyFormatter.format(amount),
+            (isPrimary ? "Y" : "N"),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            branchCode,
+            MoneyFormatter.format(amount),
+            customerID,
+            String(exchangeRate),
+            String(Int(createdAt.timeIntervalSince1970)),
+            currency.rawValue,
+            tags.joined(separator: "|"),
+            (memo ?? ""),
+            counterpartyIBAN,
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledCategoryOverride \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(limitAmount)) · \(counterpartyIBAN) · \(productCode)"
+        "ScheduledCategoryOverride \(id) [\(status.rawValue)] \(channel) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledCategoryOverride {
         ScheduledCategoryOverride(
             id: "\(prefix)-\(seed)",
-            sequence: Int64(seed &* 11),
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            productCode: "\(prefix)-5-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            branchCode: "\(prefix)-10-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            channel: "\(prefix)-1-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            isPrimary: seed % 2 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-6-\(seed)",
+            exchangeRate: Double(seed % 107) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            tags: ["10", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            counterpartyIBAN: "\(prefix)-12-\(seed)",
+            isReconciled: seed % 3 == 0,
             status: ScheduledCategoryOverrideStatus.allCases[seed % ScheduledCategoryOverrideStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledCategoryOverride) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledCategoryOverride {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledCategoryOverrideStatus) -> ScheduledCategoryOverride {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case effectiveAt
+        case amount
+        case customerID
+        case exchangeRate
+        case createdAt
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [ScheduledCategoryOverride], by key: SortKey, ascending: Bool = true) -> [ScheduledCategoryOverride] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledCategoryOverride]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

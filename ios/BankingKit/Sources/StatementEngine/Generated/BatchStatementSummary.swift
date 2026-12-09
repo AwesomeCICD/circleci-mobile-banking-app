@@ -5,126 +5,344 @@ import BankingCore
 import AccountLedger
 
 public enum BatchStatementSummaryStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case onHold
-    case queued
-    case failed
-    case draft
+    case expired
+    case cancelled
     case approved
-    case inReview
-    case archived
+    case draft
+    case onHold
+    case settled
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed, .archived: return true
+        case .expired, .cancelled, .settled, .failed: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: BatchStatementSummary.
-public struct BatchStatementSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchStatementSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var merchantCategoryCode: Int64
-    public var sequence: Int64
-    public var isPrimary: Bool
+    public var region: String
+    public var customerID: String
+    public var approvedBy: String?
     public var settlementDate: Date
-    public var channel: String
-    public var productCode: String
-    public var counterpartyIBAN: String
-    public var closedAt: Date?
     public var postedAt: Date?
-    public var accountNumber: String
+    public var effectiveAt: Date
+    public var productCode: String
+    public var requiresReview: Bool
+    public var limitAmount: Money
+    public var sequence: Int64
+    public var counterpartyIBAN: String
+    public var createdAt: Date
+    public var amount: Money
     public var status: BatchStatementSummaryStatus
 
-    public init(id: String, branchCode: String, merchantCategoryCode: Int64, sequence: Int64, isPrimary: Bool, settlementDate: Date, channel: String, productCode: String, counterpartyIBAN: String, closedAt: Date?, postedAt: Date?, accountNumber: String, status: BatchStatementSummaryStatus) {
+    public init(id: String, region: String, customerID: String, approvedBy: String?, settlementDate: Date, postedAt: Date?, effectiveAt: Date, productCode: String, requiresReview: Bool, limitAmount: Money, sequence: Int64, counterpartyIBAN: String, createdAt: Date, amount: Money, status: BatchStatementSummaryStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.merchantCategoryCode = merchantCategoryCode
-        self.sequence = sequence
-        self.isPrimary = isPrimary
+        self.region = region
+        self.customerID = customerID
+        self.approvedBy = approvedBy
         self.settlementDate = settlementDate
-        self.channel = channel
-        self.productCode = productCode
-        self.counterpartyIBAN = counterpartyIBAN
-        self.closedAt = closedAt
         self.postedAt = postedAt
-        self.accountNumber = accountNumber
+        self.effectiveAt = effectiveAt
+        self.productCode = productCode
+        self.requiresReview = requiresReview
+        self.limitAmount = limitAmount
+        self.sequence = sequence
+        self.counterpartyIBAN = counterpartyIBAN
+        self.createdAt = createdAt
+        self.amount = amount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case merchantCategoryCode = "merchant_category_code"
-        case sequence = "sequence"
-        case isPrimary = "is_primary"
+        case region = "region"
+        case customerID = "customer_i_d"
+        case approvedBy = "approved_by"
         case settlementDate = "settlement_date"
-        case channel = "channel"
-        case productCode = "product_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case closedAt = "closed_at"
         case postedAt = "posted_at"
-        case accountNumber = "account_number"
+        case effectiveAt = "effective_at"
+        case productCode = "product_code"
+        case requiresReview = "requires_review"
+        case limitAmount = "limit_amount"
+        case sequence = "sequence"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case createdAt = "created_at"
+        case amount = "amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "merchant_category_code", "sequence", "is_primary", "settlement_date", "channel", "product_code", "counterparty_i_b_a_n", "closed_at", "posted_at", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "region", "customer_i_d", "approved_by", "settlement_date", "posted_at", "effective_at", "product_code", "requires_review", "limit_amount", "sequence", "counterparty_i_b_a_n", "created_at", "amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            String(merchantCategoryCode),
-            String(sequence),
-            (isPrimary ? "Y" : "N"),
+            region,
+            customerID,
+            (approvedBy ?? ""),
             String(Int(settlementDate.timeIntervalSince1970)),
-            channel,
-            productCode,
-            counterpartyIBAN,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            accountNumber,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            productCode,
+            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(limitAmount),
+            String(sequence),
+            counterpartyIBAN,
+            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(amount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchStatementSummary \(id) [\(status.rawValue)] \(branchCode) · \(String(merchantCategoryCode)) · \(String(sequence)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "BatchStatementSummary \(id) [\(status.rawValue)] \(region) · \(customerID) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchStatementSummary {
         BatchStatementSummary(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            merchantCategoryCode: Int64(seed &* 12),
-            sequence: Int64(seed &* 13),
-            isPrimary: seed % 2 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            channel: "\(prefix)-5-\(seed)",
+            region: "\(prefix)-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
             productCode: "\(prefix)-6-\(seed)",
-            counterpartyIBAN: "\(prefix)-7-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            accountNumber: "\(prefix)-10-\(seed)",
+            requiresReview: seed % 3 == 0,
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 20),
+            counterpartyIBAN: "\(prefix)-10-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            amount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
             status: BatchStatementSummaryStatus.allCases[seed % BatchStatementSummaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchStatementSummary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchStatementSummary {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.productCode = Redaction.mask(productCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BatchStatementSummary {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> BatchStatementSummary {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> BatchStatementSummary {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchStatementSummary {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BatchStatementSummary {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchStatementSummary {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BatchStatementSummary {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchStatementSummary {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BatchStatementSummary {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BatchStatementSummary {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BatchStatementSummary {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BatchStatementSummary {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BatchStatementSummary {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchStatementSummaryStatus) -> BatchStatementSummary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case customerID
+        case settlementDate
+        case effectiveAt
+        case productCode
+        case limitAmount
+        case sequence
+        case counterpartyIBAN
+        case createdAt
+        case amount
+    }
+
+    public static func sorted(_ records: [BatchStatementSummary], by key: SortKey, ascending: Bool = true) -> [BatchStatementSummary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchStatementSummary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

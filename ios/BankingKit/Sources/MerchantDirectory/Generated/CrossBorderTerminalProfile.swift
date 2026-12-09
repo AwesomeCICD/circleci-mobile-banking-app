@@ -5,143 +5,300 @@ import BankingCore
 import Cards
 
 public enum CrossBorderTerminalProfileStatus: String, Codable, CaseIterable, Sendable {
-    case draft
+    case inReview
+    case archived
+    case queued
+    case failed
     case pending
     case onHold
-    case archived
-    case approved
-    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .archived: return true
+        case .archived, .failed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: CrossBorderTerminalProfile.
-public struct CrossBorderTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var postedAt: Date?
-    public var branchCode: String
-    public var merchantCategoryCode: Int64
+    public var settlementDate: Date
+    public var externalID: String
+    public var accountNumber: String
+    public var feeAmount: Money
     public var limitAmount: Money
-    public var productCode: String
-    public var isPrimary: Bool
-    public var reference: String
-    public var amount: Money
-    public var approvedBy: String?
-    public var notes: [String]
-    public var parentID: String?
-    public var riskScore: Double
     public var retryCount: Int64
+    public var notes: [String]
     public var customerID: String
+    public var amount: Money
+    public var effectiveAt: Date
     public var status: CrossBorderTerminalProfileStatus
 
-    public init(id: String, postedAt: Date?, branchCode: String, merchantCategoryCode: Int64, limitAmount: Money, productCode: String, isPrimary: Bool, reference: String, amount: Money, approvedBy: String?, notes: [String], parentID: String?, riskScore: Double, retryCount: Int64, customerID: String, status: CrossBorderTerminalProfileStatus) {
+    public init(id: String, settlementDate: Date, externalID: String, accountNumber: String, feeAmount: Money, limitAmount: Money, retryCount: Int64, notes: [String], customerID: String, amount: Money, effectiveAt: Date, status: CrossBorderTerminalProfileStatus) {
         self.id = id
-        self.postedAt = postedAt
-        self.branchCode = branchCode
-        self.merchantCategoryCode = merchantCategoryCode
+        self.settlementDate = settlementDate
+        self.externalID = externalID
+        self.accountNumber = accountNumber
+        self.feeAmount = feeAmount
         self.limitAmount = limitAmount
-        self.productCode = productCode
-        self.isPrimary = isPrimary
-        self.reference = reference
-        self.amount = amount
-        self.approvedBy = approvedBy
-        self.notes = notes
-        self.parentID = parentID
-        self.riskScore = riskScore
         self.retryCount = retryCount
+        self.notes = notes
         self.customerID = customerID
+        self.amount = amount
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case postedAt = "posted_at"
-        case branchCode = "branch_code"
-        case merchantCategoryCode = "merchant_category_code"
+        case settlementDate = "settlement_date"
+        case externalID = "external_i_d"
+        case accountNumber = "account_number"
+        case feeAmount = "fee_amount"
         case limitAmount = "limit_amount"
-        case productCode = "product_code"
-        case isPrimary = "is_primary"
-        case reference = "reference"
-        case amount = "amount"
-        case approvedBy = "approved_by"
-        case notes = "notes"
-        case parentID = "parent_i_d"
-        case riskScore = "risk_score"
         case retryCount = "retry_count"
+        case notes = "notes"
         case customerID = "customer_i_d"
+        case amount = "amount"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "posted_at", "branch_code", "merchant_category_code", "limit_amount", "product_code", "is_primary", "reference", "amount", "approved_by", "notes", "parent_i_d", "risk_score", "retry_count", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "external_i_d", "account_number", "fee_amount", "limit_amount", "retry_count", "notes", "customer_i_d", "amount", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            branchCode,
-            String(merchantCategoryCode),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            externalID,
+            accountNumber,
+            MoneyFormatter.format(feeAmount),
             MoneyFormatter.format(limitAmount),
-            productCode,
-            (isPrimary ? "Y" : "N"),
-            reference,
-            MoneyFormatter.format(amount),
-            (approvedBy ?? ""),
-            notes.joined(separator: "|"),
-            (parentID ?? ""),
-            String(riskScore),
             String(retryCount),
+            notes.joined(separator: "|"),
             customerID,
+            MoneyFormatter.format(amount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderTerminalProfile \(id) [\(status.rawValue)] \(branchCode) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(limitAmount)) · \(productCode)"
+        "CrossBorderTerminalProfile \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(externalID) · \(accountNumber) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderTerminalProfile {
         CrossBorderTerminalProfile(
             id: "\(prefix)-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            branchCode: "\(prefix)-1-\(seed)",
-            merchantCategoryCode: Int64(seed &* 13),
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-4-\(seed)",
-            isPrimary: seed % 4 == 0,
-            reference: "\(prefix)-6-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            notes: ["9", "\(seed)"],
-            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            riskScore: Double(seed % 111) / 100.0,
-            retryCount: Int64(seed &* 23),
-            customerID: "\(prefix)-13-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            externalID: "\(prefix)-1-\(seed)",
+            accountNumber: "\(prefix)-2-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 16),
+            notes: ["6", "\(seed)"],
+            customerID: "\(prefix)-7-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
             status: CrossBorderTerminalProfileStatus.allCases[seed % CrossBorderTerminalProfileStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderTerminalProfile) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.notes = Redaction.mask(notes)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderTerminalProfileStatus) -> CrossBorderTerminalProfile {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case externalID
+        case accountNumber
+        case feeAmount
+        case limitAmount
+        case retryCount
+        case customerID
+        case amount
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [CrossBorderTerminalProfile], by key: SortKey, ascending: Bool = true) -> [CrossBorderTerminalProfile] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderTerminalProfile]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

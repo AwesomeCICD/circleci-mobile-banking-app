@@ -4,147 +4,264 @@ import Foundation
 import BankingCore
 
 public enum CrossBorderEmploymentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case active
-    case inReview
-    case submitted
+    case approved
+    case pending
+    case onHold
     case reversed
-    case draft
-    case settled
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled: return true
+        case .reversed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: CrossBorderEmploymentRecord.
-public struct CrossBorderEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var requiresReview: Bool
-    public var effectiveAt: Date
-    public var availableBalance: Money
     public var region: String
-    public var feeAmount: Money
-    public var postedAt: Date?
-    public var settlementDate: Date
-    public var memo: String?
-    public var isReconciled: Bool
-    public var customerID: String
-    public var notes: [String]
+    public var limitAmount: Money
+    public var parentID: String?
+    public var createdAt: Date
     public var accountNumber: String
-    public var riskScore: Double
-    public var closedAt: Date?
+    public var customerID: String
+    public var approvedBy: String?
+    public var settlementDate: Date
+    public var postedAt: Date?
     public var status: CrossBorderEmploymentRecordStatus
 
-    public init(id: String, branchCode: String, requiresReview: Bool, effectiveAt: Date, availableBalance: Money, region: String, feeAmount: Money, postedAt: Date?, settlementDate: Date, memo: String?, isReconciled: Bool, customerID: String, notes: [String], accountNumber: String, riskScore: Double, closedAt: Date?, status: CrossBorderEmploymentRecordStatus) {
+    public init(id: String, region: String, limitAmount: Money, parentID: String?, createdAt: Date, accountNumber: String, customerID: String, approvedBy: String?, settlementDate: Date, postedAt: Date?, status: CrossBorderEmploymentRecordStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.requiresReview = requiresReview
-        self.effectiveAt = effectiveAt
-        self.availableBalance = availableBalance
         self.region = region
-        self.feeAmount = feeAmount
-        self.postedAt = postedAt
-        self.settlementDate = settlementDate
-        self.memo = memo
-        self.isReconciled = isReconciled
-        self.customerID = customerID
-        self.notes = notes
+        self.limitAmount = limitAmount
+        self.parentID = parentID
+        self.createdAt = createdAt
         self.accountNumber = accountNumber
-        self.riskScore = riskScore
-        self.closedAt = closedAt
+        self.customerID = customerID
+        self.approvedBy = approvedBy
+        self.settlementDate = settlementDate
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case requiresReview = "requires_review"
-        case effectiveAt = "effective_at"
-        case availableBalance = "available_balance"
         case region = "region"
-        case feeAmount = "fee_amount"
-        case postedAt = "posted_at"
-        case settlementDate = "settlement_date"
-        case memo = "memo"
-        case isReconciled = "is_reconciled"
-        case customerID = "customer_i_d"
-        case notes = "notes"
+        case limitAmount = "limit_amount"
+        case parentID = "parent_i_d"
+        case createdAt = "created_at"
         case accountNumber = "account_number"
-        case riskScore = "risk_score"
-        case closedAt = "closed_at"
+        case customerID = "customer_i_d"
+        case approvedBy = "approved_by"
+        case settlementDate = "settlement_date"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "requires_review", "effective_at", "available_balance", "region", "fee_amount", "posted_at", "settlement_date", "memo", "is_reconciled", "customer_i_d", "notes", "account_number", "risk_score", "closed_at", "status"]
+    public static let csvHeader: [String] = ["id", "region", "limit_amount", "parent_i_d", "created_at", "account_number", "customer_i_d", "approved_by", "settlement_date", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            (requiresReview ? "Y" : "N"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
             region,
-            MoneyFormatter.format(feeAmount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (memo ?? ""),
-            (isReconciled ? "Y" : "N"),
-            customerID,
-            notes.joined(separator: "|"),
+            MoneyFormatter.format(limitAmount),
+            (parentID ?? ""),
+            String(Int(createdAt.timeIntervalSince1970)),
             accountNumber,
-            String(riskScore),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            customerID,
+            (approvedBy ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderEmploymentRecord \(id) [\(status.rawValue)] \(branchCode) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance)) · \(region)"
+        "CrossBorderEmploymentRecord \(id) [\(status.rawValue)] \(region) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderEmploymentRecord {
         CrossBorderEmploymentRecord(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            requiresReview: seed % 3 == 0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            region: "\(prefix)-4-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            region: "\(prefix)-0-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            accountNumber: "\(prefix)-4-\(seed)",
+            customerID: "\(prefix)-5-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
             settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            isReconciled: seed % 2 == 0,
-            customerID: "\(prefix)-10-\(seed)",
-            notes: ["11", "\(seed)"],
-            accountNumber: "\(prefix)-12-\(seed)",
-            riskScore: Double(seed % 113) / 100.0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 104)) : nil,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
             status: CrossBorderEmploymentRecordStatus.allCases[seed % CrossBorderEmploymentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderEmploymentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderEmploymentRecord {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.parentID = Redaction.mask(parentID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.customerID = Redaction.mask(customerID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CrossBorderEmploymentRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CrossBorderEmploymentRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CrossBorderEmploymentRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CrossBorderEmploymentRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CrossBorderEmploymentRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderEmploymentRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CrossBorderEmploymentRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CrossBorderEmploymentRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CrossBorderEmploymentRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderEmploymentRecordStatus) -> CrossBorderEmploymentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case limitAmount
+        case createdAt
+        case accountNumber
+        case customerID
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [CrossBorderEmploymentRecord], by key: SortKey, ascending: Bool = true) -> [CrossBorderEmploymentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderEmploymentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

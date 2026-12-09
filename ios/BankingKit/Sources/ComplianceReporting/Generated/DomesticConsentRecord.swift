@@ -7,140 +7,303 @@ import AccountLedger
 
 public enum DomesticConsentRecordStatus: String, Codable, CaseIterable, Sendable {
     case onHold
+    case cancelled
+    case expired
     case active
     case inReview
-    case expired
+    case approved
     case queued
-    case pending
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .expired: return true
+        case .cancelled, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: DomesticConsentRecord.
-public struct DomesticConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var counterpartyIBAN: String
-    public var externalID: String
-    public var closedAt: Date?
-    public var productCode: String
-    public var parentID: String?
-    public var approvedBy: String?
-    public var settlementDate: Date
-    public var merchantCategoryCode: Int64
-    public var currency: CurrencyCode
+    public var isPrimary: Bool
+    public var availableBalance: Money
     public var memo: String?
-    public var channel: String
-    public var limitAmount: Money
+    public var branchCode: String
+    public var currency: CurrencyCode
+    public var accountNumber: String
     public var isReconciled: Bool
+    public var interestRate: Double
+    public var parentID: String?
+    public var exchangeRate: Double
+    public var customerID: String
     public var status: DomesticConsentRecordStatus
 
-    public init(id: String, exchangeRate: Double, counterpartyIBAN: String, externalID: String, closedAt: Date?, productCode: String, parentID: String?, approvedBy: String?, settlementDate: Date, merchantCategoryCode: Int64, currency: CurrencyCode, memo: String?, channel: String, limitAmount: Money, isReconciled: Bool, status: DomesticConsentRecordStatus) {
+    public init(id: String, isPrimary: Bool, availableBalance: Money, memo: String?, branchCode: String, currency: CurrencyCode, accountNumber: String, isReconciled: Bool, interestRate: Double, parentID: String?, exchangeRate: Double, customerID: String, status: DomesticConsentRecordStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.counterpartyIBAN = counterpartyIBAN
-        self.externalID = externalID
-        self.closedAt = closedAt
-        self.productCode = productCode
-        self.parentID = parentID
-        self.approvedBy = approvedBy
-        self.settlementDate = settlementDate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.currency = currency
+        self.isPrimary = isPrimary
+        self.availableBalance = availableBalance
         self.memo = memo
-        self.channel = channel
-        self.limitAmount = limitAmount
+        self.branchCode = branchCode
+        self.currency = currency
+        self.accountNumber = accountNumber
         self.isReconciled = isReconciled
+        self.interestRate = interestRate
+        self.parentID = parentID
+        self.exchangeRate = exchangeRate
+        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case externalID = "external_i_d"
-        case closedAt = "closed_at"
-        case productCode = "product_code"
-        case parentID = "parent_i_d"
-        case approvedBy = "approved_by"
-        case settlementDate = "settlement_date"
-        case merchantCategoryCode = "merchant_category_code"
-        case currency = "currency"
+        case isPrimary = "is_primary"
+        case availableBalance = "available_balance"
         case memo = "memo"
-        case channel = "channel"
-        case limitAmount = "limit_amount"
+        case branchCode = "branch_code"
+        case currency = "currency"
+        case accountNumber = "account_number"
         case isReconciled = "is_reconciled"
+        case interestRate = "interest_rate"
+        case parentID = "parent_i_d"
+        case exchangeRate = "exchange_rate"
+        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "counterparty_i_b_a_n", "external_i_d", "closed_at", "product_code", "parent_i_d", "approved_by", "settlement_date", "merchant_category_code", "currency", "memo", "channel", "limit_amount", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "available_balance", "memo", "branch_code", "currency", "account_number", "is_reconciled", "interest_rate", "parent_i_d", "exchange_rate", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            counterpartyIBAN,
-            externalID,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            productCode,
-            (parentID ?? ""),
-            (approvedBy ?? ""),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(merchantCategoryCode),
-            currency.rawValue,
+            (isPrimary ? "Y" : "N"),
+            MoneyFormatter.format(availableBalance),
             (memo ?? ""),
-            channel,
-            MoneyFormatter.format(limitAmount),
+            branchCode,
+            currency.rawValue,
+            accountNumber,
             (isReconciled ? "Y" : "N"),
+            String(interestRate),
+            (parentID ?? ""),
+            String(exchangeRate),
+            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticConsentRecord \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(externalID) · \(productCode) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "DomesticConsentRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(branchCode) · \(accountNumber) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticConsentRecord {
         DomesticConsentRecord(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            externalID: "\(prefix)-2-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            productCode: "\(prefix)-4-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            merchantCategoryCode: Int64(seed &* 19),
+            isPrimary: seed % 2 == 0,
+            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            branchCode: "\(prefix)-3-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            channel: "\(prefix)-11-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
-            isReconciled: seed % 3 == 0,
+            accountNumber: "\(prefix)-5-\(seed)",
+            isReconciled: seed % 2 == 0,
+            interestRate: Double(seed % 107) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            exchangeRate: Double(seed % 109) / 100.0,
+            customerID: "\(prefix)-10-\(seed)",
             status: DomesticConsentRecordStatus.allCases[seed % DomesticConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticConsentRecord {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DomesticConsentRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DomesticConsentRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DomesticConsentRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DomesticConsentRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DomesticConsentRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DomesticConsentRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DomesticConsentRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DomesticConsentRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DomesticConsentRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DomesticConsentRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DomesticConsentRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticConsentRecordStatus) -> DomesticConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case branchCode
+        case accountNumber
+        case interestRate
+        case exchangeRate
+        case customerID
+    }
+
+    public static func sorted(_ records: [DomesticConsentRecord], by key: SortKey, ascending: Bool = true) -> [DomesticConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

@@ -5,130 +5,265 @@ import BankingCore
 import Fees
 
 public enum CommercialBundleOptionStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case inReview
-    case active
-    case submitted
+    case pending
+    case cancelled
+    case reversed
+    case settled
     case queued
-    case draft
-    case archived
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .archived: return true
+        case .cancelled, .reversed, .settled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: CommercialBundleOption.
-public struct CommercialBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CommercialBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var merchantCategoryCode: Int64
-    public var riskScore: Double
+    public var sequence: Int64
+    public var customerID: String
+    public var isPrimary: Bool
     public var postedAt: Date?
-    public var channel: String
-    public var productCode: String
-    public var parentID: String?
-    public var tags: [String]
-    public var isReconciled: Bool
-    public var currency: CurrencyCode
-    public var counterpartyIBAN: String
-    public var settlementDate: Date
-    public var region: String
+    public var exchangeRate: Double
+    public var branchCode: String
+    public var requiresReview: Bool
+    public var notes: [String]
+    public var accountNumber: String
     public var status: CommercialBundleOptionStatus
 
-    public init(id: String, merchantCategoryCode: Int64, riskScore: Double, postedAt: Date?, channel: String, productCode: String, parentID: String?, tags: [String], isReconciled: Bool, currency: CurrencyCode, counterpartyIBAN: String, settlementDate: Date, region: String, status: CommercialBundleOptionStatus) {
+    public init(id: String, sequence: Int64, customerID: String, isPrimary: Bool, postedAt: Date?, exchangeRate: Double, branchCode: String, requiresReview: Bool, notes: [String], accountNumber: String, status: CommercialBundleOptionStatus) {
         self.id = id
-        self.merchantCategoryCode = merchantCategoryCode
-        self.riskScore = riskScore
+        self.sequence = sequence
+        self.customerID = customerID
+        self.isPrimary = isPrimary
         self.postedAt = postedAt
-        self.channel = channel
-        self.productCode = productCode
-        self.parentID = parentID
-        self.tags = tags
-        self.isReconciled = isReconciled
-        self.currency = currency
-        self.counterpartyIBAN = counterpartyIBAN
-        self.settlementDate = settlementDate
-        self.region = region
+        self.exchangeRate = exchangeRate
+        self.branchCode = branchCode
+        self.requiresReview = requiresReview
+        self.notes = notes
+        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case merchantCategoryCode = "merchant_category_code"
-        case riskScore = "risk_score"
+        case sequence = "sequence"
+        case customerID = "customer_i_d"
+        case isPrimary = "is_primary"
         case postedAt = "posted_at"
-        case channel = "channel"
-        case productCode = "product_code"
-        case parentID = "parent_i_d"
-        case tags = "tags"
-        case isReconciled = "is_reconciled"
-        case currency = "currency"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case settlementDate = "settlement_date"
-        case region = "region"
+        case exchangeRate = "exchange_rate"
+        case branchCode = "branch_code"
+        case requiresReview = "requires_review"
+        case notes = "notes"
+        case accountNumber = "account_number"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "risk_score", "posted_at", "channel", "product_code", "parent_i_d", "tags", "is_reconciled", "currency", "counterparty_i_b_a_n", "settlement_date", "region", "status"]
+    public static let csvHeader: [String] = ["id", "sequence", "customer_i_d", "is_primary", "posted_at", "exchange_rate", "branch_code", "requires_review", "notes", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(merchantCategoryCode),
-            String(riskScore),
+            String(sequence),
+            customerID,
+            (isPrimary ? "Y" : "N"),
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            channel,
-            productCode,
-            (parentID ?? ""),
-            tags.joined(separator: "|"),
-            (isReconciled ? "Y" : "N"),
-            currency.rawValue,
-            counterpartyIBAN,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            region,
+            String(exchangeRate),
+            branchCode,
+            (requiresReview ? "Y" : "N"),
+            notes.joined(separator: "|"),
+            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CommercialBundleOption \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(channel) · \(productCode) · \(counterpartyIBAN)"
+        "CommercialBundleOption \(id) [\(status.rawValue)] \(String(sequence)) · \(customerID) · \(branchCode) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "COM") -> CommercialBundleOption {
         CommercialBundleOption(
             id: "\(prefix)-\(seed)",
-            merchantCategoryCode: Int64(seed &* 11),
-            riskScore: Double(seed % 101) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            channel: "\(prefix)-3-\(seed)",
-            productCode: "\(prefix)-4-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            tags: ["6", "\(seed)"],
-            isReconciled: seed % 3 == 0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            counterpartyIBAN: "\(prefix)-9-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            region: "\(prefix)-11-\(seed)",
+            sequence: Int64(seed &* 11),
+            customerID: "\(prefix)-1-\(seed)",
+            isPrimary: seed % 4 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            exchangeRate: Double(seed % 104) / 100.0,
+            branchCode: "\(prefix)-5-\(seed)",
+            requiresReview: seed % 2 == 0,
+            notes: ["7", "\(seed)"],
+            accountNumber: "\(prefix)-8-\(seed)",
             status: CommercialBundleOptionStatus.allCases[seed % CommercialBundleOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CommercialBundleOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CommercialBundleOption {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.notes = Redaction.mask(notes)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CommercialBundleOption {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CommercialBundleOption {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CommercialBundleOption {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CommercialBundleOption {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CommercialBundleOption {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CommercialBundleOption {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CommercialBundleOption {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CommercialBundleOption {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CommercialBundleOption {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: CommercialBundleOptionStatus) -> CommercialBundleOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case customerID
+        case exchangeRate
+        case branchCode
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [CommercialBundleOption], by key: SortKey, ascending: Bool = true) -> [CommercialBundleOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [CommercialBundleOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

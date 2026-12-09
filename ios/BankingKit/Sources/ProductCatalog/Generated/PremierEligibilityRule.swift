@@ -6,120 +6,326 @@ import Fees
 
 public enum PremierEligibilityRuleStatus: String, Codable, CaseIterable, Sendable {
     case active
-    case rejected
-    case reversed
-    case failed
+    case expired
+    case settled
     case draft
     case cancelled
-    case pending
-    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .reversed, .failed, .cancelled, .archived: return true
+        case .expired, .settled, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: PremierEligibilityRule.
-public struct PremierEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var sequence: Int64
-    public var closedAt: Date?
-    public var customerID: String
-    public var availableBalance: Money
-    public var counterpartyIBAN: String
-    public var approvedBy: String?
-    public var memo: String?
-    public var accountNumber: String
-    public var productCode: String
     public var effectiveAt: Date
+    public var isPrimary: Bool
+    public var interestRate: Double
+    public var externalID: String
+    public var notes: [String]
+    public var customerID: String
+    public var feeAmount: Money
+    public var retryCount: Int64
+    public var merchantCategoryCode: Int64
+    public var settlementDate: Date
+    public var productCode: String
+    public var requiresReview: Bool
     public var status: PremierEligibilityRuleStatus
 
-    public init(id: String, sequence: Int64, closedAt: Date?, customerID: String, availableBalance: Money, counterpartyIBAN: String, approvedBy: String?, memo: String?, accountNumber: String, productCode: String, effectiveAt: Date, status: PremierEligibilityRuleStatus) {
+    public init(id: String, effectiveAt: Date, isPrimary: Bool, interestRate: Double, externalID: String, notes: [String], customerID: String, feeAmount: Money, retryCount: Int64, merchantCategoryCode: Int64, settlementDate: Date, productCode: String, requiresReview: Bool, status: PremierEligibilityRuleStatus) {
         self.id = id
-        self.sequence = sequence
-        self.closedAt = closedAt
-        self.customerID = customerID
-        self.availableBalance = availableBalance
-        self.counterpartyIBAN = counterpartyIBAN
-        self.approvedBy = approvedBy
-        self.memo = memo
-        self.accountNumber = accountNumber
-        self.productCode = productCode
         self.effectiveAt = effectiveAt
+        self.isPrimary = isPrimary
+        self.interestRate = interestRate
+        self.externalID = externalID
+        self.notes = notes
+        self.customerID = customerID
+        self.feeAmount = feeAmount
+        self.retryCount = retryCount
+        self.merchantCategoryCode = merchantCategoryCode
+        self.settlementDate = settlementDate
+        self.productCode = productCode
+        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case sequence = "sequence"
-        case closedAt = "closed_at"
-        case customerID = "customer_i_d"
-        case availableBalance = "available_balance"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case approvedBy = "approved_by"
-        case memo = "memo"
-        case accountNumber = "account_number"
-        case productCode = "product_code"
         case effectiveAt = "effective_at"
+        case isPrimary = "is_primary"
+        case interestRate = "interest_rate"
+        case externalID = "external_i_d"
+        case notes = "notes"
+        case customerID = "customer_i_d"
+        case feeAmount = "fee_amount"
+        case retryCount = "retry_count"
+        case merchantCategoryCode = "merchant_category_code"
+        case settlementDate = "settlement_date"
+        case productCode = "product_code"
+        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "sequence", "closed_at", "customer_i_d", "available_balance", "counterparty_i_b_a_n", "approved_by", "memo", "account_number", "product_code", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "is_primary", "interest_rate", "external_i_d", "notes", "customer_i_d", "fee_amount", "retry_count", "merchant_category_code", "settlement_date", "product_code", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(sequence),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            customerID,
-            MoneyFormatter.format(availableBalance),
-            counterpartyIBAN,
-            (approvedBy ?? ""),
-            (memo ?? ""),
-            accountNumber,
-            productCode,
             String(Int(effectiveAt.timeIntervalSince1970)),
+            (isPrimary ? "Y" : "N"),
+            String(interestRate),
+            externalID,
+            notes.joined(separator: "|"),
+            customerID,
+            MoneyFormatter.format(feeAmount),
+            String(retryCount),
+            String(merchantCategoryCode),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            productCode,
+            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierEligibilityRule \(id) [\(status.rawValue)] \(String(sequence)) · \(customerID) · \(MoneyFormatter.format(availableBalance)) · \(counterpartyIBAN)"
+        "PremierEligibilityRule \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(externalID) · \(customerID) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierEligibilityRule {
         PremierEligibilityRule(
             id: "\(prefix)-\(seed)",
-            sequence: Int64(seed &* 11),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            customerID: "\(prefix)-2-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            accountNumber: "\(prefix)-7-\(seed)",
-            productCode: "\(prefix)-8-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            isPrimary: seed % 3 == 0,
+            interestRate: Double(seed % 102) / 100.0,
+            externalID: "\(prefix)-3-\(seed)",
+            notes: ["4", "\(seed)"],
+            customerID: "\(prefix)-5-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 18),
+            merchantCategoryCode: Int64(seed &* 19),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            productCode: "\(prefix)-10-\(seed)",
+            requiresReview: seed % 4 == 0,
             status: PremierEligibilityRuleStatus.allCases[seed % PremierEligibilityRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierEligibilityRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierEligibilityRule {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        copy.customerID = Redaction.mask(customerID)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PremierEligibilityRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PremierEligibilityRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PremierEligibilityRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PremierEligibilityRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PremierEligibilityRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PremierEligibilityRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PremierEligibilityRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PremierEligibilityRule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PremierEligibilityRule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PremierEligibilityRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PremierEligibilityRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PremierEligibilityRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierEligibilityRuleStatus) -> PremierEligibilityRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case interestRate
+        case externalID
+        case customerID
+        case feeAmount
+        case retryCount
+        case merchantCategoryCode
+        case settlementDate
+        case productCode
+    }
+
+    public static func sorted(_ records: [PremierEligibilityRule], by key: SortKey, ascending: Bool = true) -> [PremierEligibilityRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PremierEligibilityRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

@@ -6,119 +6,295 @@ import AccountLedger
 
 public enum ScheduledMessageInsertStatus: String, Codable, CaseIterable, Sendable {
     case expired
+    case approved
+    case failed
     case reversed
-    case onHold
-    case inReview
+    case archived
+    case active
+    case submitted
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed: return true
+        case .expired, .failed, .reversed, .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: ScheduledMessageInsert.
-public struct ScheduledMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var counterpartyIBAN: String
-    public var currency: CurrencyCode
-    public var isPrimary: Bool
-    public var amount: Money
-    public var requiresReview: Bool
-    public var availableBalance: Money
-    public var reference: String
-    public var tags: [String]
+    public var externalID: String
+    public var accountNumber: String
+    public var postedAt: Date?
+    public var exchangeRate: Double
+    public var parentID: String?
     public var channel: String
-    public var isReconciled: Bool
+    public var productCode: String
+    public var availableBalance: Money
+    public var merchantCategoryCode: Int64
+    public var notes: [String]
     public var status: ScheduledMessageInsertStatus
 
-    public init(id: String, retryCount: Int64, counterpartyIBAN: String, currency: CurrencyCode, isPrimary: Bool, amount: Money, requiresReview: Bool, availableBalance: Money, reference: String, tags: [String], channel: String, isReconciled: Bool, status: ScheduledMessageInsertStatus) {
+    public init(id: String, externalID: String, accountNumber: String, postedAt: Date?, exchangeRate: Double, parentID: String?, channel: String, productCode: String, availableBalance: Money, merchantCategoryCode: Int64, notes: [String], status: ScheduledMessageInsertStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.counterpartyIBAN = counterpartyIBAN
-        self.currency = currency
-        self.isPrimary = isPrimary
-        self.amount = amount
-        self.requiresReview = requiresReview
-        self.availableBalance = availableBalance
-        self.reference = reference
-        self.tags = tags
+        self.externalID = externalID
+        self.accountNumber = accountNumber
+        self.postedAt = postedAt
+        self.exchangeRate = exchangeRate
+        self.parentID = parentID
         self.channel = channel
-        self.isReconciled = isReconciled
+        self.productCode = productCode
+        self.availableBalance = availableBalance
+        self.merchantCategoryCode = merchantCategoryCode
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case currency = "currency"
-        case isPrimary = "is_primary"
-        case amount = "amount"
-        case requiresReview = "requires_review"
-        case availableBalance = "available_balance"
-        case reference = "reference"
-        case tags = "tags"
+        case externalID = "external_i_d"
+        case accountNumber = "account_number"
+        case postedAt = "posted_at"
+        case exchangeRate = "exchange_rate"
+        case parentID = "parent_i_d"
         case channel = "channel"
-        case isReconciled = "is_reconciled"
+        case productCode = "product_code"
+        case availableBalance = "available_balance"
+        case merchantCategoryCode = "merchant_category_code"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "counterparty_i_b_a_n", "currency", "is_primary", "amount", "requires_review", "available_balance", "reference", "tags", "channel", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "account_number", "posted_at", "exchange_rate", "parent_i_d", "channel", "product_code", "available_balance", "merchant_category_code", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            counterpartyIBAN,
-            currency.rawValue,
-            (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(amount),
-            (requiresReview ? "Y" : "N"),
-            MoneyFormatter.format(availableBalance),
-            reference,
-            tags.joined(separator: "|"),
+            externalID,
+            accountNumber,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
+            (parentID ?? ""),
             channel,
-            (isReconciled ? "Y" : "N"),
+            productCode,
+            MoneyFormatter.format(availableBalance),
+            String(merchantCategoryCode),
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledMessageInsert \(id) [\(status.rawValue)] \(String(retryCount)) · \(counterpartyIBAN) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(availableBalance))"
+        "ScheduledMessageInsert \(id) [\(status.rawValue)] \(externalID) · \(accountNumber) · \(channel) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledMessageInsert {
         ScheduledMessageInsert(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            isPrimary: seed % 2 == 0,
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            requiresReview: seed % 4 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-7-\(seed)",
-            tags: ["8", "\(seed)"],
-            channel: "\(prefix)-9-\(seed)",
-            isReconciled: seed % 3 == 0,
+            externalID: "\(prefix)-0-\(seed)",
+            accountNumber: "\(prefix)-1-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            exchangeRate: Double(seed % 103) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            channel: "\(prefix)-5-\(seed)",
+            productCode: "\(prefix)-6-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 19),
+            notes: ["9", "\(seed)"],
             status: ScheduledMessageInsertStatus.allCases[seed % ScheduledMessageInsertStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledMessageInsert) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledMessageInsert {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.parentID = Redaction.mask(parentID)
+        copy.channel = Redaction.mask(channel)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ScheduledMessageInsert {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ScheduledMessageInsert {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> ScheduledMessageInsert {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ScheduledMessageInsert {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ScheduledMessageInsert {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> ScheduledMessageInsert {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> ScheduledMessageInsert {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> ScheduledMessageInsert {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> ScheduledMessageInsert {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ScheduledMessageInsert {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledMessageInsertStatus) -> ScheduledMessageInsert {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case accountNumber
+        case exchangeRate
+        case channel
+        case productCode
+        case availableBalance
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [ScheduledMessageInsert], by key: SortKey, ascending: Bool = true) -> [ScheduledMessageInsert] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledMessageInsert]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

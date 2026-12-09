@@ -5,62 +5,70 @@ import BankingCore
 import Fees
 
 public enum CorporateFeeWaiverRuleStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case pending
-    case failed
     case inReview
+    case archived
+    case cancelled
+    case submitted
     case approved
-    case expired
-    case queued
     case rejected
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .expired, .rejected: return true
+        case .archived, .cancelled, .rejected, .failed: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: CorporateFeeWaiverRule.
-public struct CorporateFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateFeeWaiverRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var retryCount: Int64
-    public var postedAt: Date?
-    public var branchCode: String
+    public var effectiveAt: Date
     public var settlementDate: Date
-    public var merchantCategoryCode: Int64
-    public var isReconciled: Bool
-    public var channel: String
-    public var feeAmount: Money
+    public var tags: [String]
+    public var approvedBy: String?
+    public var riskScore: Double
+    public var region: String
+    public var customerID: String
+    public var notes: [String]
+    public var sequence: Int64
+    public var postedAt: Date?
+    public var counterpartyIBAN: String
+    public var amount: Money
     public var status: CorporateFeeWaiverRuleStatus
 
-    public init(id: String, tags: [String], retryCount: Int64, postedAt: Date?, branchCode: String, settlementDate: Date, merchantCategoryCode: Int64, isReconciled: Bool, channel: String, feeAmount: Money, status: CorporateFeeWaiverRuleStatus) {
+    public init(id: String, effectiveAt: Date, settlementDate: Date, tags: [String], approvedBy: String?, riskScore: Double, region: String, customerID: String, notes: [String], sequence: Int64, postedAt: Date?, counterpartyIBAN: String, amount: Money, status: CorporateFeeWaiverRuleStatus) {
         self.id = id
-        self.tags = tags
-        self.retryCount = retryCount
-        self.postedAt = postedAt
-        self.branchCode = branchCode
+        self.effectiveAt = effectiveAt
         self.settlementDate = settlementDate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.isReconciled = isReconciled
-        self.channel = channel
-        self.feeAmount = feeAmount
+        self.tags = tags
+        self.approvedBy = approvedBy
+        self.riskScore = riskScore
+        self.region = region
+        self.customerID = customerID
+        self.notes = notes
+        self.sequence = sequence
+        self.postedAt = postedAt
+        self.counterpartyIBAN = counterpartyIBAN
+        self.amount = amount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case retryCount = "retry_count"
-        case postedAt = "posted_at"
-        case branchCode = "branch_code"
+        case effectiveAt = "effective_at"
         case settlementDate = "settlement_date"
-        case merchantCategoryCode = "merchant_category_code"
-        case isReconciled = "is_reconciled"
-        case channel = "channel"
-        case feeAmount = "fee_amount"
+        case tags = "tags"
+        case approvedBy = "approved_by"
+        case riskScore = "risk_score"
+        case region = "region"
+        case customerID = "customer_i_d"
+        case notes = "notes"
+        case sequence = "sequence"
+        case postedAt = "posted_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case amount = "amount"
         case status = "status"
     }
 
@@ -68,51 +76,255 @@ public struct CorporateFeeWaiverRule: Codable, Hashable, Sendable, Identifiable,
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "retry_count", "posted_at", "branch_code", "settlement_date", "merchant_category_code", "is_reconciled", "channel", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "settlement_date", "tags", "approved_by", "risk_score", "region", "customer_i_d", "notes", "sequence", "posted_at", "counterparty_i_b_a_n", "amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            String(retryCount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            branchCode,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             String(Int(settlementDate.timeIntervalSince1970)),
-            String(merchantCategoryCode),
-            (isReconciled ? "Y" : "N"),
-            channel,
-            MoneyFormatter.format(feeAmount),
+            tags.joined(separator: "|"),
+            (approvedBy ?? ""),
+            String(riskScore),
+            region,
+            customerID,
+            notes.joined(separator: "|"),
+            String(sequence),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            counterpartyIBAN,
+            MoneyFormatter.format(amount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateFeeWaiverRule \(id) [\(status.rawValue)] \(String(retryCount)) · \(branchCode) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(merchantCategoryCode))"
+        "CorporateFeeWaiverRule \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(region) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateFeeWaiverRule {
         CorporateFeeWaiverRule(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            retryCount: Int64(seed &* 12),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            branchCode: "\(prefix)-3-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            merchantCategoryCode: Int64(seed &* 16),
-            isReconciled: seed % 2 == 0,
-            channel: "\(prefix)-7-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            tags: ["2", "\(seed)"],
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            riskScore: Double(seed % 104) / 100.0,
+            region: "\(prefix)-5-\(seed)",
+            customerID: "\(prefix)-6-\(seed)",
+            notes: ["7", "\(seed)"],
+            sequence: Int64(seed &* 19),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
+            counterpartyIBAN: "\(prefix)-10-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
             status: CorporateFeeWaiverRuleStatus.allCases[seed % CorporateFeeWaiverRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateFeeWaiverRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateFeeWaiverRuleStatus) -> CorporateFeeWaiverRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case settlementDate
+        case riskScore
+        case region
+        case customerID
+        case sequence
+        case counterpartyIBAN
+        case amount
+    }
+
+    public static func sorted(_ records: [CorporateFeeWaiverRule], by key: SortKey, ascending: Bool = true) -> [CorporateFeeWaiverRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateFeeWaiverRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

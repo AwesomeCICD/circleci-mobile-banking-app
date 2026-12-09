@@ -6,133 +6,281 @@ import Cards
 import Limits
 
 public enum PremierRuleOutcomeStatus: String, Codable, CaseIterable, Sendable {
+    case onHold
+    case draft
+    case cancelled
+    case inReview
     case archived
-    case approved
-    case rejected
-    case failed
+    case queued
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .failed: return true
+        case .cancelled, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: PremierRuleOutcome.
-public struct PremierRuleOutcome: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierRuleOutcome: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var feeAmount: Money
-    public var closedAt: Date?
-    public var amount: Money
-    public var parentID: String?
-    public var retryCount: Int64
-    public var requiresReview: Bool
-    public var notes: [String]
+    public var memo: String?
+    public var reference: String
     public var channel: String
-    public var customerID: String
-    public var currency: CurrencyCode
-    public var availableBalance: Money
-    public var isPrimary: Bool
+    public var createdAt: Date
+    public var productCode: String
+    public var interestRate: Double
+    public var branchCode: String
+    public var retryCount: Int64
+    public var sequence: Int64
     public var status: PremierRuleOutcomeStatus
 
-    public init(id: String, exchangeRate: Double, feeAmount: Money, closedAt: Date?, amount: Money, parentID: String?, retryCount: Int64, requiresReview: Bool, notes: [String], channel: String, customerID: String, currency: CurrencyCode, availableBalance: Money, isPrimary: Bool, status: PremierRuleOutcomeStatus) {
+    public init(id: String, memo: String?, reference: String, channel: String, createdAt: Date, productCode: String, interestRate: Double, branchCode: String, retryCount: Int64, sequence: Int64, status: PremierRuleOutcomeStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.feeAmount = feeAmount
-        self.closedAt = closedAt
-        self.amount = amount
-        self.parentID = parentID
-        self.retryCount = retryCount
-        self.requiresReview = requiresReview
-        self.notes = notes
+        self.memo = memo
+        self.reference = reference
         self.channel = channel
-        self.customerID = customerID
-        self.currency = currency
-        self.availableBalance = availableBalance
-        self.isPrimary = isPrimary
+        self.createdAt = createdAt
+        self.productCode = productCode
+        self.interestRate = interestRate
+        self.branchCode = branchCode
+        self.retryCount = retryCount
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case feeAmount = "fee_amount"
-        case closedAt = "closed_at"
-        case amount = "amount"
-        case parentID = "parent_i_d"
-        case retryCount = "retry_count"
-        case requiresReview = "requires_review"
-        case notes = "notes"
+        case memo = "memo"
+        case reference = "reference"
         case channel = "channel"
-        case customerID = "customer_i_d"
-        case currency = "currency"
-        case availableBalance = "available_balance"
-        case isPrimary = "is_primary"
+        case createdAt = "created_at"
+        case productCode = "product_code"
+        case interestRate = "interest_rate"
+        case branchCode = "branch_code"
+        case retryCount = "retry_count"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "fee_amount", "closed_at", "amount", "parent_i_d", "retry_count", "requires_review", "notes", "channel", "customer_i_d", "currency", "available_balance", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "reference", "channel", "created_at", "product_code", "interest_rate", "branch_code", "retry_count", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            MoneyFormatter.format(feeAmount),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(amount),
-            (parentID ?? ""),
-            String(retryCount),
-            (requiresReview ? "Y" : "N"),
-            notes.joined(separator: "|"),
+            (memo ?? ""),
+            reference,
             channel,
-            customerID,
-            currency.rawValue,
-            MoneyFormatter.format(availableBalance),
-            (isPrimary ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            productCode,
+            String(interestRate),
+            branchCode,
+            String(retryCount),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierRuleOutcome \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(amount)) · \(String(retryCount)) · \(channel)"
+        "PremierRuleOutcome \(id) [\(status.rawValue)] \(reference) · \(channel) · \(String(Int(createdAt.timeIntervalSince1970))) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierRuleOutcome {
         PremierRuleOutcome(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            retryCount: Int64(seed &* 16),
-            requiresReview: seed % 2 == 0,
-            notes: ["7", "\(seed)"],
-            channel: "\(prefix)-8-\(seed)",
-            customerID: "\(prefix)-9-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            isPrimary: seed % 2 == 0,
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            reference: "\(prefix)-1-\(seed)",
+            channel: "\(prefix)-2-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            productCode: "\(prefix)-4-\(seed)",
+            interestRate: Double(seed % 105) / 100.0,
+            branchCode: "\(prefix)-6-\(seed)",
+            retryCount: Int64(seed &* 18),
+            sequence: Int64(seed &* 19),
             status: PremierRuleOutcomeStatus.allCases[seed % PremierRuleOutcomeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierRuleOutcome) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierRuleOutcome {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        copy.channel = Redaction.mask(channel)
+        copy.productCode = Redaction.mask(productCode)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PremierRuleOutcome {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> PremierRuleOutcome {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PremierRuleOutcome {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PremierRuleOutcome {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PremierRuleOutcome {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PremierRuleOutcome {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> PremierRuleOutcome {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PremierRuleOutcome {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PremierRuleOutcome {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierRuleOutcomeStatus) -> PremierRuleOutcome {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case channel
+        case createdAt
+        case productCode
+        case interestRate
+        case branchCode
+        case retryCount
+        case sequence
+    }
+
+    public static func sorted(_ records: [PremierRuleOutcome], by key: SortKey, ascending: Bool = true) -> [PremierRuleOutcome] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PremierRuleOutcome]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

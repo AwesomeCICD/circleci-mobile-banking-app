@@ -5,70 +5,67 @@ import BankingCore
 import Payments
 
 public enum ScheduledTierBenefitStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
+    case submitted
     case failed
-    case reversed
-    case active
+    case onHold
+    case cancelled
+    case expired
+    case draft
+    case queued
     case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .failed, .reversed: return true
+        case .failed, .cancelled, .expired: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: ScheduledTierBenefit.
-public struct ScheduledTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var postedAt: Date?
-    public var accountNumber: String
-    public var approvedBy: String?
-    public var reference: String
-    public var notes: [String]
-    public var closedAt: Date?
-    public var isReconciled: Bool
-    public var currency: CurrencyCode
-    public var exchangeRate: Double
-    public var channel: String
-    public var riskScore: Double
     public var customerID: String
+    public var riskScore: Double
+    public var availableBalance: Money
+    public var memo: String?
+    public var closedAt: Date?
+    public var counterpartyIBAN: String
+    public var notes: [String]
+    public var productCode: String
+    public var feeAmount: Money
+    public var exchangeRate: Double
     public var settlementDate: Date
     public var status: ScheduledTierBenefitStatus
 
-    public init(id: String, postedAt: Date?, accountNumber: String, approvedBy: String?, reference: String, notes: [String], closedAt: Date?, isReconciled: Bool, currency: CurrencyCode, exchangeRate: Double, channel: String, riskScore: Double, customerID: String, settlementDate: Date, status: ScheduledTierBenefitStatus) {
+    public init(id: String, customerID: String, riskScore: Double, availableBalance: Money, memo: String?, closedAt: Date?, counterpartyIBAN: String, notes: [String], productCode: String, feeAmount: Money, exchangeRate: Double, settlementDate: Date, status: ScheduledTierBenefitStatus) {
         self.id = id
-        self.postedAt = postedAt
-        self.accountNumber = accountNumber
-        self.approvedBy = approvedBy
-        self.reference = reference
-        self.notes = notes
-        self.closedAt = closedAt
-        self.isReconciled = isReconciled
-        self.currency = currency
-        self.exchangeRate = exchangeRate
-        self.channel = channel
-        self.riskScore = riskScore
         self.customerID = customerID
+        self.riskScore = riskScore
+        self.availableBalance = availableBalance
+        self.memo = memo
+        self.closedAt = closedAt
+        self.counterpartyIBAN = counterpartyIBAN
+        self.notes = notes
+        self.productCode = productCode
+        self.feeAmount = feeAmount
+        self.exchangeRate = exchangeRate
         self.settlementDate = settlementDate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case postedAt = "posted_at"
-        case accountNumber = "account_number"
-        case approvedBy = "approved_by"
-        case reference = "reference"
-        case notes = "notes"
-        case closedAt = "closed_at"
-        case isReconciled = "is_reconciled"
-        case currency = "currency"
-        case exchangeRate = "exchange_rate"
-        case channel = "channel"
-        case riskScore = "risk_score"
         case customerID = "customer_i_d"
+        case riskScore = "risk_score"
+        case availableBalance = "available_balance"
+        case memo = "memo"
+        case closedAt = "closed_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case notes = "notes"
+        case productCode = "product_code"
+        case feeAmount = "fee_amount"
+        case exchangeRate = "exchange_rate"
         case settlementDate = "settlement_date"
         case status = "status"
     }
@@ -76,63 +73,248 @@ public struct ScheduledTierBenefit: Codable, Hashable, Sendable, Identifiable, V
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "posted_at", "account_number", "approved_by", "reference", "notes", "closed_at", "is_reconciled", "currency", "exchange_rate", "channel", "risk_score", "customer_i_d", "settlement_date", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "risk_score", "available_balance", "memo", "closed_at", "counterparty_i_b_a_n", "notes", "product_code", "fee_amount", "exchange_rate", "settlement_date", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            accountNumber,
-            (approvedBy ?? ""),
-            reference,
-            notes.joined(separator: "|"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isReconciled ? "Y" : "N"),
-            currency.rawValue,
-            String(exchangeRate),
-            channel,
-            String(riskScore),
             customerID,
+            String(riskScore),
+            MoneyFormatter.format(availableBalance),
+            (memo ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            counterpartyIBAN,
+            notes.joined(separator: "|"),
+            productCode,
+            MoneyFormatter.format(feeAmount),
+            String(exchangeRate),
             String(Int(settlementDate.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledTierBenefit \(id) [\(status.rawValue)] \(accountNumber) · \(reference) · \(channel) · \(customerID)"
+        "ScheduledTierBenefit \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(availableBalance)) · \(counterpartyIBAN) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledTierBenefit {
         ScheduledTierBenefit(
             id: "\(prefix)-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            accountNumber: "\(prefix)-1-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            reference: "\(prefix)-3-\(seed)",
-            notes: ["4", "\(seed)"],
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            isReconciled: seed % 2 == 0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            exchangeRate: Double(seed % 108) / 100.0,
-            channel: "\(prefix)-9-\(seed)",
-            riskScore: Double(seed % 110) / 100.0,
-            customerID: "\(prefix)-11-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            customerID: "\(prefix)-0-\(seed)",
+            riskScore: Double(seed % 101) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            counterpartyIBAN: "\(prefix)-5-\(seed)",
+            notes: ["6", "\(seed)"],
+            productCode: "\(prefix)-7-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 109) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
             status: ScheduledTierBenefitStatus.allCases[seed % ScheduledTierBenefitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledTierBenefit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledTierBenefit {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.memo = Redaction.mask(memo)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> ScheduledTierBenefit {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> ScheduledTierBenefit {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> ScheduledTierBenefit {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ScheduledTierBenefit {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ScheduledTierBenefit {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledTierBenefit {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ScheduledTierBenefit {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> ScheduledTierBenefit {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> ScheduledTierBenefit {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ScheduledTierBenefit {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ScheduledTierBenefit {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledTierBenefitStatus) -> ScheduledTierBenefit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case riskScore
+        case availableBalance
+        case counterpartyIBAN
+        case productCode
+        case feeAmount
+        case exchangeRate
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [ScheduledTierBenefit], by key: SortKey, ascending: Bool = true) -> [ScheduledTierBenefit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledTierBenefit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

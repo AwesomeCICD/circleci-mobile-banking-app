@@ -6,141 +6,269 @@ import IBAN
 import AccountLedger
 
 public enum PartnerKycReviewStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case onHold
-    case archived
     case approved
-    case cancelled
-    case queued
     case rejected
+    case expired
+    case queued
+    case submitted
+    case onHold
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled, .rejected: return true
+        case .rejected, .expired, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: PartnerKycReview.
-public struct PartnerKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PartnerKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var requiresReview: Bool
-    public var externalID: String
-    public var merchantCategoryCode: Int64
-    public var reference: String
-    public var createdAt: Date
+    public var customerID: String
     public var isReconciled: Bool
-    public var limitAmount: Money
-    public var parentID: String?
-    public var counterpartyIBAN: String
-    public var tags: [String]
-    public var amount: Money
+    public var feeAmount: Money
+    public var memo: String?
+    public var closedAt: Date?
     public var notes: [String]
-    public var retryCount: Int64
+    public var isPrimary: Bool
+    public var channel: String
+    public var currency: CurrencyCode
+    public var requiresReview: Bool
     public var status: PartnerKycReviewStatus
 
-    public init(id: String, isPrimary: Bool, requiresReview: Bool, externalID: String, merchantCategoryCode: Int64, reference: String, createdAt: Date, isReconciled: Bool, limitAmount: Money, parentID: String?, counterpartyIBAN: String, tags: [String], amount: Money, notes: [String], retryCount: Int64, status: PartnerKycReviewStatus) {
+    public init(id: String, customerID: String, isReconciled: Bool, feeAmount: Money, memo: String?, closedAt: Date?, notes: [String], isPrimary: Bool, channel: String, currency: CurrencyCode, requiresReview: Bool, status: PartnerKycReviewStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.requiresReview = requiresReview
-        self.externalID = externalID
-        self.merchantCategoryCode = merchantCategoryCode
-        self.reference = reference
-        self.createdAt = createdAt
+        self.customerID = customerID
         self.isReconciled = isReconciled
-        self.limitAmount = limitAmount
-        self.parentID = parentID
-        self.counterpartyIBAN = counterpartyIBAN
-        self.tags = tags
-        self.amount = amount
+        self.feeAmount = feeAmount
+        self.memo = memo
+        self.closedAt = closedAt
         self.notes = notes
-        self.retryCount = retryCount
+        self.isPrimary = isPrimary
+        self.channel = channel
+        self.currency = currency
+        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case requiresReview = "requires_review"
-        case externalID = "external_i_d"
-        case merchantCategoryCode = "merchant_category_code"
-        case reference = "reference"
-        case createdAt = "created_at"
+        case customerID = "customer_i_d"
         case isReconciled = "is_reconciled"
-        case limitAmount = "limit_amount"
-        case parentID = "parent_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case tags = "tags"
-        case amount = "amount"
+        case feeAmount = "fee_amount"
+        case memo = "memo"
+        case closedAt = "closed_at"
         case notes = "notes"
-        case retryCount = "retry_count"
+        case isPrimary = "is_primary"
+        case channel = "channel"
+        case currency = "currency"
+        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "requires_review", "external_i_d", "merchant_category_code", "reference", "created_at", "is_reconciled", "limit_amount", "parent_i_d", "counterparty_i_b_a_n", "tags", "amount", "notes", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "is_reconciled", "fee_amount", "memo", "closed_at", "notes", "is_primary", "channel", "currency", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            (requiresReview ? "Y" : "N"),
-            externalID,
-            String(merchantCategoryCode),
-            reference,
-            String(Int(createdAt.timeIntervalSince1970)),
+            customerID,
             (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(limitAmount),
-            (parentID ?? ""),
-            counterpartyIBAN,
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(amount),
+            MoneyFormatter.format(feeAmount),
+            (memo ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             notes.joined(separator: "|"),
-            String(retryCount),
+            (isPrimary ? "Y" : "N"),
+            channel,
+            currency.rawValue,
+            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PartnerKycReview \(id) [\(status.rawValue)] \(externalID) · \(String(merchantCategoryCode)) · \(reference) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "PartnerKycReview \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(feeAmount)) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "PAR") -> PartnerKycReview {
         PartnerKycReview(
             id: "\(prefix)-\(seed)",
+            customerID: "\(prefix)-0-\(seed)",
+            isReconciled: seed % 3 == 0,
+            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            notes: ["5", "\(seed)"],
             isPrimary: seed % 2 == 0,
-            requiresReview: seed % 3 == 0,
-            externalID: "\(prefix)-2-\(seed)",
-            merchantCategoryCode: Int64(seed &* 14),
-            reference: "\(prefix)-4-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            isReconciled: seed % 2 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            counterpartyIBAN: "\(prefix)-9-\(seed)",
-            tags: ["10", "\(seed)"],
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            notes: ["12", "\(seed)"],
-            retryCount: Int64(seed &* 24),
+            channel: "\(prefix)-7-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            requiresReview: seed % 2 == 0,
             status: PartnerKycReviewStatus.allCases[seed % PartnerKycReviewStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PartnerKycReview) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PartnerKycReview {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PartnerKycReview {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PartnerKycReview {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PartnerKycReview {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PartnerKycReview {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PartnerKycReview {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PartnerKycReview {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PartnerKycReview {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PartnerKycReview {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PartnerKycReview {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PartnerKycReview {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: PartnerKycReviewStatus) -> PartnerKycReview {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case feeAmount
+        case channel
+    }
+
+    public static func sorted(_ records: [PartnerKycReview], by key: SortKey, ascending: Bool = true) -> [PartnerKycReview] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PartnerKycReview]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

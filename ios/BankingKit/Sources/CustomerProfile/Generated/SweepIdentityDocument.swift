@@ -4,136 +4,349 @@ import Foundation
 import BankingCore
 
 public enum SweepIdentityDocumentStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case approved
-    case rejected
+    case draft
+    case settled
+    case submitted
     case inReview
+    case expired
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .rejected: return true
+        case .settled, .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: SweepIdentityDocument.
-public struct SweepIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isReconciled: Bool
-    public var closedAt: Date?
-    public var productCode: String
-    public var tags: [String]
-    public var isPrimary: Bool
-    public var exchangeRate: Double
-    public var feeAmount: Money
-    public var branchCode: String
+    public var requiresReview: Bool
+    public var merchantCategoryCode: Int64
+    public var accountNumber: String
+    public var reference: String
+    public var memo: String?
     public var approvedBy: String?
+    public var externalID: String
+    public var parentID: String?
+    public var isReconciled: Bool
     public var effectiveAt: Date
-    public var currency: CurrencyCode
-    public var settlementDate: Date
-    public var interestRate: Double
     public var createdAt: Date
+    public var tags: [String]
+    public var settlementDate: Date
+    public var limitAmount: Money
     public var status: SweepIdentityDocumentStatus
 
-    public init(id: String, isReconciled: Bool, closedAt: Date?, productCode: String, tags: [String], isPrimary: Bool, exchangeRate: Double, feeAmount: Money, branchCode: String, approvedBy: String?, effectiveAt: Date, currency: CurrencyCode, settlementDate: Date, interestRate: Double, createdAt: Date, status: SweepIdentityDocumentStatus) {
+    public init(id: String, requiresReview: Bool, merchantCategoryCode: Int64, accountNumber: String, reference: String, memo: String?, approvedBy: String?, externalID: String, parentID: String?, isReconciled: Bool, effectiveAt: Date, createdAt: Date, tags: [String], settlementDate: Date, limitAmount: Money, status: SweepIdentityDocumentStatus) {
         self.id = id
-        self.isReconciled = isReconciled
-        self.closedAt = closedAt
-        self.productCode = productCode
-        self.tags = tags
-        self.isPrimary = isPrimary
-        self.exchangeRate = exchangeRate
-        self.feeAmount = feeAmount
-        self.branchCode = branchCode
+        self.requiresReview = requiresReview
+        self.merchantCategoryCode = merchantCategoryCode
+        self.accountNumber = accountNumber
+        self.reference = reference
+        self.memo = memo
         self.approvedBy = approvedBy
+        self.externalID = externalID
+        self.parentID = parentID
+        self.isReconciled = isReconciled
         self.effectiveAt = effectiveAt
-        self.currency = currency
-        self.settlementDate = settlementDate
-        self.interestRate = interestRate
         self.createdAt = createdAt
+        self.tags = tags
+        self.settlementDate = settlementDate
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isReconciled = "is_reconciled"
-        case closedAt = "closed_at"
-        case productCode = "product_code"
-        case tags = "tags"
-        case isPrimary = "is_primary"
-        case exchangeRate = "exchange_rate"
-        case feeAmount = "fee_amount"
-        case branchCode = "branch_code"
+        case requiresReview = "requires_review"
+        case merchantCategoryCode = "merchant_category_code"
+        case accountNumber = "account_number"
+        case reference = "reference"
+        case memo = "memo"
         case approvedBy = "approved_by"
+        case externalID = "external_i_d"
+        case parentID = "parent_i_d"
+        case isReconciled = "is_reconciled"
         case effectiveAt = "effective_at"
-        case currency = "currency"
-        case settlementDate = "settlement_date"
-        case interestRate = "interest_rate"
         case createdAt = "created_at"
+        case tags = "tags"
+        case settlementDate = "settlement_date"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_reconciled", "closed_at", "product_code", "tags", "is_primary", "exchange_rate", "fee_amount", "branch_code", "approved_by", "effective_at", "currency", "settlement_date", "interest_rate", "created_at", "status"]
+    public static let csvHeader: [String] = ["id", "requires_review", "merchant_category_code", "account_number", "reference", "memo", "approved_by", "external_i_d", "parent_i_d", "is_reconciled", "effective_at", "created_at", "tags", "settlement_date", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isReconciled ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            productCode,
-            tags.joined(separator: "|"),
-            (isPrimary ? "Y" : "N"),
-            String(exchangeRate),
-            MoneyFormatter.format(feeAmount),
-            branchCode,
+            (requiresReview ? "Y" : "N"),
+            String(merchantCategoryCode),
+            accountNumber,
+            reference,
+            (memo ?? ""),
             (approvedBy ?? ""),
+            externalID,
+            (parentID ?? ""),
+            (isReconciled ? "Y" : "N"),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            currency.rawValue,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(interestRate),
             String(Int(createdAt.timeIntervalSince1970)),
+            tags.joined(separator: "|"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepIdentityDocument \(id) [\(status.rawValue)] \(productCode) · \(MoneyFormatter.format(feeAmount)) · \(branchCode) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "SweepIdentityDocument \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(accountNumber) · \(reference) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepIdentityDocument {
         SweepIdentityDocument(
             id: "\(prefix)-\(seed)",
-            isReconciled: seed % 2 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            productCode: "\(prefix)-2-\(seed)",
-            tags: ["3", "\(seed)"],
-            isPrimary: seed % 3 == 0,
-            exchangeRate: Double(seed % 105) / 100.0,
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            branchCode: "\(prefix)-7-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            requiresReview: seed % 2 == 0,
+            merchantCategoryCode: Int64(seed &* 12),
+            accountNumber: "\(prefix)-2-\(seed)",
+            reference: "\(prefix)-3-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            externalID: "\(prefix)-6-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            isReconciled: seed % 4 == 0,
             effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            interestRate: Double(seed % 112) / 100.0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            tags: ["11", "\(seed)"],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            limitAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
             status: SweepIdentityDocumentStatus.allCases[seed % SweepIdentityDocumentStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepIdentityDocument) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepIdentityDocument {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        copy.memo = Redaction.mask(memo)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.externalID = Redaction.mask(externalID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> SweepIdentityDocument {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> SweepIdentityDocument {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> SweepIdentityDocument {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> SweepIdentityDocument {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> SweepIdentityDocument {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> SweepIdentityDocument {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> SweepIdentityDocument {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> SweepIdentityDocument {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> SweepIdentityDocument {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> SweepIdentityDocument {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> SweepIdentityDocument {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> SweepIdentityDocument {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> SweepIdentityDocument {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> SweepIdentityDocument {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepIdentityDocumentStatus) -> SweepIdentityDocument {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case accountNumber
+        case reference
+        case externalID
+        case effectiveAt
+        case createdAt
+        case settlementDate
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [SweepIdentityDocument], by key: SortKey, ascending: Bool = true) -> [SweepIdentityDocument] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [SweepIdentityDocument]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

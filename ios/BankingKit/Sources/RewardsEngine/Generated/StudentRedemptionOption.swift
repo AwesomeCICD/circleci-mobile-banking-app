@@ -5,65 +5,77 @@ import BankingCore
 import Payments
 
 public enum StudentRedemptionOptionStatus: String, Codable, CaseIterable, Sendable {
-    case expired
     case reversed
-    case rejected
-    case inReview
+    case expired
+    case cancelled
+    case failed
     case pending
+    case active
+    case onHold
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed, .rejected: return true
+        case .reversed, .expired, .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: StudentRedemptionOption.
-public struct StudentRedemptionOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct StudentRedemptionOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isReconciled: Bool
     public var postedAt: Date?
-    public var feeAmount: Money
+    public var branchCode: String
+    public var memo: String?
+    public var tags: [String]
     public var closedAt: Date?
-    public var settlementDate: Date
-    public var sequence: Int64
-    public var customerID: String
-    public var limitAmount: Money
-    public var isPrimary: Bool
     public var accountNumber: String
+    public var channel: String
+    public var currency: CurrencyCode
+    public var interestRate: Double
+    public var requiresReview: Bool
+    public var settlementDate: Date
+    public var reference: String
     public var availableBalance: Money
+    public var sequence: Int64
     public var status: StudentRedemptionOptionStatus
 
-    public init(id: String, isReconciled: Bool, postedAt: Date?, feeAmount: Money, closedAt: Date?, settlementDate: Date, sequence: Int64, customerID: String, limitAmount: Money, isPrimary: Bool, accountNumber: String, availableBalance: Money, status: StudentRedemptionOptionStatus) {
+    public init(id: String, postedAt: Date?, branchCode: String, memo: String?, tags: [String], closedAt: Date?, accountNumber: String, channel: String, currency: CurrencyCode, interestRate: Double, requiresReview: Bool, settlementDate: Date, reference: String, availableBalance: Money, sequence: Int64, status: StudentRedemptionOptionStatus) {
         self.id = id
-        self.isReconciled = isReconciled
         self.postedAt = postedAt
-        self.feeAmount = feeAmount
+        self.branchCode = branchCode
+        self.memo = memo
+        self.tags = tags
         self.closedAt = closedAt
-        self.settlementDate = settlementDate
-        self.sequence = sequence
-        self.customerID = customerID
-        self.limitAmount = limitAmount
-        self.isPrimary = isPrimary
         self.accountNumber = accountNumber
+        self.channel = channel
+        self.currency = currency
+        self.interestRate = interestRate
+        self.requiresReview = requiresReview
+        self.settlementDate = settlementDate
+        self.reference = reference
         self.availableBalance = availableBalance
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isReconciled = "is_reconciled"
         case postedAt = "posted_at"
-        case feeAmount = "fee_amount"
+        case branchCode = "branch_code"
+        case memo = "memo"
+        case tags = "tags"
         case closedAt = "closed_at"
-        case settlementDate = "settlement_date"
-        case sequence = "sequence"
-        case customerID = "customer_i_d"
-        case limitAmount = "limit_amount"
-        case isPrimary = "is_primary"
         case accountNumber = "account_number"
+        case channel = "channel"
+        case currency = "currency"
+        case interestRate = "interest_rate"
+        case requiresReview = "requires_review"
+        case settlementDate = "settlement_date"
+        case reference = "reference"
         case availableBalance = "available_balance"
+        case sequence = "sequence"
         case status = "status"
     }
 
@@ -71,56 +83,278 @@ public struct StudentRedemptionOption: Codable, Hashable, Sendable, Identifiable
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_reconciled", "posted_at", "fee_amount", "closed_at", "settlement_date", "sequence", "customer_i_d", "limit_amount", "is_primary", "account_number", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "posted_at", "branch_code", "memo", "tags", "closed_at", "account_number", "channel", "currency", "interest_rate", "requires_review", "settlement_date", "reference", "available_balance", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isReconciled ? "Y" : "N"),
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(feeAmount),
+            branchCode,
+            (memo ?? ""),
+            tags.joined(separator: "|"),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(sequence),
-            customerID,
-            MoneyFormatter.format(limitAmount),
-            (isPrimary ? "Y" : "N"),
             accountNumber,
+            channel,
+            currency.rawValue,
+            String(interestRate),
+            (requiresReview ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            reference,
             MoneyFormatter.format(availableBalance),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "StudentRedemptionOption \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(sequence)) · \(customerID)"
+        "StudentRedemptionOption \(id) [\(status.rawValue)] \(branchCode) · \(accountNumber) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "STU") -> StudentRedemptionOption {
         StudentRedemptionOption(
             id: "\(prefix)-\(seed)",
-            isReconciled: seed % 2 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            sequence: Int64(seed &* 16),
-            customerID: "\(prefix)-6-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            isPrimary: seed % 4 == 0,
-            accountNumber: "\(prefix)-9-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            branchCode: "\(prefix)-1-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            tags: ["3", "\(seed)"],
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            accountNumber: "\(prefix)-5-\(seed)",
+            channel: "\(prefix)-6-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            interestRate: Double(seed % 108) / 100.0,
+            requiresReview: seed % 2 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            reference: "\(prefix)-11-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 24),
             status: StudentRedemptionOptionStatus.allCases[seed % StudentRedemptionOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: StudentRedemptionOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> StudentRedemptionOption {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.channel = Redaction.mask(channel)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> StudentRedemptionOption {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> StudentRedemptionOption {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> StudentRedemptionOption {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> StudentRedemptionOption {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> StudentRedemptionOption {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> StudentRedemptionOption {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> StudentRedemptionOption {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> StudentRedemptionOption {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> StudentRedemptionOption {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> StudentRedemptionOption {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> StudentRedemptionOption {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> StudentRedemptionOption {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> StudentRedemptionOption {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> StudentRedemptionOption {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: StudentRedemptionOptionStatus) -> StudentRedemptionOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case branchCode
+        case accountNumber
+        case channel
+        case interestRate
+        case settlementDate
+        case reference
+        case availableBalance
+        case sequence
+    }
+
+    public static func sorted(_ records: [StudentRedemptionOption], by key: SortKey, ascending: Bool = true) -> [StudentRedemptionOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [StudentRedemptionOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

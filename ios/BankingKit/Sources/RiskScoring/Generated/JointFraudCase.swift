@@ -7,136 +7,264 @@ import Limits
 
 public enum JointFraudCaseStatus: String, Codable, CaseIterable, Sendable {
     case reversed
-    case rejected
-    case failed
-    case pending
-    case active
-    case draft
+    case queued
     case onHold
-    case settled
+    case failed
+    case archived
+    case inReview
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .rejected, .failed, .settled: return true
+        case .reversed, .failed, .archived, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: JointFraudCase.
-public struct JointFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var createdAt: Date
-    public var accountNumber: String
-    public var availableBalance: Money
+    public var currency: CurrencyCode
     public var productCode: String
-    public var limitAmount: Money
-    public var amount: Money
-    public var isPrimary: Bool
-    public var parentID: String?
-    public var externalID: String
-    public var effectiveAt: Date
     public var memo: String?
-    public var reference: String
+    public var isReconciled: Bool
+    public var limitAmount: Money
     public var riskScore: Double
+    public var externalID: String
+    public var createdAt: Date
+    public var notes: [String]
     public var status: JointFraudCaseStatus
 
-    public init(id: String, createdAt: Date, accountNumber: String, availableBalance: Money, productCode: String, limitAmount: Money, amount: Money, isPrimary: Bool, parentID: String?, externalID: String, effectiveAt: Date, memo: String?, reference: String, riskScore: Double, status: JointFraudCaseStatus) {
+    public init(id: String, currency: CurrencyCode, productCode: String, memo: String?, isReconciled: Bool, limitAmount: Money, riskScore: Double, externalID: String, createdAt: Date, notes: [String], status: JointFraudCaseStatus) {
         self.id = id
-        self.createdAt = createdAt
-        self.accountNumber = accountNumber
-        self.availableBalance = availableBalance
+        self.currency = currency
         self.productCode = productCode
-        self.limitAmount = limitAmount
-        self.amount = amount
-        self.isPrimary = isPrimary
-        self.parentID = parentID
-        self.externalID = externalID
-        self.effectiveAt = effectiveAt
         self.memo = memo
-        self.reference = reference
+        self.isReconciled = isReconciled
+        self.limitAmount = limitAmount
         self.riskScore = riskScore
+        self.externalID = externalID
+        self.createdAt = createdAt
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case createdAt = "created_at"
-        case accountNumber = "account_number"
-        case availableBalance = "available_balance"
+        case currency = "currency"
         case productCode = "product_code"
-        case limitAmount = "limit_amount"
-        case amount = "amount"
-        case isPrimary = "is_primary"
-        case parentID = "parent_i_d"
-        case externalID = "external_i_d"
-        case effectiveAt = "effective_at"
         case memo = "memo"
-        case reference = "reference"
+        case isReconciled = "is_reconciled"
+        case limitAmount = "limit_amount"
         case riskScore = "risk_score"
+        case externalID = "external_i_d"
+        case createdAt = "created_at"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "created_at", "account_number", "available_balance", "product_code", "limit_amount", "amount", "is_primary", "parent_i_d", "external_i_d", "effective_at", "memo", "reference", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "product_code", "memo", "is_reconciled", "limit_amount", "risk_score", "external_i_d", "created_at", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(createdAt.timeIntervalSince1970)),
-            accountNumber,
-            MoneyFormatter.format(availableBalance),
+            currency.rawValue,
             productCode,
-            MoneyFormatter.format(limitAmount),
-            MoneyFormatter.format(amount),
-            (isPrimary ? "Y" : "N"),
-            (parentID ?? ""),
-            externalID,
-            String(Int(effectiveAt.timeIntervalSince1970)),
             (memo ?? ""),
-            reference,
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(limitAmount),
             String(riskScore),
+            externalID,
+            String(Int(createdAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointFraudCase \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(accountNumber) · \(MoneyFormatter.format(availableBalance)) · \(productCode)"
+        "JointFraudCase \(id) [\(status.rawValue)] \(productCode) · \(MoneyFormatter.format(limitAmount)) · \(externalID) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointFraudCase {
         JointFraudCase(
             id: "\(prefix)-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            accountNumber: "\(prefix)-1-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-3-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            productCode: "\(prefix)-1-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            isReconciled: seed % 2 == 0,
             limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            isPrimary: seed % 2 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            externalID: "\(prefix)-8-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            reference: "\(prefix)-11-\(seed)",
-            riskScore: Double(seed % 112) / 100.0,
+            riskScore: Double(seed % 105) / 100.0,
+            externalID: "\(prefix)-6-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            notes: ["8", "\(seed)"],
             status: JointFraudCaseStatus.allCases[seed % JointFraudCaseStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointFraudCase) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointFraudCase {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.memo = Redaction.mask(memo)
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> JointFraudCase {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> JointFraudCase {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> JointFraudCase {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> JointFraudCase {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> JointFraudCase {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> JointFraudCase {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> JointFraudCase {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> JointFraudCase {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> JointFraudCase {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointFraudCaseStatus) -> JointFraudCase {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case limitAmount
+        case riskScore
+        case externalID
+        case createdAt
+    }
+
+    public static func sorted(_ records: [JointFraudCase], by key: SortKey, ascending: Bool = true) -> [JointFraudCase] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [JointFraudCase]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

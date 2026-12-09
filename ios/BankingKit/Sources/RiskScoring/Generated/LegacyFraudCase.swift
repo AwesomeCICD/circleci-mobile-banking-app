@@ -6,117 +6,324 @@ import Cards
 import Limits
 
 public enum LegacyFraudCaseStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case reversed
+    case expired
+    case approved
+    case onHold
+    case archived
+    case cancelled
     case failed
-    case queued
-    case rejected
+    case reversed
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .failed, .rejected: return true
+        case .expired, .archived, .cancelled, .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: LegacyFraudCase.
-public struct LegacyFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var closedAt: Date?
-    public var customerID: String
-    public var externalID: String
-    public var availableBalance: Money
-    public var parentID: String?
-    public var retryCount: Int64
-    public var notes: [String]
+    public var region: String
     public var amount: Money
     public var currency: CurrencyCode
-    public var effectiveAt: Date
+    public var approvedBy: String?
+    public var branchCode: String
+    public var createdAt: Date
+    public var closedAt: Date?
+    public var channel: String
+    public var parentID: String?
+    public var customerID: String
+    public var interestRate: Double
+    public var externalID: String
     public var status: LegacyFraudCaseStatus
 
-    public init(id: String, closedAt: Date?, customerID: String, externalID: String, availableBalance: Money, parentID: String?, retryCount: Int64, notes: [String], amount: Money, currency: CurrencyCode, effectiveAt: Date, status: LegacyFraudCaseStatus) {
+    public init(id: String, region: String, amount: Money, currency: CurrencyCode, approvedBy: String?, branchCode: String, createdAt: Date, closedAt: Date?, channel: String, parentID: String?, customerID: String, interestRate: Double, externalID: String, status: LegacyFraudCaseStatus) {
         self.id = id
-        self.closedAt = closedAt
-        self.customerID = customerID
-        self.externalID = externalID
-        self.availableBalance = availableBalance
-        self.parentID = parentID
-        self.retryCount = retryCount
-        self.notes = notes
+        self.region = region
         self.amount = amount
         self.currency = currency
-        self.effectiveAt = effectiveAt
+        self.approvedBy = approvedBy
+        self.branchCode = branchCode
+        self.createdAt = createdAt
+        self.closedAt = closedAt
+        self.channel = channel
+        self.parentID = parentID
+        self.customerID = customerID
+        self.interestRate = interestRate
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case closedAt = "closed_at"
-        case customerID = "customer_i_d"
-        case externalID = "external_i_d"
-        case availableBalance = "available_balance"
-        case parentID = "parent_i_d"
-        case retryCount = "retry_count"
-        case notes = "notes"
+        case region = "region"
         case amount = "amount"
         case currency = "currency"
-        case effectiveAt = "effective_at"
+        case approvedBy = "approved_by"
+        case branchCode = "branch_code"
+        case createdAt = "created_at"
+        case closedAt = "closed_at"
+        case channel = "channel"
+        case parentID = "parent_i_d"
+        case customerID = "customer_i_d"
+        case interestRate = "interest_rate"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "customer_i_d", "external_i_d", "available_balance", "parent_i_d", "retry_count", "notes", "amount", "currency", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "region", "amount", "currency", "approved_by", "branch_code", "created_at", "closed_at", "channel", "parent_i_d", "customer_i_d", "interest_rate", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            customerID,
-            externalID,
-            MoneyFormatter.format(availableBalance),
-            (parentID ?? ""),
-            String(retryCount),
-            notes.joined(separator: "|"),
+            region,
             MoneyFormatter.format(amount),
             currency.rawValue,
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            branchCode,
+            String(Int(createdAt.timeIntervalSince1970)),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            channel,
+            (parentID ?? ""),
+            customerID,
+            String(interestRate),
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacyFraudCase \(id) [\(status.rawValue)] \(customerID) · \(externalID) · \(MoneyFormatter.format(availableBalance)) · \(String(retryCount))"
+        "LegacyFraudCase \(id) [\(status.rawValue)] \(region) · \(MoneyFormatter.format(amount)) · \(branchCode) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacyFraudCase {
         LegacyFraudCase(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            customerID: "\(prefix)-1-\(seed)",
-            externalID: "\(prefix)-2-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            retryCount: Int64(seed &* 16),
-            notes: ["6", "\(seed)"],
-            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            region: "\(prefix)-0-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            branchCode: "\(prefix)-4-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            channel: "\(prefix)-7-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            customerID: "\(prefix)-9-\(seed)",
+            interestRate: Double(seed % 110) / 100.0,
+            externalID: "\(prefix)-11-\(seed)",
             status: LegacyFraudCaseStatus.allCases[seed % LegacyFraudCaseStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyFraudCase) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyFraudCase {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> LegacyFraudCase {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> LegacyFraudCase {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> LegacyFraudCase {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> LegacyFraudCase {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> LegacyFraudCase {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> LegacyFraudCase {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> LegacyFraudCase {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> LegacyFraudCase {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> LegacyFraudCase {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> LegacyFraudCase {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> LegacyFraudCase {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> LegacyFraudCase {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyFraudCaseStatus) -> LegacyFraudCase {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case amount
+        case branchCode
+        case createdAt
+        case channel
+        case customerID
+        case interestRate
+        case externalID
+    }
+
+    public static func sorted(_ records: [LegacyFraudCase], by key: SortKey, ascending: Bool = true) -> [LegacyFraudCase] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyFraudCase]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

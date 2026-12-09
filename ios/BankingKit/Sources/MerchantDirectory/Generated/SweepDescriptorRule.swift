@@ -5,130 +5,285 @@ import BankingCore
 import Cards
 
 public enum SweepDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
+    case expired
     case queued
-    case approved
-    case archived
-    case reversed
     case failed
-    case inReview
-    case draft
+    case onHold
+    case pending
+    case approved
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .reversed, .failed: return true
+        case .expired, .failed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: SweepDescriptorRule.
-public struct SweepDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var notes: [String]
     public var memo: String?
-    public var isReconciled: Bool
-    public var requiresReview: Bool
-    public var exchangeRate: Double
-    public var riskScore: Double
-    public var merchantCategoryCode: Int64
-    public var createdAt: Date
+    public var accountNumber: String
+    public var tags: [String]
+    public var feeAmount: Money
+    public var productCode: String
+    public var customerID: String
     public var externalID: String
-    public var closedAt: Date?
-    public var region: String
-    public var branchCode: String
-    public var retryCount: Int64
+    public var counterpartyIBAN: String
+    public var isPrimary: Bool
     public var status: SweepDescriptorRuleStatus
 
-    public init(id: String, memo: String?, isReconciled: Bool, requiresReview: Bool, exchangeRate: Double, riskScore: Double, merchantCategoryCode: Int64, createdAt: Date, externalID: String, closedAt: Date?, region: String, branchCode: String, retryCount: Int64, status: SweepDescriptorRuleStatus) {
+    public init(id: String, notes: [String], memo: String?, accountNumber: String, tags: [String], feeAmount: Money, productCode: String, customerID: String, externalID: String, counterpartyIBAN: String, isPrimary: Bool, status: SweepDescriptorRuleStatus) {
         self.id = id
+        self.notes = notes
         self.memo = memo
-        self.isReconciled = isReconciled
-        self.requiresReview = requiresReview
-        self.exchangeRate = exchangeRate
-        self.riskScore = riskScore
-        self.merchantCategoryCode = merchantCategoryCode
-        self.createdAt = createdAt
+        self.accountNumber = accountNumber
+        self.tags = tags
+        self.feeAmount = feeAmount
+        self.productCode = productCode
+        self.customerID = customerID
         self.externalID = externalID
-        self.closedAt = closedAt
-        self.region = region
-        self.branchCode = branchCode
-        self.retryCount = retryCount
+        self.counterpartyIBAN = counterpartyIBAN
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case notes = "notes"
         case memo = "memo"
-        case isReconciled = "is_reconciled"
-        case requiresReview = "requires_review"
-        case exchangeRate = "exchange_rate"
-        case riskScore = "risk_score"
-        case merchantCategoryCode = "merchant_category_code"
-        case createdAt = "created_at"
+        case accountNumber = "account_number"
+        case tags = "tags"
+        case feeAmount = "fee_amount"
+        case productCode = "product_code"
+        case customerID = "customer_i_d"
         case externalID = "external_i_d"
-        case closedAt = "closed_at"
-        case region = "region"
-        case branchCode = "branch_code"
-        case retryCount = "retry_count"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "memo", "is_reconciled", "requires_review", "exchange_rate", "risk_score", "merchant_category_code", "created_at", "external_i_d", "closed_at", "region", "branch_code", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "memo", "account_number", "tags", "fee_amount", "product_code", "customer_i_d", "external_i_d", "counterparty_i_b_a_n", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            notes.joined(separator: "|"),
             (memo ?? ""),
-            (isReconciled ? "Y" : "N"),
-            (requiresReview ? "Y" : "N"),
-            String(exchangeRate),
-            String(riskScore),
-            String(merchantCategoryCode),
-            String(Int(createdAt.timeIntervalSince1970)),
+            accountNumber,
+            tags.joined(separator: "|"),
+            MoneyFormatter.format(feeAmount),
+            productCode,
+            customerID,
             externalID,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            region,
-            branchCode,
-            String(retryCount),
+            counterpartyIBAN,
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepDescriptorRule \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(externalID) · \(region)"
+        "SweepDescriptorRule \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(feeAmount)) · \(productCode) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepDescriptorRule {
         SweepDescriptorRule(
             id: "\(prefix)-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            isReconciled: seed % 3 == 0,
-            requiresReview: seed % 4 == 0,
-            exchangeRate: Double(seed % 103) / 100.0,
-            riskScore: Double(seed % 104) / 100.0,
-            merchantCategoryCode: Int64(seed &* 16),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            notes: ["0", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            accountNumber: "\(prefix)-2-\(seed)",
+            tags: ["3", "\(seed)"],
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-5-\(seed)",
+            customerID: "\(prefix)-6-\(seed)",
             externalID: "\(prefix)-7-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            region: "\(prefix)-9-\(seed)",
-            branchCode: "\(prefix)-10-\(seed)",
-            retryCount: Int64(seed &* 22),
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
+            isPrimary: seed % 2 == 0,
             status: SweepDescriptorRuleStatus.allCases[seed % SweepDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepDescriptorRule {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> SweepDescriptorRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> SweepDescriptorRule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> SweepDescriptorRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> SweepDescriptorRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> SweepDescriptorRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> SweepDescriptorRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> SweepDescriptorRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> SweepDescriptorRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> SweepDescriptorRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> SweepDescriptorRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepDescriptorRuleStatus) -> SweepDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case feeAmount
+        case productCode
+        case customerID
+        case externalID
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [SweepDescriptorRule], by key: SortKey, ascending: Bool = true) -> [SweepDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [SweepDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

@@ -5,119 +5,362 @@ import BankingCore
 import Payments
 
 public enum CommercialReferralCreditStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
     case active
-    case draft
-    case pending
     case queued
-    case inReview
+    case expired
+    case cancelled
+    case reversed
     case onHold
-    case rejected
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .rejected: return true
+        case .expired, .cancelled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: CommercialReferralCredit.
-public struct CommercialReferralCredit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CommercialReferralCredit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var createdAt: Date
-    public var counterpartyIBAN: String
-    public var effectiveAt: Date
-    public var region: String
-    public var availableBalance: Money
-    public var interestRate: Double
-    public var currency: CurrencyCode
-    public var tags: [String]
+    public var productCode: String
     public var closedAt: Date?
+    public var availableBalance: Money
+    public var notes: [String]
+    public var effectiveAt: Date
+    public var tags: [String]
+    public var requiresReview: Bool
+    public var channel: String
+    public var createdAt: Date
+    public var merchantCategoryCode: Int64
+    public var customerID: String
+    public var externalID: String
     public var amount: Money
+    public var region: String
     public var status: CommercialReferralCreditStatus
 
-    public init(id: String, createdAt: Date, counterpartyIBAN: String, effectiveAt: Date, region: String, availableBalance: Money, interestRate: Double, currency: CurrencyCode, tags: [String], closedAt: Date?, amount: Money, status: CommercialReferralCreditStatus) {
+    public init(id: String, productCode: String, closedAt: Date?, availableBalance: Money, notes: [String], effectiveAt: Date, tags: [String], requiresReview: Bool, channel: String, createdAt: Date, merchantCategoryCode: Int64, customerID: String, externalID: String, amount: Money, region: String, status: CommercialReferralCreditStatus) {
         self.id = id
-        self.createdAt = createdAt
-        self.counterpartyIBAN = counterpartyIBAN
-        self.effectiveAt = effectiveAt
-        self.region = region
-        self.availableBalance = availableBalance
-        self.interestRate = interestRate
-        self.currency = currency
-        self.tags = tags
+        self.productCode = productCode
         self.closedAt = closedAt
+        self.availableBalance = availableBalance
+        self.notes = notes
+        self.effectiveAt = effectiveAt
+        self.tags = tags
+        self.requiresReview = requiresReview
+        self.channel = channel
+        self.createdAt = createdAt
+        self.merchantCategoryCode = merchantCategoryCode
+        self.customerID = customerID
+        self.externalID = externalID
         self.amount = amount
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case createdAt = "created_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case effectiveAt = "effective_at"
-        case region = "region"
-        case availableBalance = "available_balance"
-        case interestRate = "interest_rate"
-        case currency = "currency"
-        case tags = "tags"
+        case productCode = "product_code"
         case closedAt = "closed_at"
+        case availableBalance = "available_balance"
+        case notes = "notes"
+        case effectiveAt = "effective_at"
+        case tags = "tags"
+        case requiresReview = "requires_review"
+        case channel = "channel"
+        case createdAt = "created_at"
+        case merchantCategoryCode = "merchant_category_code"
+        case customerID = "customer_i_d"
+        case externalID = "external_i_d"
         case amount = "amount"
+        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "created_at", "counterparty_i_b_a_n", "effective_at", "region", "available_balance", "interest_rate", "currency", "tags", "closed_at", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "product_code", "closed_at", "available_balance", "notes", "effective_at", "tags", "requires_review", "channel", "created_at", "merchant_category_code", "customer_i_d", "external_i_d", "amount", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(createdAt.timeIntervalSince1970)),
-            counterpartyIBAN,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            region,
-            MoneyFormatter.format(availableBalance),
-            String(interestRate),
-            currency.rawValue,
-            tags.joined(separator: "|"),
+            productCode,
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(availableBalance),
+            notes.joined(separator: "|"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            tags.joined(separator: "|"),
+            (requiresReview ? "Y" : "N"),
+            channel,
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(merchantCategoryCode),
+            customerID,
+            externalID,
             MoneyFormatter.format(amount),
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CommercialReferralCredit \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region)"
+        "CommercialReferralCredit \(id) [\(status.rawValue)] \(productCode) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "COM") -> CommercialReferralCredit {
         CommercialReferralCredit(
             id: "\(prefix)-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            region: "\(prefix)-3-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 105) / 100.0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            tags: ["7", "\(seed)"],
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-0-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            notes: ["3", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            tags: ["5", "\(seed)"],
+            requiresReview: seed % 2 == 0,
+            channel: "\(prefix)-7-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            merchantCategoryCode: Int64(seed &* 20),
+            customerID: "\(prefix)-10-\(seed)",
+            externalID: "\(prefix)-11-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            region: "\(prefix)-13-\(seed)",
             status: CommercialReferralCreditStatus.allCases[seed % CommercialReferralCreditStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CommercialReferralCredit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CommercialReferralCredit {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.tags = Redaction.mask(tags)
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CommercialReferralCredit {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CommercialReferralCredit {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CommercialReferralCredit {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CommercialReferralCredit {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CommercialReferralCredit {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CommercialReferralCredit {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CommercialReferralCredit {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> CommercialReferralCredit {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CommercialReferralCredit {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CommercialReferralCredit {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CommercialReferralCredit {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CommercialReferralCredit {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CommercialReferralCredit {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CommercialReferralCredit {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: CommercialReferralCreditStatus) -> CommercialReferralCredit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case availableBalance
+        case effectiveAt
+        case channel
+        case createdAt
+        case merchantCategoryCode
+        case customerID
+        case externalID
+        case amount
+        case region
+    }
+
+    public static func sorted(_ records: [CommercialReferralCredit], by key: SortKey, ascending: Bool = true) -> [CommercialReferralCredit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CommercialReferralCredit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

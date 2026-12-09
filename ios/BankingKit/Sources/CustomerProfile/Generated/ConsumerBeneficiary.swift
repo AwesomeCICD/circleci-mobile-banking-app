@@ -4,110 +4,266 @@ import Foundation
 import BankingCore
 
 public enum ConsumerBeneficiaryStatus: String, Codable, CaseIterable, Sendable {
-    case archived
     case expired
     case active
-    case reversed
+    case rejected
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .expired, .reversed: return true
+        case .expired, .rejected: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: ConsumerBeneficiary.
-public struct ConsumerBeneficiary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerBeneficiary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var availableBalance: Money
-    public var channel: String
-    public var retryCount: Int64
-    public var memo: String?
+    public var settlementDate: Date
+    public var requiresReview: Bool
+    public var limitAmount: Money
+    public var postedAt: Date?
     public var branchCode: String
-    public var notes: [String]
-    public var currency: CurrencyCode
-    public var effectiveAt: Date
+    public var region: String
+    public var parentID: String?
+    public var reference: String
+    public var riskScore: Double
     public var status: ConsumerBeneficiaryStatus
 
-    public init(id: String, tags: [String], availableBalance: Money, channel: String, retryCount: Int64, memo: String?, branchCode: String, notes: [String], currency: CurrencyCode, effectiveAt: Date, status: ConsumerBeneficiaryStatus) {
+    public init(id: String, settlementDate: Date, requiresReview: Bool, limitAmount: Money, postedAt: Date?, branchCode: String, region: String, parentID: String?, reference: String, riskScore: Double, status: ConsumerBeneficiaryStatus) {
         self.id = id
-        self.tags = tags
-        self.availableBalance = availableBalance
-        self.channel = channel
-        self.retryCount = retryCount
-        self.memo = memo
+        self.settlementDate = settlementDate
+        self.requiresReview = requiresReview
+        self.limitAmount = limitAmount
+        self.postedAt = postedAt
         self.branchCode = branchCode
-        self.notes = notes
-        self.currency = currency
-        self.effectiveAt = effectiveAt
+        self.region = region
+        self.parentID = parentID
+        self.reference = reference
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case availableBalance = "available_balance"
-        case channel = "channel"
-        case retryCount = "retry_count"
-        case memo = "memo"
+        case settlementDate = "settlement_date"
+        case requiresReview = "requires_review"
+        case limitAmount = "limit_amount"
+        case postedAt = "posted_at"
         case branchCode = "branch_code"
-        case notes = "notes"
-        case currency = "currency"
-        case effectiveAt = "effective_at"
+        case region = "region"
+        case parentID = "parent_i_d"
+        case reference = "reference"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "available_balance", "channel", "retry_count", "memo", "branch_code", "notes", "currency", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "requires_review", "limit_amount", "posted_at", "branch_code", "region", "parent_i_d", "reference", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(availableBalance),
-            channel,
-            String(retryCount),
-            (memo ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(limitAmount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             branchCode,
-            notes.joined(separator: "|"),
-            currency.rawValue,
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            region,
+            (parentID ?? ""),
+            reference,
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerBeneficiary \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(channel) · \(String(retryCount)) · \(branchCode)"
+        "ConsumerBeneficiary \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(branchCode) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerBeneficiary {
         ConsumerBeneficiary(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-2-\(seed)",
-            retryCount: Int64(seed &* 14),
-            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            branchCode: "\(prefix)-5-\(seed)",
-            notes: ["6", "\(seed)"],
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            requiresReview: seed % 3 == 0,
+            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            branchCode: "\(prefix)-4-\(seed)",
+            region: "\(prefix)-5-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            reference: "\(prefix)-7-\(seed)",
+            riskScore: Double(seed % 108) / 100.0,
             status: ConsumerBeneficiaryStatus.allCases[seed % ConsumerBeneficiaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerBeneficiary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerBeneficiary {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.region = Redaction.mask(region)
+        copy.parentID = Redaction.mask(parentID)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ConsumerBeneficiary {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ConsumerBeneficiary {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ConsumerBeneficiary {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> ConsumerBeneficiary {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> ConsumerBeneficiary {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> ConsumerBeneficiary {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ConsumerBeneficiary {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> ConsumerBeneficiary {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> ConsumerBeneficiary {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerBeneficiaryStatus) -> ConsumerBeneficiary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case limitAmount
+        case branchCode
+        case region
+        case reference
+        case riskScore
+    }
+
+    public static func sorted(_ records: [ConsumerBeneficiary], by key: SortKey, ascending: Bool = true) -> [ConsumerBeneficiary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerBeneficiary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

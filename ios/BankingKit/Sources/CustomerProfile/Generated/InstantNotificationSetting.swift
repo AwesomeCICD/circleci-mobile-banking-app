@@ -4,140 +4,307 @@ import Foundation
 import BankingCore
 
 public enum InstantNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case cancelled
-    case archived
+    case rejected
+    case approved
+    case pending
+    case reversed
     case inReview
-    case onHold
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .archived: return true
+        case .rejected, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: InstantNotificationSetting.
-public struct InstantNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var isPrimary: Bool
+    public var memo: String?
+    public var postedAt: Date?
+    public var region: String
+    public var exchangeRate: Double
     public var customerID: String
-    public var effectiveAt: Date
-    public var merchantCategoryCode: Int64
-    public var tags: [String]
-    public var retryCount: Int64
     public var closedAt: Date?
+    public var limitAmount: Money
+    public var amount: Money
+    public var accountNumber: String
     public var reference: String
-    public var approvedBy: String?
-    public var parentID: String?
-    public var externalID: String
-    public var channel: String
-    public var isReconciled: Bool
-    public var sequence: Int64
-    public var requiresReview: Bool
     public var status: InstantNotificationSettingStatus
 
-    public init(id: String, customerID: String, effectiveAt: Date, merchantCategoryCode: Int64, tags: [String], retryCount: Int64, closedAt: Date?, reference: String, approvedBy: String?, parentID: String?, externalID: String, channel: String, isReconciled: Bool, sequence: Int64, requiresReview: Bool, status: InstantNotificationSettingStatus) {
+    public init(id: String, isPrimary: Bool, memo: String?, postedAt: Date?, region: String, exchangeRate: Double, customerID: String, closedAt: Date?, limitAmount: Money, amount: Money, accountNumber: String, reference: String, status: InstantNotificationSettingStatus) {
         self.id = id
+        self.isPrimary = isPrimary
+        self.memo = memo
+        self.postedAt = postedAt
+        self.region = region
+        self.exchangeRate = exchangeRate
         self.customerID = customerID
-        self.effectiveAt = effectiveAt
-        self.merchantCategoryCode = merchantCategoryCode
-        self.tags = tags
-        self.retryCount = retryCount
         self.closedAt = closedAt
+        self.limitAmount = limitAmount
+        self.amount = amount
+        self.accountNumber = accountNumber
         self.reference = reference
-        self.approvedBy = approvedBy
-        self.parentID = parentID
-        self.externalID = externalID
-        self.channel = channel
-        self.isReconciled = isReconciled
-        self.sequence = sequence
-        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case isPrimary = "is_primary"
+        case memo = "memo"
+        case postedAt = "posted_at"
+        case region = "region"
+        case exchangeRate = "exchange_rate"
         case customerID = "customer_i_d"
-        case effectiveAt = "effective_at"
-        case merchantCategoryCode = "merchant_category_code"
-        case tags = "tags"
-        case retryCount = "retry_count"
         case closedAt = "closed_at"
+        case limitAmount = "limit_amount"
+        case amount = "amount"
+        case accountNumber = "account_number"
         case reference = "reference"
-        case approvedBy = "approved_by"
-        case parentID = "parent_i_d"
-        case externalID = "external_i_d"
-        case channel = "channel"
-        case isReconciled = "is_reconciled"
-        case sequence = "sequence"
-        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "effective_at", "merchant_category_code", "tags", "retry_count", "closed_at", "reference", "approved_by", "parent_i_d", "external_i_d", "channel", "is_reconciled", "sequence", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "memo", "posted_at", "region", "exchange_rate", "customer_i_d", "closed_at", "limit_amount", "amount", "account_number", "reference", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            (isPrimary ? "Y" : "N"),
+            (memo ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            region,
+            String(exchangeRate),
             customerID,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(merchantCategoryCode),
-            tags.joined(separator: "|"),
-            String(retryCount),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(limitAmount),
+            MoneyFormatter.format(amount),
+            accountNumber,
             reference,
-            (approvedBy ?? ""),
-            (parentID ?? ""),
-            externalID,
-            channel,
-            (isReconciled ? "Y" : "N"),
-            String(sequence),
-            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantNotificationSetting \(id) [\(status.rawValue)] \(customerID) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(String(retryCount))"
+        "InstantNotificationSetting \(id) [\(status.rawValue)] \(region) · \(customerID) · \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantNotificationSetting {
         InstantNotificationSetting(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            merchantCategoryCode: Int64(seed &* 13),
-            tags: ["3", "\(seed)"],
-            retryCount: Int64(seed &* 15),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            reference: "\(prefix)-6-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
-            channel: "\(prefix)-10-\(seed)",
-            isReconciled: seed % 4 == 0,
-            sequence: Int64(seed &* 23),
-            requiresReview: seed % 3 == 0,
+            isPrimary: seed % 2 == 0,
+            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            region: "\(prefix)-3-\(seed)",
+            exchangeRate: Double(seed % 104) / 100.0,
+            customerID: "\(prefix)-5-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-9-\(seed)",
+            reference: "\(prefix)-10-\(seed)",
             status: InstantNotificationSettingStatus.allCases[seed % InstantNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantNotificationSetting {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InstantNotificationSetting {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InstantNotificationSetting {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> InstantNotificationSetting {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> InstantNotificationSetting {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InstantNotificationSetting {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> InstantNotificationSetting {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> InstantNotificationSetting {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> InstantNotificationSetting {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InstantNotificationSetting {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InstantNotificationSetting {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InstantNotificationSetting {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantNotificationSettingStatus) -> InstantNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case exchangeRate
+        case customerID
+        case limitAmount
+        case amount
+        case accountNumber
+        case reference
+    }
+
+    public static func sorted(_ records: [InstantNotificationSetting], by key: SortKey, ascending: Bool = true) -> [InstantNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

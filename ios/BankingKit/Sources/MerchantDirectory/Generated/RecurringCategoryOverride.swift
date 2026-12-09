@@ -5,116 +5,309 @@ import BankingCore
 import Cards
 
 public enum RecurringCategoryOverrideStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case reversed
-    case queued
+    case onHold
+    case failed
+    case rejected
     case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .reversed: return true
+        case .failed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: RecurringCategoryOverride.
-public struct RecurringCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var channel: String
-    public var parentID: String?
-    public var sequence: Int64
-    public var closedAt: Date?
-    public var settlementDate: Date
-    public var productCode: String
-    public var retryCount: Int64
-    public var isPrimary: Bool
     public var amount: Money
+    public var customerID: String
+    public var isReconciled: Bool
+    public var notes: [String]
+    public var tags: [String]
+    public var feeAmount: Money
+    public var externalID: String
+    public var merchantCategoryCode: Int64
+    public var closedAt: Date?
+    public var availableBalance: Money
+    public var accountNumber: String
     public var status: RecurringCategoryOverrideStatus
 
-    public init(id: String, interestRate: Double, channel: String, parentID: String?, sequence: Int64, closedAt: Date?, settlementDate: Date, productCode: String, retryCount: Int64, isPrimary: Bool, amount: Money, status: RecurringCategoryOverrideStatus) {
+    public init(id: String, amount: Money, customerID: String, isReconciled: Bool, notes: [String], tags: [String], feeAmount: Money, externalID: String, merchantCategoryCode: Int64, closedAt: Date?, availableBalance: Money, accountNumber: String, status: RecurringCategoryOverrideStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.channel = channel
-        self.parentID = parentID
-        self.sequence = sequence
-        self.closedAt = closedAt
-        self.settlementDate = settlementDate
-        self.productCode = productCode
-        self.retryCount = retryCount
-        self.isPrimary = isPrimary
         self.amount = amount
+        self.customerID = customerID
+        self.isReconciled = isReconciled
+        self.notes = notes
+        self.tags = tags
+        self.feeAmount = feeAmount
+        self.externalID = externalID
+        self.merchantCategoryCode = merchantCategoryCode
+        self.closedAt = closedAt
+        self.availableBalance = availableBalance
+        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case channel = "channel"
-        case parentID = "parent_i_d"
-        case sequence = "sequence"
-        case closedAt = "closed_at"
-        case settlementDate = "settlement_date"
-        case productCode = "product_code"
-        case retryCount = "retry_count"
-        case isPrimary = "is_primary"
         case amount = "amount"
+        case customerID = "customer_i_d"
+        case isReconciled = "is_reconciled"
+        case notes = "notes"
+        case tags = "tags"
+        case feeAmount = "fee_amount"
+        case externalID = "external_i_d"
+        case merchantCategoryCode = "merchant_category_code"
+        case closedAt = "closed_at"
+        case availableBalance = "available_balance"
+        case accountNumber = "account_number"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "channel", "parent_i_d", "sequence", "closed_at", "settlement_date", "product_code", "retry_count", "is_primary", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "customer_i_d", "is_reconciled", "notes", "tags", "fee_amount", "external_i_d", "merchant_category_code", "closed_at", "available_balance", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            channel,
-            (parentID ?? ""),
-            String(sequence),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(settlementDate.timeIntervalSince1970)),
-            productCode,
-            String(retryCount),
-            (isPrimary ? "Y" : "N"),
             MoneyFormatter.format(amount),
+            customerID,
+            (isReconciled ? "Y" : "N"),
+            notes.joined(separator: "|"),
+            tags.joined(separator: "|"),
+            MoneyFormatter.format(feeAmount),
+            externalID,
+            String(merchantCategoryCode),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(availableBalance),
+            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringCategoryOverride \(id) [\(status.rawValue)] \(channel) · \(String(sequence)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(productCode)"
+        "RecurringCategoryOverride \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(customerID) · \(MoneyFormatter.format(feeAmount)) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringCategoryOverride {
         RecurringCategoryOverride(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            channel: "\(prefix)-1-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            sequence: Int64(seed &* 14),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            productCode: "\(prefix)-6-\(seed)",
-            retryCount: Int64(seed &* 18),
-            isPrimary: seed % 4 == 0,
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-1-\(seed)",
+            isReconciled: seed % 4 == 0,
+            notes: ["3", "\(seed)"],
+            tags: ["4", "\(seed)"],
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-6-\(seed)",
+            merchantCategoryCode: Int64(seed &* 18),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-10-\(seed)",
             status: RecurringCategoryOverrideStatus.allCases[seed % RecurringCategoryOverrideStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringCategoryOverride) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringCategoryOverride {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RecurringCategoryOverride {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RecurringCategoryOverride {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RecurringCategoryOverride {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RecurringCategoryOverride {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RecurringCategoryOverride {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RecurringCategoryOverride {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RecurringCategoryOverride {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RecurringCategoryOverride {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RecurringCategoryOverride {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RecurringCategoryOverride {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RecurringCategoryOverride {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringCategoryOverrideStatus) -> RecurringCategoryOverride {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case customerID
+        case feeAmount
+        case externalID
+        case merchantCategoryCode
+        case availableBalance
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [RecurringCategoryOverride], by key: SortKey, ascending: Bool = true) -> [RecurringCategoryOverride] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringCategoryOverride]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

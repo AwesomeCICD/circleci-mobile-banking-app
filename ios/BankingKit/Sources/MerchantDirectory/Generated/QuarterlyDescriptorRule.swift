@@ -6,147 +6,379 @@ import Cards
 
 public enum QuarterlyDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
     case cancelled
-    case expired
-    case onHold
+    case pending
     case draft
+    case expired
+    case queued
+    case failed
     case approved
-    case settled
-    case archived
-    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .expired, .settled, .archived: return true
+        case .cancelled, .expired, .failed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: QuarterlyDescriptorRule.
-public struct QuarterlyDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var settlementDate: Date
     public var memo: String?
-    public var availableBalance: Money
-    public var productCode: String
-    public var tags: [String]
-    public var closedAt: Date?
-    public var effectiveAt: Date
-    public var currency: CurrencyCode
+    public var sequence: Int64
+    public var notes: [String]
+    public var createdAt: Date
     public var channel: String
-    public var requiresReview: Bool
-    public var parentID: String?
-    public var counterpartyIBAN: String
-    public var exchangeRate: Double
-    public var branchCode: String
+    public var interestRate: Double
+    public var reference: String
+    public var feeAmount: Money
+    public var availableBalance: Money
+    public var retryCount: Int64
+    public var merchantCategoryCode: Int64
+    public var amount: Money
+    public var productCode: String
+    public var isReconciled: Bool
     public var status: QuarterlyDescriptorRuleStatus
 
-    public init(id: String, amount: Money, settlementDate: Date, memo: String?, availableBalance: Money, productCode: String, tags: [String], closedAt: Date?, effectiveAt: Date, currency: CurrencyCode, channel: String, requiresReview: Bool, parentID: String?, counterpartyIBAN: String, exchangeRate: Double, branchCode: String, status: QuarterlyDescriptorRuleStatus) {
+    public init(id: String, memo: String?, sequence: Int64, notes: [String], createdAt: Date, channel: String, interestRate: Double, reference: String, feeAmount: Money, availableBalance: Money, retryCount: Int64, merchantCategoryCode: Int64, amount: Money, productCode: String, isReconciled: Bool, status: QuarterlyDescriptorRuleStatus) {
         self.id = id
-        self.amount = amount
-        self.settlementDate = settlementDate
         self.memo = memo
-        self.availableBalance = availableBalance
-        self.productCode = productCode
-        self.tags = tags
-        self.closedAt = closedAt
-        self.effectiveAt = effectiveAt
-        self.currency = currency
+        self.sequence = sequence
+        self.notes = notes
+        self.createdAt = createdAt
         self.channel = channel
-        self.requiresReview = requiresReview
-        self.parentID = parentID
-        self.counterpartyIBAN = counterpartyIBAN
-        self.exchangeRate = exchangeRate
-        self.branchCode = branchCode
+        self.interestRate = interestRate
+        self.reference = reference
+        self.feeAmount = feeAmount
+        self.availableBalance = availableBalance
+        self.retryCount = retryCount
+        self.merchantCategoryCode = merchantCategoryCode
+        self.amount = amount
+        self.productCode = productCode
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case settlementDate = "settlement_date"
         case memo = "memo"
-        case availableBalance = "available_balance"
-        case productCode = "product_code"
-        case tags = "tags"
-        case closedAt = "closed_at"
-        case effectiveAt = "effective_at"
-        case currency = "currency"
+        case sequence = "sequence"
+        case notes = "notes"
+        case createdAt = "created_at"
         case channel = "channel"
-        case requiresReview = "requires_review"
-        case parentID = "parent_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case exchangeRate = "exchange_rate"
-        case branchCode = "branch_code"
+        case interestRate = "interest_rate"
+        case reference = "reference"
+        case feeAmount = "fee_amount"
+        case availableBalance = "available_balance"
+        case retryCount = "retry_count"
+        case merchantCategoryCode = "merchant_category_code"
+        case amount = "amount"
+        case productCode = "product_code"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "settlement_date", "memo", "available_balance", "product_code", "tags", "closed_at", "effective_at", "currency", "channel", "requires_review", "parent_i_d", "counterparty_i_b_a_n", "exchange_rate", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "sequence", "notes", "created_at", "channel", "interest_rate", "reference", "fee_amount", "available_balance", "retry_count", "merchant_category_code", "amount", "product_code", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            String(Int(settlementDate.timeIntervalSince1970)),
             (memo ?? ""),
-            MoneyFormatter.format(availableBalance),
-            productCode,
-            tags.joined(separator: "|"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            currency.rawValue,
+            String(sequence),
+            notes.joined(separator: "|"),
+            String(Int(createdAt.timeIntervalSince1970)),
             channel,
-            (requiresReview ? "Y" : "N"),
-            (parentID ?? ""),
-            counterpartyIBAN,
-            String(exchangeRate),
-            branchCode,
+            String(interestRate),
+            reference,
+            MoneyFormatter.format(feeAmount),
+            MoneyFormatter.format(availableBalance),
+            String(retryCount),
+            String(merchantCategoryCode),
+            MoneyFormatter.format(amount),
+            productCode,
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "QuarterlyDescriptorRule \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance)) · \(productCode)"
+        "QuarterlyDescriptorRule \(id) [\(status.rawValue)] \(String(sequence)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(channel) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "QUA") -> QuarterlyDescriptorRule {
         QuarterlyDescriptorRule(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-4-\(seed)",
-            tags: ["5", "\(seed)"],
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            channel: "\(prefix)-9-\(seed)",
-            requiresReview: seed % 3 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            counterpartyIBAN: "\(prefix)-12-\(seed)",
-            exchangeRate: Double(seed % 113) / 100.0,
-            branchCode: "\(prefix)-14-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            sequence: Int64(seed &* 12),
+            notes: ["2", "\(seed)"],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            channel: "\(prefix)-4-\(seed)",
+            interestRate: Double(seed % 105) / 100.0,
+            reference: "\(prefix)-6-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 20),
+            merchantCategoryCode: Int64(seed &* 21),
+            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-12-\(seed)",
+            isReconciled: seed % 3 == 0,
             status: QuarterlyDescriptorRuleStatus.allCases[seed % QuarterlyDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        copy.channel = Redaction.mask(channel)
+        copy.reference = Redaction.mask(reference)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyDescriptorRuleStatus) -> QuarterlyDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case createdAt
+        case channel
+        case interestRate
+        case reference
+        case feeAmount
+        case availableBalance
+        case retryCount
+        case merchantCategoryCode
+        case amount
+        case productCode
+    }
+
+    public static func sorted(_ records: [QuarterlyDescriptorRule], by key: SortKey, ascending: Bool = true) -> [QuarterlyDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [QuarterlyDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

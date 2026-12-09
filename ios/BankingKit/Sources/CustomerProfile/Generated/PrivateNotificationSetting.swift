@@ -4,114 +4,265 @@ import Foundation
 import BankingCore
 
 public enum PrivateNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case onHold
-    case inReview
-    case failed
+    case settled
+    case draft
+    case queued
     case archived
-    case active
-    case expired
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .archived, .expired: return true
+        case .settled, .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: PrivateNotificationSetting.
-public struct PrivateNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var riskScore: Double
+    public var productCode: String
+    public var notes: [String]
+    public var externalID: String
     public var parentID: String?
-    public var postedAt: Date?
-    public var closedAt: Date?
-    public var memo: String?
-    public var tags: [String]
-    public var region: String
     public var isPrimary: Bool
-    public var sequence: Int64
-    public var retryCount: Int64
+    public var availableBalance: Money
+    public var tags: [String]
+    public var effectiveAt: Date
     public var status: PrivateNotificationSettingStatus
 
-    public init(id: String, parentID: String?, postedAt: Date?, closedAt: Date?, memo: String?, tags: [String], region: String, isPrimary: Bool, sequence: Int64, retryCount: Int64, status: PrivateNotificationSettingStatus) {
+    public init(id: String, riskScore: Double, productCode: String, notes: [String], externalID: String, parentID: String?, isPrimary: Bool, availableBalance: Money, tags: [String], effectiveAt: Date, status: PrivateNotificationSettingStatus) {
         self.id = id
+        self.riskScore = riskScore
+        self.productCode = productCode
+        self.notes = notes
+        self.externalID = externalID
         self.parentID = parentID
-        self.postedAt = postedAt
-        self.closedAt = closedAt
-        self.memo = memo
-        self.tags = tags
-        self.region = region
         self.isPrimary = isPrimary
-        self.sequence = sequence
-        self.retryCount = retryCount
+        self.availableBalance = availableBalance
+        self.tags = tags
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case riskScore = "risk_score"
+        case productCode = "product_code"
+        case notes = "notes"
+        case externalID = "external_i_d"
         case parentID = "parent_i_d"
-        case postedAt = "posted_at"
-        case closedAt = "closed_at"
-        case memo = "memo"
-        case tags = "tags"
-        case region = "region"
         case isPrimary = "is_primary"
-        case sequence = "sequence"
-        case retryCount = "retry_count"
+        case availableBalance = "available_balance"
+        case tags = "tags"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "posted_at", "closed_at", "memo", "tags", "region", "is_primary", "sequence", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "risk_score", "product_code", "notes", "external_i_d", "parent_i_d", "is_primary", "available_balance", "tags", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(riskScore),
+            productCode,
+            notes.joined(separator: "|"),
+            externalID,
             (parentID ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (memo ?? ""),
-            tags.joined(separator: "|"),
-            region,
             (isPrimary ? "Y" : "N"),
-            String(sequence),
-            String(retryCount),
+            MoneyFormatter.format(availableBalance),
+            tags.joined(separator: "|"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateNotificationSetting \(id) [\(status.rawValue)] \(region) · \(String(sequence)) · \(String(retryCount))"
+        "PrivateNotificationSetting \(id) [\(status.rawValue)] \(productCode) · \(externalID) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateNotificationSetting {
         PrivateNotificationSetting(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            tags: ["4", "\(seed)"],
-            region: "\(prefix)-5-\(seed)",
-            isPrimary: seed % 2 == 0,
-            sequence: Int64(seed &* 18),
-            retryCount: Int64(seed &* 19),
+            riskScore: Double(seed % 100) / 100.0,
+            productCode: "\(prefix)-1-\(seed)",
+            notes: ["2", "\(seed)"],
+            externalID: "\(prefix)-3-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            isPrimary: seed % 4 == 0,
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            tags: ["7", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             status: PrivateNotificationSettingStatus.allCases[seed % PrivateNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateNotificationSetting {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.externalID = Redaction.mask(externalID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PrivateNotificationSetting {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PrivateNotificationSetting {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PrivateNotificationSetting {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PrivateNotificationSetting {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PrivateNotificationSetting {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivateNotificationSetting {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> PrivateNotificationSetting {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> PrivateNotificationSetting {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PrivateNotificationSetting {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateNotificationSettingStatus) -> PrivateNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case productCode
+        case externalID
+        case availableBalance
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [PrivateNotificationSetting], by key: SortKey, ascending: Bool = true) -> [PrivateNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

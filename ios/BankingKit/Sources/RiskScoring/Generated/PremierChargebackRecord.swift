@@ -6,119 +6,337 @@ import Cards
 import Limits
 
 public enum PremierChargebackRecordStatus: String, Codable, CaseIterable, Sendable {
+    case settled
     case rejected
-    case failed
-    case submitted
     case active
+    case cancelled
+    case reversed
     case approved
-    case onHold
-    case pending
-    case queued
+    case archived
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed: return true
+        case .settled, .rejected, .cancelled, .reversed, .archived: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: PremierChargebackRecord.
-public struct PremierChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var memo: String?
-    public var externalID: String
     public var branchCode: String
-    public var amount: Money
-    public var notes: [String]
-    public var createdAt: Date
+    public var riskScore: Double
+    public var availableBalance: Money
+    public var externalID: String
+    public var counterpartyIBAN: String
+    public var accountNumber: String
+    public var retryCount: Int64
+    public var merchantCategoryCode: Int64
+    public var isReconciled: Bool
     public var currency: CurrencyCode
-    public var parentID: String?
-    public var isPrimary: Bool
+    public var channel: String
+    public var reference: String
     public var status: PremierChargebackRecordStatus
 
-    public init(id: String, retryCount: Int64, memo: String?, externalID: String, branchCode: String, amount: Money, notes: [String], createdAt: Date, currency: CurrencyCode, parentID: String?, isPrimary: Bool, status: PremierChargebackRecordStatus) {
+    public init(id: String, branchCode: String, riskScore: Double, availableBalance: Money, externalID: String, counterpartyIBAN: String, accountNumber: String, retryCount: Int64, merchantCategoryCode: Int64, isReconciled: Bool, currency: CurrencyCode, channel: String, reference: String, status: PremierChargebackRecordStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.memo = memo
-        self.externalID = externalID
         self.branchCode = branchCode
-        self.amount = amount
-        self.notes = notes
-        self.createdAt = createdAt
+        self.riskScore = riskScore
+        self.availableBalance = availableBalance
+        self.externalID = externalID
+        self.counterpartyIBAN = counterpartyIBAN
+        self.accountNumber = accountNumber
+        self.retryCount = retryCount
+        self.merchantCategoryCode = merchantCategoryCode
+        self.isReconciled = isReconciled
         self.currency = currency
-        self.parentID = parentID
-        self.isPrimary = isPrimary
+        self.channel = channel
+        self.reference = reference
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case memo = "memo"
-        case externalID = "external_i_d"
         case branchCode = "branch_code"
-        case amount = "amount"
-        case notes = "notes"
-        case createdAt = "created_at"
+        case riskScore = "risk_score"
+        case availableBalance = "available_balance"
+        case externalID = "external_i_d"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case accountNumber = "account_number"
+        case retryCount = "retry_count"
+        case merchantCategoryCode = "merchant_category_code"
+        case isReconciled = "is_reconciled"
         case currency = "currency"
-        case parentID = "parent_i_d"
-        case isPrimary = "is_primary"
+        case channel = "channel"
+        case reference = "reference"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "memo", "external_i_d", "branch_code", "amount", "notes", "created_at", "currency", "parent_i_d", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "branch_code", "risk_score", "available_balance", "external_i_d", "counterparty_i_b_a_n", "account_number", "retry_count", "merchant_category_code", "is_reconciled", "currency", "channel", "reference", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            (memo ?? ""),
-            externalID,
             branchCode,
-            MoneyFormatter.format(amount),
-            notes.joined(separator: "|"),
-            String(Int(createdAt.timeIntervalSince1970)),
+            String(riskScore),
+            MoneyFormatter.format(availableBalance),
+            externalID,
+            counterpartyIBAN,
+            accountNumber,
+            String(retryCount),
+            String(merchantCategoryCode),
+            (isReconciled ? "Y" : "N"),
             currency.rawValue,
-            (parentID ?? ""),
-            (isPrimary ? "Y" : "N"),
+            channel,
+            reference,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierChargebackRecord \(id) [\(status.rawValue)] \(String(retryCount)) · \(externalID) · \(branchCode) · \(MoneyFormatter.format(amount))"
+        "PremierChargebackRecord \(id) [\(status.rawValue)] \(branchCode) · \(MoneyFormatter.format(availableBalance)) · \(externalID) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierChargebackRecord {
         PremierChargebackRecord(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            externalID: "\(prefix)-2-\(seed)",
-            branchCode: "\(prefix)-3-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            notes: ["5", "\(seed)"],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            branchCode: "\(prefix)-0-\(seed)",
+            riskScore: Double(seed % 101) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-3-\(seed)",
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
+            accountNumber: "\(prefix)-5-\(seed)",
+            retryCount: Int64(seed &* 17),
+            merchantCategoryCode: Int64(seed &* 18),
+            isReconciled: seed % 4 == 0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            isPrimary: seed % 2 == 0,
+            channel: "\(prefix)-10-\(seed)",
+            reference: "\(prefix)-11-\(seed)",
             status: PremierChargebackRecordStatus.allCases[seed % PremierChargebackRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierChargebackRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierChargebackRecord {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.channel = Redaction.mask(channel)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> PremierChargebackRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PremierChargebackRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> PremierChargebackRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PremierChargebackRecord {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PremierChargebackRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PremierChargebackRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PremierChargebackRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PremierChargebackRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PremierChargebackRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PremierChargebackRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PremierChargebackRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> PremierChargebackRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierChargebackRecordStatus) -> PremierChargebackRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case branchCode
+        case riskScore
+        case availableBalance
+        case externalID
+        case counterpartyIBAN
+        case accountNumber
+        case retryCount
+        case merchantCategoryCode
+        case channel
+        case reference
+    }
+
+    public static func sorted(_ records: [PremierChargebackRecord], by key: SortKey, ascending: Bool = true) -> [PremierChargebackRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PremierChargebackRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

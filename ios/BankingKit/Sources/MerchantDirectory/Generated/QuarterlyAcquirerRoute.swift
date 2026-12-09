@@ -5,116 +5,310 @@ import BankingCore
 import Cards
 
 public enum QuarterlyAcquirerRouteStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case approved
+    case rejected
+    case archived
     case settled
-    case reversed
-    case expired
-    case failed
-    case inReview
-    case cancelled
+    case pending
+    case draft
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed, .expired, .failed, .cancelled: return true
+        case .rejected, .archived, .settled: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: QuarterlyAcquirerRoute.
-public struct QuarterlyAcquirerRoute: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyAcquirerRoute: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var accountNumber: String
-    public var parentID: String?
-    public var postedAt: Date?
-    public var approvedBy: String?
+    public var interestRate: Double
+    public var createdAt: Date
+    public var counterpartyIBAN: String
+    public var branchCode: String
+    public var isReconciled: Bool
     public var limitAmount: Money
-    public var tags: [String]
-    public var retryCount: Int64
-    public var sequence: Int64
+    public var externalID: String
+    public var notes: [String]
+    public var region: String
+    public var feeAmount: Money
+    public var approvedBy: String?
     public var status: QuarterlyAcquirerRouteStatus
 
-    public init(id: String, externalID: String, accountNumber: String, parentID: String?, postedAt: Date?, approvedBy: String?, limitAmount: Money, tags: [String], retryCount: Int64, sequence: Int64, status: QuarterlyAcquirerRouteStatus) {
+    public init(id: String, interestRate: Double, createdAt: Date, counterpartyIBAN: String, branchCode: String, isReconciled: Bool, limitAmount: Money, externalID: String, notes: [String], region: String, feeAmount: Money, approvedBy: String?, status: QuarterlyAcquirerRouteStatus) {
         self.id = id
-        self.externalID = externalID
-        self.accountNumber = accountNumber
-        self.parentID = parentID
-        self.postedAt = postedAt
-        self.approvedBy = approvedBy
+        self.interestRate = interestRate
+        self.createdAt = createdAt
+        self.counterpartyIBAN = counterpartyIBAN
+        self.branchCode = branchCode
+        self.isReconciled = isReconciled
         self.limitAmount = limitAmount
-        self.tags = tags
-        self.retryCount = retryCount
-        self.sequence = sequence
+        self.externalID = externalID
+        self.notes = notes
+        self.region = region
+        self.feeAmount = feeAmount
+        self.approvedBy = approvedBy
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case accountNumber = "account_number"
-        case parentID = "parent_i_d"
-        case postedAt = "posted_at"
-        case approvedBy = "approved_by"
+        case interestRate = "interest_rate"
+        case createdAt = "created_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case branchCode = "branch_code"
+        case isReconciled = "is_reconciled"
         case limitAmount = "limit_amount"
-        case tags = "tags"
-        case retryCount = "retry_count"
-        case sequence = "sequence"
+        case externalID = "external_i_d"
+        case notes = "notes"
+        case region = "region"
+        case feeAmount = "fee_amount"
+        case approvedBy = "approved_by"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "account_number", "parent_i_d", "posted_at", "approved_by", "limit_amount", "tags", "retry_count", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "created_at", "counterparty_i_b_a_n", "branch_code", "is_reconciled", "limit_amount", "external_i_d", "notes", "region", "fee_amount", "approved_by", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            accountNumber,
-            (parentID ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (approvedBy ?? ""),
+            String(interestRate),
+            String(Int(createdAt.timeIntervalSince1970)),
+            counterpartyIBAN,
+            branchCode,
+            (isReconciled ? "Y" : "N"),
             MoneyFormatter.format(limitAmount),
-            tags.joined(separator: "|"),
-            String(retryCount),
-            String(sequence),
+            externalID,
+            notes.joined(separator: "|"),
+            region,
+            MoneyFormatter.format(feeAmount),
+            (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "QuarterlyAcquirerRoute \(id) [\(status.rawValue)] \(externalID) · \(accountNumber) · \(MoneyFormatter.format(limitAmount)) · \(String(retryCount))"
+        "QuarterlyAcquirerRoute \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(branchCode) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "QUA") -> QuarterlyAcquirerRoute {
         QuarterlyAcquirerRoute(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            accountNumber: "\(prefix)-1-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            interestRate: Double(seed % 100) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            branchCode: "\(prefix)-3-\(seed)",
+            isReconciled: seed % 3 == 0,
             limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            tags: ["6", "\(seed)"],
-            retryCount: Int64(seed &* 18),
-            sequence: Int64(seed &* 19),
+            externalID: "\(prefix)-6-\(seed)",
+            notes: ["7", "\(seed)"],
+            region: "\(prefix)-8-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-10-\(seed)",
             status: QuarterlyAcquirerRouteStatus.allCases[seed % QuarterlyAcquirerRouteStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyAcquirerRoute) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        copy.region = Redaction.mask(region)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyAcquirerRouteStatus) -> QuarterlyAcquirerRoute {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case createdAt
+        case counterpartyIBAN
+        case branchCode
+        case limitAmount
+        case externalID
+        case region
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [QuarterlyAcquirerRoute], by key: SortKey, ascending: Bool = true) -> [QuarterlyAcquirerRoute] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [QuarterlyAcquirerRoute]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

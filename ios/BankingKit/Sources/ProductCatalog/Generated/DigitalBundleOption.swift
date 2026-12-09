@@ -5,58 +5,61 @@ import BankingCore
 import Fees
 
 public enum DigitalBundleOptionStatus: String, Codable, CaseIterable, Sendable {
+    case archived
+    case submitted
+    case cancelled
+    case active
+    case inReview
     case reversed
-    case queued
-    case rejected
-    case draft
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .rejected: return true
+        case .archived, .cancelled, .reversed, .settled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: DigitalBundleOption.
-public struct DigitalBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var merchantCategoryCode: Int64
-    public var feeAmount: Money
-    public var sequence: Int64
-    public var closedAt: Date?
-    public var availableBalance: Money
+    public var requiresReview: Bool
+    public var notes: [String]
     public var exchangeRate: Double
-    public var parentID: String?
     public var currency: CurrencyCode
-    public var isReconciled: Bool
+    public var parentID: String?
+    public var customerID: String
+    public var productCode: String
+    public var riskScore: Double
     public var status: DigitalBundleOptionStatus
 
-    public init(id: String, merchantCategoryCode: Int64, feeAmount: Money, sequence: Int64, closedAt: Date?, availableBalance: Money, exchangeRate: Double, parentID: String?, currency: CurrencyCode, isReconciled: Bool, status: DigitalBundleOptionStatus) {
+    public init(id: String, merchantCategoryCode: Int64, requiresReview: Bool, notes: [String], exchangeRate: Double, currency: CurrencyCode, parentID: String?, customerID: String, productCode: String, riskScore: Double, status: DigitalBundleOptionStatus) {
         self.id = id
         self.merchantCategoryCode = merchantCategoryCode
-        self.feeAmount = feeAmount
-        self.sequence = sequence
-        self.closedAt = closedAt
-        self.availableBalance = availableBalance
+        self.requiresReview = requiresReview
+        self.notes = notes
         self.exchangeRate = exchangeRate
-        self.parentID = parentID
         self.currency = currency
-        self.isReconciled = isReconciled
+        self.parentID = parentID
+        self.customerID = customerID
+        self.productCode = productCode
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
         case merchantCategoryCode = "merchant_category_code"
-        case feeAmount = "fee_amount"
-        case sequence = "sequence"
-        case closedAt = "closed_at"
-        case availableBalance = "available_balance"
+        case requiresReview = "requires_review"
+        case notes = "notes"
         case exchangeRate = "exchange_rate"
-        case parentID = "parent_i_d"
         case currency = "currency"
-        case isReconciled = "is_reconciled"
+        case parentID = "parent_i_d"
+        case customerID = "customer_i_d"
+        case productCode = "product_code"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
@@ -64,51 +67,208 @@ public struct DigitalBundleOption: Codable, Hashable, Sendable, Identifiable, Va
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "fee_amount", "sequence", "closed_at", "available_balance", "exchange_rate", "parent_i_d", "currency", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "merchant_category_code", "requires_review", "notes", "exchange_rate", "currency", "parent_i_d", "customer_i_d", "product_code", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
             String(merchantCategoryCode),
-            MoneyFormatter.format(feeAmount),
-            String(sequence),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(availableBalance),
+            (requiresReview ? "Y" : "N"),
+            notes.joined(separator: "|"),
             String(exchangeRate),
-            (parentID ?? ""),
             currency.rawValue,
-            (isReconciled ? "Y" : "N"),
+            (parentID ?? ""),
+            customerID,
+            productCode,
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalBundleOption \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(MoneyFormatter.format(feeAmount)) · \(String(sequence)) · \(MoneyFormatter.format(availableBalance))"
+        "DigitalBundleOption \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(customerID) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalBundleOption {
         DigitalBundleOption(
             id: "\(prefix)-\(seed)",
             merchantCategoryCode: Int64(seed &* 11),
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 13),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 105) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            requiresReview: seed % 3 == 0,
+            notes: ["2", "\(seed)"],
+            exchangeRate: Double(seed % 103) / 100.0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            isReconciled: seed % 4 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            customerID: "\(prefix)-6-\(seed)",
+            productCode: "\(prefix)-7-\(seed)",
+            riskScore: Double(seed % 108) / 100.0,
             status: DigitalBundleOptionStatus.allCases[seed % DigitalBundleOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalBundleOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalBundleOption {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DigitalBundleOption {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DigitalBundleOption {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DigitalBundleOption {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DigitalBundleOption {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DigitalBundleOption {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DigitalBundleOption {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DigitalBundleOption {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DigitalBundleOption {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DigitalBundleOption {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalBundleOptionStatus) -> DigitalBundleOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case exchangeRate
+        case customerID
+        case productCode
+        case riskScore
+    }
+
+    public static func sorted(_ records: [DigitalBundleOption], by key: SortKey, ascending: Bool = true) -> [DigitalBundleOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalBundleOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

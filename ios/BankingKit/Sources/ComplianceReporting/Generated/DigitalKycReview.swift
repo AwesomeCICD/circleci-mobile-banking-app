@@ -6,111 +6,299 @@ import IBAN
 import AccountLedger
 
 public enum DigitalKycReviewStatus: String, Codable, CaseIterable, Sendable {
-    case active
+    case expired
     case failed
-    case archived
-    case draft
     case reversed
+    case rejected
+    case pending
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .archived, .reversed: return true
+        case .expired, .failed, .reversed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: DigitalKycReview.
-public struct DigitalKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var merchantCategoryCode: Int64
+    public var counterpartyIBAN: String
+    public var requiresReview: Bool
     public var interestRate: Double
-    public var isPrimary: Bool
-    public var effectiveAt: Date
-    public var memo: String?
-    public var postedAt: Date?
-    public var region: String
-    public var branchCode: String
-    public var reference: String
+    public var channel: String
+    public var availableBalance: Money
+    public var parentID: String?
     public var externalID: String
+    public var productCode: String
+    public var exchangeRate: Double
     public var status: DigitalKycReviewStatus
 
-    public init(id: String, interestRate: Double, isPrimary: Bool, effectiveAt: Date, memo: String?, postedAt: Date?, region: String, branchCode: String, reference: String, externalID: String, status: DigitalKycReviewStatus) {
+    public init(id: String, merchantCategoryCode: Int64, counterpartyIBAN: String, requiresReview: Bool, interestRate: Double, channel: String, availableBalance: Money, parentID: String?, externalID: String, productCode: String, exchangeRate: Double, status: DigitalKycReviewStatus) {
         self.id = id
+        self.merchantCategoryCode = merchantCategoryCode
+        self.counterpartyIBAN = counterpartyIBAN
+        self.requiresReview = requiresReview
         self.interestRate = interestRate
-        self.isPrimary = isPrimary
-        self.effectiveAt = effectiveAt
-        self.memo = memo
-        self.postedAt = postedAt
-        self.region = region
-        self.branchCode = branchCode
-        self.reference = reference
+        self.channel = channel
+        self.availableBalance = availableBalance
+        self.parentID = parentID
         self.externalID = externalID
+        self.productCode = productCode
+        self.exchangeRate = exchangeRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case merchantCategoryCode = "merchant_category_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case requiresReview = "requires_review"
         case interestRate = "interest_rate"
-        case isPrimary = "is_primary"
-        case effectiveAt = "effective_at"
-        case memo = "memo"
-        case postedAt = "posted_at"
-        case region = "region"
-        case branchCode = "branch_code"
-        case reference = "reference"
+        case channel = "channel"
+        case availableBalance = "available_balance"
+        case parentID = "parent_i_d"
         case externalID = "external_i_d"
+        case productCode = "product_code"
+        case exchangeRate = "exchange_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "is_primary", "effective_at", "memo", "posted_at", "region", "branch_code", "reference", "external_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "merchant_category_code", "counterparty_i_b_a_n", "requires_review", "interest_rate", "channel", "available_balance", "parent_i_d", "external_i_d", "product_code", "exchange_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(merchantCategoryCode),
+            counterpartyIBAN,
+            (requiresReview ? "Y" : "N"),
             String(interestRate),
-            (isPrimary ? "Y" : "N"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (memo ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            region,
-            branchCode,
-            reference,
+            channel,
+            MoneyFormatter.format(availableBalance),
+            (parentID ?? ""),
             externalID,
+            productCode,
+            String(exchangeRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalKycReview \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region) · \(branchCode) · \(reference)"
+        "DigitalKycReview \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(counterpartyIBAN) · \(channel) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalKycReview {
         DigitalKycReview(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            isPrimary: seed % 3 == 0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            region: "\(prefix)-5-\(seed)",
-            branchCode: "\(prefix)-6-\(seed)",
-            reference: "\(prefix)-7-\(seed)",
-            externalID: "\(prefix)-8-\(seed)",
+            merchantCategoryCode: Int64(seed &* 11),
+            counterpartyIBAN: "\(prefix)-1-\(seed)",
+            requiresReview: seed % 4 == 0,
+            interestRate: Double(seed % 103) / 100.0,
+            channel: "\(prefix)-4-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            externalID: "\(prefix)-7-\(seed)",
+            productCode: "\(prefix)-8-\(seed)",
+            exchangeRate: Double(seed % 109) / 100.0,
             status: DigitalKycReviewStatus.allCases[seed % DigitalKycReviewStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalKycReview) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalKycReview {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DigitalKycReview {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DigitalKycReview {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DigitalKycReview {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DigitalKycReview {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DigitalKycReview {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DigitalKycReview {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DigitalKycReview {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DigitalKycReview {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DigitalKycReview {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DigitalKycReview {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalKycReviewStatus) -> DigitalKycReview {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case counterpartyIBAN
+        case interestRate
+        case channel
+        case availableBalance
+        case externalID
+        case productCode
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [DigitalKycReview], by key: SortKey, ascending: Bool = true) -> [DigitalKycReview] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalKycReview]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

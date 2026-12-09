@@ -5,113 +5,290 @@ import BankingCore
 import Payments
 
 public enum BusinessRedemptionOptionStatus: String, Codable, CaseIterable, Sendable {
+    case rejected
     case expired
     case pending
-    case cancelled
-    case archived
-    case onHold
     case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .cancelled, .archived: return true
+        case .rejected, .expired: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: BusinessRedemptionOption.
-public struct BusinessRedemptionOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BusinessRedemptionOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var createdAt: Date
-    public var exchangeRate: Double
+    public var parentID: String?
+    public var isPrimary: Bool
+    public var counterpartyIBAN: String
+    public var requiresReview: Bool
+    public var currency: CurrencyCode
+    public var merchantCategoryCode: Int64
+    public var notes: [String]
+    public var isReconciled: Bool
     public var feeAmount: Money
-    public var interestRate: Double
-    public var customerID: String
     public var region: String
-    public var availableBalance: Money
-    public var reference: String
-    public var postedAt: Date?
+    public var effectiveAt: Date
     public var status: BusinessRedemptionOptionStatus
 
-    public init(id: String, createdAt: Date, exchangeRate: Double, feeAmount: Money, interestRate: Double, customerID: String, region: String, availableBalance: Money, reference: String, postedAt: Date?, status: BusinessRedemptionOptionStatus) {
+    public init(id: String, parentID: String?, isPrimary: Bool, counterpartyIBAN: String, requiresReview: Bool, currency: CurrencyCode, merchantCategoryCode: Int64, notes: [String], isReconciled: Bool, feeAmount: Money, region: String, effectiveAt: Date, status: BusinessRedemptionOptionStatus) {
         self.id = id
-        self.createdAt = createdAt
-        self.exchangeRate = exchangeRate
+        self.parentID = parentID
+        self.isPrimary = isPrimary
+        self.counterpartyIBAN = counterpartyIBAN
+        self.requiresReview = requiresReview
+        self.currency = currency
+        self.merchantCategoryCode = merchantCategoryCode
+        self.notes = notes
+        self.isReconciled = isReconciled
         self.feeAmount = feeAmount
-        self.interestRate = interestRate
-        self.customerID = customerID
         self.region = region
-        self.availableBalance = availableBalance
-        self.reference = reference
-        self.postedAt = postedAt
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case createdAt = "created_at"
-        case exchangeRate = "exchange_rate"
+        case parentID = "parent_i_d"
+        case isPrimary = "is_primary"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case requiresReview = "requires_review"
+        case currency = "currency"
+        case merchantCategoryCode = "merchant_category_code"
+        case notes = "notes"
+        case isReconciled = "is_reconciled"
         case feeAmount = "fee_amount"
-        case interestRate = "interest_rate"
-        case customerID = "customer_i_d"
         case region = "region"
-        case availableBalance = "available_balance"
-        case reference = "reference"
-        case postedAt = "posted_at"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "created_at", "exchange_rate", "fee_amount", "interest_rate", "customer_i_d", "region", "available_balance", "reference", "posted_at", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "is_primary", "counterparty_i_b_a_n", "requires_review", "currency", "merchant_category_code", "notes", "is_reconciled", "fee_amount", "region", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(exchangeRate),
+            (parentID ?? ""),
+            (isPrimary ? "Y" : "N"),
+            counterpartyIBAN,
+            (requiresReview ? "Y" : "N"),
+            currency.rawValue,
+            String(merchantCategoryCode),
+            notes.joined(separator: "|"),
+            (isReconciled ? "Y" : "N"),
             MoneyFormatter.format(feeAmount),
-            String(interestRate),
-            customerID,
             region,
-            MoneyFormatter.format(availableBalance),
-            reference,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BusinessRedemptionOption \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(customerID) · \(region)"
+        "BusinessRedemptionOption \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(feeAmount)) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "BUS") -> BusinessRedemptionOption {
         BusinessRedemptionOption(
             id: "\(prefix)-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            exchangeRate: Double(seed % 101) / 100.0,
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 103) / 100.0,
-            customerID: "\(prefix)-4-\(seed)",
-            region: "\(prefix)-5-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-7-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            isPrimary: seed % 3 == 0,
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            requiresReview: seed % 2 == 0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            merchantCategoryCode: Int64(seed &* 16),
+            notes: ["6", "\(seed)"],
+            isReconciled: seed % 3 == 0,
+            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            region: "\(prefix)-9-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
             status: BusinessRedemptionOptionStatus.allCases[seed % BusinessRedemptionOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BusinessRedemptionOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BusinessRedemptionOption {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.notes = Redaction.mask(notes)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BusinessRedemptionOption {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BusinessRedemptionOption {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BusinessRedemptionOption {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BusinessRedemptionOption {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> BusinessRedemptionOption {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BusinessRedemptionOption {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BusinessRedemptionOption {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> BusinessRedemptionOption {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BusinessRedemptionOption {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BusinessRedemptionOption {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BusinessRedemptionOption {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: BusinessRedemptionOptionStatus) -> BusinessRedemptionOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case merchantCategoryCode
+        case feeAmount
+        case region
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [BusinessRedemptionOption], by key: SortKey, ascending: Bool = true) -> [BusinessRedemptionOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BusinessRedemptionOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

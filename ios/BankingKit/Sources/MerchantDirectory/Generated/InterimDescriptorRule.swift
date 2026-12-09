@@ -5,111 +5,263 @@ import BankingCore
 import Cards
 
 public enum InterimDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case cancelled
-    case onHold
+    case rejected
     case settled
+    case onHold
+    case cancelled
+    case inReview
     case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .cancelled, .settled, .failed: return true
+        case .rejected, .settled, .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: InterimDescriptorRule.
-public struct InterimDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InterimDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var requiresReview: Bool
-    public var retryCount: Int64
-    public var channel: String
-    public var branchCode: String
-    public var memo: String?
-    public var interestRate: Double
-    public var availableBalance: Money
-    public var closedAt: Date?
-    public var settlementDate: Date
+    public var externalID: String
+    public var createdAt: Date
+    public var region: String
+    public var productCode: String
+    public var amount: Money
+    public var isPrimary: Bool
+    public var postedAt: Date?
+    public var effectiveAt: Date
+    public var notes: [String]
     public var status: InterimDescriptorRuleStatus
 
-    public init(id: String, requiresReview: Bool, retryCount: Int64, channel: String, branchCode: String, memo: String?, interestRate: Double, availableBalance: Money, closedAt: Date?, settlementDate: Date, status: InterimDescriptorRuleStatus) {
+    public init(id: String, externalID: String, createdAt: Date, region: String, productCode: String, amount: Money, isPrimary: Bool, postedAt: Date?, effectiveAt: Date, notes: [String], status: InterimDescriptorRuleStatus) {
         self.id = id
-        self.requiresReview = requiresReview
-        self.retryCount = retryCount
-        self.channel = channel
-        self.branchCode = branchCode
-        self.memo = memo
-        self.interestRate = interestRate
-        self.availableBalance = availableBalance
-        self.closedAt = closedAt
-        self.settlementDate = settlementDate
+        self.externalID = externalID
+        self.createdAt = createdAt
+        self.region = region
+        self.productCode = productCode
+        self.amount = amount
+        self.isPrimary = isPrimary
+        self.postedAt = postedAt
+        self.effectiveAt = effectiveAt
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case requiresReview = "requires_review"
-        case retryCount = "retry_count"
-        case channel = "channel"
-        case branchCode = "branch_code"
-        case memo = "memo"
-        case interestRate = "interest_rate"
-        case availableBalance = "available_balance"
-        case closedAt = "closed_at"
-        case settlementDate = "settlement_date"
+        case externalID = "external_i_d"
+        case createdAt = "created_at"
+        case region = "region"
+        case productCode = "product_code"
+        case amount = "amount"
+        case isPrimary = "is_primary"
+        case postedAt = "posted_at"
+        case effectiveAt = "effective_at"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "requires_review", "retry_count", "channel", "branch_code", "memo", "interest_rate", "available_balance", "closed_at", "settlement_date", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "created_at", "region", "product_code", "amount", "is_primary", "posted_at", "effective_at", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (requiresReview ? "Y" : "N"),
-            String(retryCount),
-            channel,
-            branchCode,
-            (memo ?? ""),
-            String(interestRate),
-            MoneyFormatter.format(availableBalance),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(settlementDate.timeIntervalSince1970)),
+            externalID,
+            String(Int(createdAt.timeIntervalSince1970)),
+            region,
+            productCode,
+            MoneyFormatter.format(amount),
+            (isPrimary ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InterimDescriptorRule \(id) [\(status.rawValue)] \(String(retryCount)) · \(channel) · \(branchCode) · \(MoneyFormatter.format(availableBalance))"
+        "InterimDescriptorRule \(id) [\(status.rawValue)] \(externalID) · \(String(Int(createdAt.timeIntervalSince1970))) · \(region) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "INT") -> InterimDescriptorRule {
         InterimDescriptorRule(
             id: "\(prefix)-\(seed)",
-            requiresReview: seed % 2 == 0,
-            retryCount: Int64(seed &* 12),
-            channel: "\(prefix)-2-\(seed)",
-            branchCode: "\(prefix)-3-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            interestRate: Double(seed % 105) / 100.0,
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            externalID: "\(prefix)-0-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            region: "\(prefix)-2-\(seed)",
+            productCode: "\(prefix)-3-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            isPrimary: seed % 4 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            notes: ["8", "\(seed)"],
             status: InterimDescriptorRuleStatus.allCases[seed % InterimDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InterimDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InterimDescriptorRule {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.region = Redaction.mask(region)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InterimDescriptorRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InterimDescriptorRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> InterimDescriptorRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> InterimDescriptorRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InterimDescriptorRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InterimDescriptorRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> InterimDescriptorRule {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InterimDescriptorRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> InterimDescriptorRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: InterimDescriptorRuleStatus) -> InterimDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case createdAt
+        case region
+        case productCode
+        case amount
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [InterimDescriptorRule], by key: SortKey, ascending: Bool = true) -> [InterimDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InterimDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

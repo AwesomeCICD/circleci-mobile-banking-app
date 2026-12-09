@@ -6,131 +6,351 @@ import Cards
 import Limits
 
 public enum DomesticScoreBandStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case settled
-    case queued
-    case pending
-    case expired
-    case submitted
+    case reversed
+    case rejected
     case failed
-    case inReview
+    case pending
+    case active
+    case draft
+    case onHold
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .expired, .failed: return true
+        case .reversed, .rejected, .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: DomesticScoreBand.
-public struct DomesticScoreBand: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticScoreBand: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var riskScore: Double
-    public var interestRate: Double
-    public var approvedBy: String?
-    public var sequence: Int64
-    public var feeAmount: Money
-    public var currency: CurrencyCode
-    public var effectiveAt: Date
     public var createdAt: Date
+    public var accountNumber: String
     public var availableBalance: Money
-    public var notes: [String]
-    public var branchCode: String
-    public var exchangeRate: Double
+    public var productCode: String
+    public var limitAmount: Money
+    public var amount: Money
+    public var isPrimary: Bool
+    public var parentID: String?
+    public var externalID: String
+    public var effectiveAt: Date
+    public var memo: String?
+    public var reference: String
+    public var riskScore: Double
     public var status: DomesticScoreBandStatus
 
-    public init(id: String, riskScore: Double, interestRate: Double, approvedBy: String?, sequence: Int64, feeAmount: Money, currency: CurrencyCode, effectiveAt: Date, createdAt: Date, availableBalance: Money, notes: [String], branchCode: String, exchangeRate: Double, status: DomesticScoreBandStatus) {
+    public init(id: String, createdAt: Date, accountNumber: String, availableBalance: Money, productCode: String, limitAmount: Money, amount: Money, isPrimary: Bool, parentID: String?, externalID: String, effectiveAt: Date, memo: String?, reference: String, riskScore: Double, status: DomesticScoreBandStatus) {
         self.id = id
-        self.riskScore = riskScore
-        self.interestRate = interestRate
-        self.approvedBy = approvedBy
-        self.sequence = sequence
-        self.feeAmount = feeAmount
-        self.currency = currency
-        self.effectiveAt = effectiveAt
         self.createdAt = createdAt
+        self.accountNumber = accountNumber
         self.availableBalance = availableBalance
-        self.notes = notes
-        self.branchCode = branchCode
-        self.exchangeRate = exchangeRate
+        self.productCode = productCode
+        self.limitAmount = limitAmount
+        self.amount = amount
+        self.isPrimary = isPrimary
+        self.parentID = parentID
+        self.externalID = externalID
+        self.effectiveAt = effectiveAt
+        self.memo = memo
+        self.reference = reference
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case riskScore = "risk_score"
-        case interestRate = "interest_rate"
-        case approvedBy = "approved_by"
-        case sequence = "sequence"
-        case feeAmount = "fee_amount"
-        case currency = "currency"
-        case effectiveAt = "effective_at"
         case createdAt = "created_at"
+        case accountNumber = "account_number"
         case availableBalance = "available_balance"
-        case notes = "notes"
-        case branchCode = "branch_code"
-        case exchangeRate = "exchange_rate"
+        case productCode = "product_code"
+        case limitAmount = "limit_amount"
+        case amount = "amount"
+        case isPrimary = "is_primary"
+        case parentID = "parent_i_d"
+        case externalID = "external_i_d"
+        case effectiveAt = "effective_at"
+        case memo = "memo"
+        case reference = "reference"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "risk_score", "interest_rate", "approved_by", "sequence", "fee_amount", "currency", "effective_at", "created_at", "available_balance", "notes", "branch_code", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "account_number", "available_balance", "product_code", "limit_amount", "amount", "is_primary", "parent_i_d", "external_i_d", "effective_at", "memo", "reference", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(riskScore),
-            String(interestRate),
-            (approvedBy ?? ""),
-            String(sequence),
-            MoneyFormatter.format(feeAmount),
-            currency.rawValue,
-            String(Int(effectiveAt.timeIntervalSince1970)),
             String(Int(createdAt.timeIntervalSince1970)),
+            accountNumber,
             MoneyFormatter.format(availableBalance),
-            notes.joined(separator: "|"),
-            branchCode,
-            String(exchangeRate),
+            productCode,
+            MoneyFormatter.format(limitAmount),
+            MoneyFormatter.format(amount),
+            (isPrimary ? "Y" : "N"),
+            (parentID ?? ""),
+            externalID,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (memo ?? ""),
+            reference,
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticScoreBand \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "DomesticScoreBand \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(accountNumber) · \(MoneyFormatter.format(availableBalance)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticScoreBand {
         DomesticScoreBand(
             id: "\(prefix)-\(seed)",
-            riskScore: Double(seed % 100) / 100.0,
-            interestRate: Double(seed % 101) / 100.0,
-            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            sequence: Int64(seed &* 14),
-            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            notes: ["9", "\(seed)"],
-            branchCode: "\(prefix)-10-\(seed)",
-            exchangeRate: Double(seed % 111) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            accountNumber: "\(prefix)-1-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-3-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            isPrimary: seed % 2 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            externalID: "\(prefix)-8-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            reference: "\(prefix)-11-\(seed)",
+            riskScore: Double(seed % 112) / 100.0,
             status: DomesticScoreBandStatus.allCases[seed % DomesticScoreBandStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticScoreBand) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticScoreBand {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DomesticScoreBand {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DomesticScoreBand {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DomesticScoreBand {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DomesticScoreBand {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DomesticScoreBand {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DomesticScoreBand {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DomesticScoreBand {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DomesticScoreBand {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DomesticScoreBand {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DomesticScoreBand {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DomesticScoreBand {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DomesticScoreBand {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DomesticScoreBand {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticScoreBandStatus) -> DomesticScoreBand {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case accountNumber
+        case availableBalance
+        case productCode
+        case limitAmount
+        case amount
+        case externalID
+        case effectiveAt
+        case reference
+        case riskScore
+    }
+
+    public static func sorted(_ records: [DomesticScoreBand], by key: SortKey, ascending: Bool = true) -> [DomesticScoreBand] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticScoreBand]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

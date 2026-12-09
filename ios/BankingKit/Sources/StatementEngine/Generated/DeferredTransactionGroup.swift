@@ -5,118 +5,276 @@ import BankingCore
 import AccountLedger
 
 public enum DeferredTransactionGroupStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case rejected
+    case cancelled
+    case active
+    case draft
+    case failed
+    case inReview
     case reversed
-    case archived
-    case approved
+    case onHold
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .reversed, .archived: return true
+        case .cancelled, .failed, .reversed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: DeferredTransactionGroup.
-public struct DeferredTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var riskScore: Double
-    public var sequence: Int64
-    public var postedAt: Date?
-    public var notes: [String]
-    public var requiresReview: Bool
-    public var channel: String
+    public var approvedBy: String?
+    public var counterpartyIBAN: String
+    public var currency: CurrencyCode
+    public var region: String
     public var externalID: String
-    public var closedAt: Date?
-    public var merchantCategoryCode: Int64
-    public var availableBalance: Money
+    public var productCode: String
+    public var reference: String
+    public var limitAmount: Money
+    public var riskScore: Double
     public var status: DeferredTransactionGroupStatus
 
-    public init(id: String, riskScore: Double, sequence: Int64, postedAt: Date?, notes: [String], requiresReview: Bool, channel: String, externalID: String, closedAt: Date?, merchantCategoryCode: Int64, availableBalance: Money, status: DeferredTransactionGroupStatus) {
+    public init(id: String, approvedBy: String?, counterpartyIBAN: String, currency: CurrencyCode, region: String, externalID: String, productCode: String, reference: String, limitAmount: Money, riskScore: Double, status: DeferredTransactionGroupStatus) {
         self.id = id
-        self.riskScore = riskScore
-        self.sequence = sequence
-        self.postedAt = postedAt
-        self.notes = notes
-        self.requiresReview = requiresReview
-        self.channel = channel
+        self.approvedBy = approvedBy
+        self.counterpartyIBAN = counterpartyIBAN
+        self.currency = currency
+        self.region = region
         self.externalID = externalID
-        self.closedAt = closedAt
-        self.merchantCategoryCode = merchantCategoryCode
-        self.availableBalance = availableBalance
+        self.productCode = productCode
+        self.reference = reference
+        self.limitAmount = limitAmount
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case riskScore = "risk_score"
-        case sequence = "sequence"
-        case postedAt = "posted_at"
-        case notes = "notes"
-        case requiresReview = "requires_review"
-        case channel = "channel"
+        case approvedBy = "approved_by"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case currency = "currency"
+        case region = "region"
         case externalID = "external_i_d"
-        case closedAt = "closed_at"
-        case merchantCategoryCode = "merchant_category_code"
-        case availableBalance = "available_balance"
+        case productCode = "product_code"
+        case reference = "reference"
+        case limitAmount = "limit_amount"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "risk_score", "sequence", "posted_at", "notes", "requires_review", "channel", "external_i_d", "closed_at", "merchant_category_code", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "approved_by", "counterparty_i_b_a_n", "currency", "region", "external_i_d", "product_code", "reference", "limit_amount", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(riskScore),
-            String(sequence),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            notes.joined(separator: "|"),
-            (requiresReview ? "Y" : "N"),
-            channel,
+            (approvedBy ?? ""),
+            counterpartyIBAN,
+            currency.rawValue,
+            region,
             externalID,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(merchantCategoryCode),
-            MoneyFormatter.format(availableBalance),
+            productCode,
+            reference,
+            MoneyFormatter.format(limitAmount),
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredTransactionGroup \(id) [\(status.rawValue)] \(String(sequence)) · \(channel) · \(externalID) · \(String(merchantCategoryCode))"
+        "DeferredTransactionGroup \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(region) · \(externalID) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredTransactionGroup {
         DeferredTransactionGroup(
             id: "\(prefix)-\(seed)",
-            riskScore: Double(seed % 100) / 100.0,
-            sequence: Int64(seed &* 12),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            notes: ["3", "\(seed)"],
-            requiresReview: seed % 3 == 0,
-            channel: "\(prefix)-5-\(seed)",
-            externalID: "\(prefix)-6-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            merchantCategoryCode: Int64(seed &* 19),
-            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            counterpartyIBAN: "\(prefix)-1-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            region: "\(prefix)-3-\(seed)",
+            externalID: "\(prefix)-4-\(seed)",
+            productCode: "\(prefix)-5-\(seed)",
+            reference: "\(prefix)-6-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 108) / 100.0,
             status: DeferredTransactionGroupStatus.allCases[seed % DeferredTransactionGroupStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredTransactionGroup) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredTransactionGroup {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.region = Redaction.mask(region)
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DeferredTransactionGroup {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DeferredTransactionGroup {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DeferredTransactionGroup {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DeferredTransactionGroup {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DeferredTransactionGroup {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DeferredTransactionGroup {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DeferredTransactionGroup {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DeferredTransactionGroup {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DeferredTransactionGroup {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredTransactionGroupStatus) -> DeferredTransactionGroup {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case region
+        case externalID
+        case productCode
+        case reference
+        case limitAmount
+        case riskScore
+    }
+
+    public static func sorted(_ records: [DeferredTransactionGroup], by key: SortKey, ascending: Bool = true) -> [DeferredTransactionGroup] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredTransactionGroup]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

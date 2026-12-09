@@ -5,133 +5,313 @@ import BankingCore
 import Payments
 
 public enum EscrowTierBenefitStatus: String, Codable, CaseIterable, Sendable {
-    case active
-    case expired
     case inReview
-    case archived
+    case failed
+    case expired
+    case active
+    case pending
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived: return true
+        case .failed, .expired, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: EscrowTierBenefit.
-public struct EscrowTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var postedAt: Date?
-    public var accountNumber: String
     public var retryCount: Int64
-    public var isReconciled: Bool
-    public var closedAt: Date?
-    public var feeAmount: Money
-    public var currency: CurrencyCode
-    public var notes: [String]
-    public var sequence: Int64
-    public var amount: Money
-    public var limitAmount: Money
+    public var productCode: String
     public var merchantCategoryCode: Int64
-    public var effectiveAt: Date
+    public var approvedBy: String?
+    public var notes: [String]
+    public var isReconciled: Bool
+    public var requiresReview: Bool
+    public var customerID: String
+    public var exchangeRate: Double
+    public var limitAmount: Money
+    public var availableBalance: Money
     public var status: EscrowTierBenefitStatus
 
-    public init(id: String, postedAt: Date?, accountNumber: String, retryCount: Int64, isReconciled: Bool, closedAt: Date?, feeAmount: Money, currency: CurrencyCode, notes: [String], sequence: Int64, amount: Money, limitAmount: Money, merchantCategoryCode: Int64, effectiveAt: Date, status: EscrowTierBenefitStatus) {
+    public init(id: String, retryCount: Int64, productCode: String, merchantCategoryCode: Int64, approvedBy: String?, notes: [String], isReconciled: Bool, requiresReview: Bool, customerID: String, exchangeRate: Double, limitAmount: Money, availableBalance: Money, status: EscrowTierBenefitStatus) {
         self.id = id
-        self.postedAt = postedAt
-        self.accountNumber = accountNumber
         self.retryCount = retryCount
-        self.isReconciled = isReconciled
-        self.closedAt = closedAt
-        self.feeAmount = feeAmount
-        self.currency = currency
-        self.notes = notes
-        self.sequence = sequence
-        self.amount = amount
-        self.limitAmount = limitAmount
+        self.productCode = productCode
         self.merchantCategoryCode = merchantCategoryCode
-        self.effectiveAt = effectiveAt
+        self.approvedBy = approvedBy
+        self.notes = notes
+        self.isReconciled = isReconciled
+        self.requiresReview = requiresReview
+        self.customerID = customerID
+        self.exchangeRate = exchangeRate
+        self.limitAmount = limitAmount
+        self.availableBalance = availableBalance
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case postedAt = "posted_at"
-        case accountNumber = "account_number"
         case retryCount = "retry_count"
-        case isReconciled = "is_reconciled"
-        case closedAt = "closed_at"
-        case feeAmount = "fee_amount"
-        case currency = "currency"
-        case notes = "notes"
-        case sequence = "sequence"
-        case amount = "amount"
-        case limitAmount = "limit_amount"
+        case productCode = "product_code"
         case merchantCategoryCode = "merchant_category_code"
-        case effectiveAt = "effective_at"
+        case approvedBy = "approved_by"
+        case notes = "notes"
+        case isReconciled = "is_reconciled"
+        case requiresReview = "requires_review"
+        case customerID = "customer_i_d"
+        case exchangeRate = "exchange_rate"
+        case limitAmount = "limit_amount"
+        case availableBalance = "available_balance"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "posted_at", "account_number", "retry_count", "is_reconciled", "closed_at", "fee_amount", "currency", "notes", "sequence", "amount", "limit_amount", "merchant_category_code", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "product_code", "merchant_category_code", "approved_by", "notes", "is_reconciled", "requires_review", "customer_i_d", "exchange_rate", "limit_amount", "available_balance", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            accountNumber,
             String(retryCount),
-            (isReconciled ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(feeAmount),
-            currency.rawValue,
-            notes.joined(separator: "|"),
-            String(sequence),
-            MoneyFormatter.format(amount),
-            MoneyFormatter.format(limitAmount),
+            productCode,
             String(merchantCategoryCode),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            notes.joined(separator: "|"),
+            (isReconciled ? "Y" : "N"),
+            (requiresReview ? "Y" : "N"),
+            customerID,
+            String(exchangeRate),
+            MoneyFormatter.format(limitAmount),
+            MoneyFormatter.format(availableBalance),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowTierBenefit \(id) [\(status.rawValue)] \(accountNumber) · \(String(retryCount)) · \(MoneyFormatter.format(feeAmount)) · \(String(sequence))"
+        "EscrowTierBenefit \(id) [\(status.rawValue)] \(String(retryCount)) · \(productCode) · \(String(merchantCategoryCode)) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowTierBenefit {
         EscrowTierBenefit(
             id: "\(prefix)-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            accountNumber: "\(prefix)-1-\(seed)",
-            retryCount: Int64(seed &* 13),
-            isReconciled: seed % 2 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            notes: ["7", "\(seed)"],
-            sequence: Int64(seed &* 19),
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 22),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            retryCount: Int64(seed &* 11),
+            productCode: "\(prefix)-1-\(seed)",
+            merchantCategoryCode: Int64(seed &* 13),
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            notes: ["4", "\(seed)"],
+            isReconciled: seed % 4 == 0,
+            requiresReview: seed % 2 == 0,
+            customerID: "\(prefix)-7-\(seed)",
+            exchangeRate: Double(seed % 108) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
             status: EscrowTierBenefitStatus.allCases[seed % EscrowTierBenefitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowTierBenefit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowTierBenefit {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.notes = Redaction.mask(notes)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> EscrowTierBenefit {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> EscrowTierBenefit {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> EscrowTierBenefit {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> EscrowTierBenefit {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> EscrowTierBenefit {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> EscrowTierBenefit {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> EscrowTierBenefit {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> EscrowTierBenefit {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> EscrowTierBenefit {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> EscrowTierBenefit {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> EscrowTierBenefit {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowTierBenefitStatus) -> EscrowTierBenefit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case productCode
+        case merchantCategoryCode
+        case customerID
+        case exchangeRate
+        case limitAmount
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [EscrowTierBenefit], by key: SortKey, ascending: Bool = true) -> [EscrowTierBenefit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowTierBenefit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

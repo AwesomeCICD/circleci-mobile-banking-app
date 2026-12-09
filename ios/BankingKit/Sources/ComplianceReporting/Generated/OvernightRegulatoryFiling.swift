@@ -6,122 +6,306 @@ import IBAN
 import AccountLedger
 
 public enum OvernightRegulatoryFilingStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case queued
-    case active
     case onHold
+    case settled
+    case cancelled
+    case approved
+    case archived
+    case draft
+    case inReview
+    case expired
 
     public var isTerminal: Bool {
         switch self {
+        case .settled, .cancelled, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: OvernightRegulatoryFiling.
-public struct OvernightRegulatoryFiling: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightRegulatoryFiling: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var counterpartyIBAN: String
-    public var customerID: String
-    public var reference: String
-    public var parentID: String?
-    public var riskScore: Double
-    public var interestRate: Double
-    public var sequence: Int64
+    public var currency: CurrencyCode
+    public var exchangeRate: Double
+    public var productCode: String
+    public var createdAt: Date
     public var limitAmount: Money
-    public var effectiveAt: Date
-    public var memo: String?
-    public var closedAt: Date?
+    public var feeAmount: Money
+    public var notes: [String]
+    public var postedAt: Date?
+    public var reference: String
+    public var counterpartyIBAN: String
+    public var isPrimary: Bool
     public var status: OvernightRegulatoryFilingStatus
 
-    public init(id: String, counterpartyIBAN: String, customerID: String, reference: String, parentID: String?, riskScore: Double, interestRate: Double, sequence: Int64, limitAmount: Money, effectiveAt: Date, memo: String?, closedAt: Date?, status: OvernightRegulatoryFilingStatus) {
+    public init(id: String, currency: CurrencyCode, exchangeRate: Double, productCode: String, createdAt: Date, limitAmount: Money, feeAmount: Money, notes: [String], postedAt: Date?, reference: String, counterpartyIBAN: String, isPrimary: Bool, status: OvernightRegulatoryFilingStatus) {
         self.id = id
-        self.counterpartyIBAN = counterpartyIBAN
-        self.customerID = customerID
-        self.reference = reference
-        self.parentID = parentID
-        self.riskScore = riskScore
-        self.interestRate = interestRate
-        self.sequence = sequence
+        self.currency = currency
+        self.exchangeRate = exchangeRate
+        self.productCode = productCode
+        self.createdAt = createdAt
         self.limitAmount = limitAmount
-        self.effectiveAt = effectiveAt
-        self.memo = memo
-        self.closedAt = closedAt
+        self.feeAmount = feeAmount
+        self.notes = notes
+        self.postedAt = postedAt
+        self.reference = reference
+        self.counterpartyIBAN = counterpartyIBAN
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case customerID = "customer_i_d"
-        case reference = "reference"
-        case parentID = "parent_i_d"
-        case riskScore = "risk_score"
-        case interestRate = "interest_rate"
-        case sequence = "sequence"
+        case currency = "currency"
+        case exchangeRate = "exchange_rate"
+        case productCode = "product_code"
+        case createdAt = "created_at"
         case limitAmount = "limit_amount"
-        case effectiveAt = "effective_at"
-        case memo = "memo"
-        case closedAt = "closed_at"
+        case feeAmount = "fee_amount"
+        case notes = "notes"
+        case postedAt = "posted_at"
+        case reference = "reference"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "customer_i_d", "reference", "parent_i_d", "risk_score", "interest_rate", "sequence", "limit_amount", "effective_at", "memo", "closed_at", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "exchange_rate", "product_code", "created_at", "limit_amount", "fee_amount", "notes", "posted_at", "reference", "counterparty_i_b_a_n", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            counterpartyIBAN,
-            customerID,
-            reference,
-            (parentID ?? ""),
-            String(riskScore),
-            String(interestRate),
-            String(sequence),
+            currency.rawValue,
+            String(exchangeRate),
+            productCode,
+            String(Int(createdAt.timeIntervalSince1970)),
             MoneyFormatter.format(limitAmount),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (memo ?? ""),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(feeAmount),
+            notes.joined(separator: "|"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            reference,
+            counterpartyIBAN,
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightRegulatoryFiling \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(customerID) · \(reference) · \(String(sequence))"
+        "OvernightRegulatoryFiling \(id) [\(status.rawValue)] \(productCode) · \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightRegulatoryFiling {
         OvernightRegulatoryFiling(
             id: "\(prefix)-\(seed)",
-            counterpartyIBAN: "\(prefix)-0-\(seed)",
-            customerID: "\(prefix)-1-\(seed)",
-            reference: "\(prefix)-2-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            riskScore: Double(seed % 104) / 100.0,
-            interestRate: Double(seed % 105) / 100.0,
-            sequence: Int64(seed &* 17),
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            exchangeRate: Double(seed % 101) / 100.0,
+            productCode: "\(prefix)-2-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            notes: ["6", "\(seed)"],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            reference: "\(prefix)-8-\(seed)",
+            counterpartyIBAN: "\(prefix)-9-\(seed)",
+            isPrimary: seed % 3 == 0,
             status: OvernightRegulatoryFilingStatus.allCases[seed % OvernightRegulatoryFilingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightRegulatoryFiling) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.reference = Redaction.mask(reference)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightRegulatoryFilingStatus) -> OvernightRegulatoryFiling {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case productCode
+        case createdAt
+        case limitAmount
+        case feeAmount
+        case reference
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [OvernightRegulatoryFiling], by key: SortKey, ascending: Bool = true) -> [OvernightRegulatoryFiling] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightRegulatoryFiling]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

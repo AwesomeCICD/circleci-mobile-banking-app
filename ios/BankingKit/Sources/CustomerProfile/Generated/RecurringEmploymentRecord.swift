@@ -4,147 +4,312 @@ import Foundation
 import BankingCore
 
 public enum RecurringEmploymentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case cancelled
-    case pending
-    case draft
+    case queued
+    case active
+    case inReview
     case expired
-    case submitted
+    case reversed
     case failed
-    case archived
+    case onHold
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .cancelled, .expired, .failed, .archived: return true
+        case .expired, .reversed, .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: RecurringEmploymentRecord.
-public struct RecurringEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var merchantCategoryCode: Int64
-    public var approvedBy: String?
     public var counterpartyIBAN: String
-    public var region: String
-    public var channel: String
-    public var settlementDate: Date
-    public var requiresReview: Bool
-    public var postedAt: Date?
-    public var closedAt: Date?
+    public var customerID: String
+    public var isReconciled: Bool
+    public var sequence: Int64
     public var availableBalance: Money
+    public var feeAmount: Money
+    public var currency: CurrencyCode
     public var retryCount: Int64
-    public var createdAt: Date
-    public var effectiveAt: Date
-    public var parentID: String?
-    public var isPrimary: Bool
+    public var reference: String
+    public var memo: String?
+    public var tags: [String]
     public var status: RecurringEmploymentRecordStatus
 
-    public init(id: String, merchantCategoryCode: Int64, approvedBy: String?, counterpartyIBAN: String, region: String, channel: String, settlementDate: Date, requiresReview: Bool, postedAt: Date?, closedAt: Date?, availableBalance: Money, retryCount: Int64, createdAt: Date, effectiveAt: Date, parentID: String?, isPrimary: Bool, status: RecurringEmploymentRecordStatus) {
+    public init(id: String, counterpartyIBAN: String, customerID: String, isReconciled: Bool, sequence: Int64, availableBalance: Money, feeAmount: Money, currency: CurrencyCode, retryCount: Int64, reference: String, memo: String?, tags: [String], status: RecurringEmploymentRecordStatus) {
         self.id = id
-        self.merchantCategoryCode = merchantCategoryCode
-        self.approvedBy = approvedBy
         self.counterpartyIBAN = counterpartyIBAN
-        self.region = region
-        self.channel = channel
-        self.settlementDate = settlementDate
-        self.requiresReview = requiresReview
-        self.postedAt = postedAt
-        self.closedAt = closedAt
+        self.customerID = customerID
+        self.isReconciled = isReconciled
+        self.sequence = sequence
         self.availableBalance = availableBalance
+        self.feeAmount = feeAmount
+        self.currency = currency
         self.retryCount = retryCount
-        self.createdAt = createdAt
-        self.effectiveAt = effectiveAt
-        self.parentID = parentID
-        self.isPrimary = isPrimary
+        self.reference = reference
+        self.memo = memo
+        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case merchantCategoryCode = "merchant_category_code"
-        case approvedBy = "approved_by"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case region = "region"
-        case channel = "channel"
-        case settlementDate = "settlement_date"
-        case requiresReview = "requires_review"
-        case postedAt = "posted_at"
-        case closedAt = "closed_at"
+        case customerID = "customer_i_d"
+        case isReconciled = "is_reconciled"
+        case sequence = "sequence"
         case availableBalance = "available_balance"
+        case feeAmount = "fee_amount"
+        case currency = "currency"
         case retryCount = "retry_count"
-        case createdAt = "created_at"
-        case effectiveAt = "effective_at"
-        case parentID = "parent_i_d"
-        case isPrimary = "is_primary"
+        case reference = "reference"
+        case memo = "memo"
+        case tags = "tags"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "approved_by", "counterparty_i_b_a_n", "region", "channel", "settlement_date", "requires_review", "posted_at", "closed_at", "available_balance", "retry_count", "created_at", "effective_at", "parent_i_d", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "customer_i_d", "is_reconciled", "sequence", "available_balance", "fee_amount", "currency", "retry_count", "reference", "memo", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(merchantCategoryCode),
-            (approvedBy ?? ""),
             counterpartyIBAN,
-            region,
-            channel,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (requiresReview ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            customerID,
+            (isReconciled ? "Y" : "N"),
+            String(sequence),
             MoneyFormatter.format(availableBalance),
+            MoneyFormatter.format(feeAmount),
+            currency.rawValue,
             String(retryCount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (parentID ?? ""),
-            (isPrimary ? "Y" : "N"),
+            reference,
+            (memo ?? ""),
+            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringEmploymentRecord \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(counterpartyIBAN) · \(region) · \(channel)"
+        "RecurringEmploymentRecord \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(customerID) · \(String(sequence)) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringEmploymentRecord {
         RecurringEmploymentRecord(
             id: "\(prefix)-\(seed)",
-            merchantCategoryCode: Int64(seed &* 11),
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            region: "\(prefix)-3-\(seed)",
-            channel: "\(prefix)-4-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            requiresReview: seed % 2 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 21),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            parentID: seed % 3 == 0 ? nil : "note-13-\(seed)",
-            isPrimary: seed % 4 == 0,
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            isReconciled: seed % 4 == 0,
+            sequence: Int64(seed &* 14),
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            retryCount: Int64(seed &* 18),
+            reference: "\(prefix)-8-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            tags: ["10", "\(seed)"],
             status: RecurringEmploymentRecordStatus.allCases[seed % RecurringEmploymentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringEmploymentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringEmploymentRecord {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.customerID = Redaction.mask(customerID)
+        copy.reference = Redaction.mask(reference)
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringEmploymentRecordStatus) -> RecurringEmploymentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case customerID
+        case sequence
+        case availableBalance
+        case feeAmount
+        case retryCount
+        case reference
+    }
+
+    public static func sorted(_ records: [RecurringEmploymentRecord], by key: SortKey, ascending: Bool = true) -> [RecurringEmploymentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringEmploymentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

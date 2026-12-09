@@ -5,147 +5,261 @@ import BankingCore
 import AccountLedger
 
 public enum PrivateDisclosureBlockStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
     case failed
-    case cancelled
-    case rejected
     case expired
+    case cancelled
+    case inReview
     case archived
+    case pending
+    case active
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .failed, .cancelled, .rejected, .expired, .archived: return true
+        case .failed, .expired, .cancelled, .archived: return true
+        default: return false
         }
     }
 }
 
 /// StatementEngine record: PrivateDisclosureBlock.
-public struct PrivateDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var retryCount: Int64
-    public var region: String
-    public var riskScore: Double
-    public var channel: String
-    public var feeAmount: Money
-    public var postedAt: Date?
-    public var externalID: String
-    public var interestRate: Double
-    public var effectiveAt: Date
+    public var notes: [String]
+    public var currency: CurrencyCode
+    public var availableBalance: Money
+    public var settlementDate: Date
+    public var isPrimary: Bool
     public var branchCode: String
-    public var reference: String
-    public var approvedBy: String?
+    public var effectiveAt: Date
     public var parentID: String?
-    public var isReconciled: Bool
+    public var region: String
     public var status: PrivateDisclosureBlockStatus
 
-    public init(id: String, limitAmount: Money, retryCount: Int64, region: String, riskScore: Double, channel: String, feeAmount: Money, postedAt: Date?, externalID: String, interestRate: Double, effectiveAt: Date, branchCode: String, reference: String, approvedBy: String?, parentID: String?, isReconciled: Bool, status: PrivateDisclosureBlockStatus) {
+    public init(id: String, notes: [String], currency: CurrencyCode, availableBalance: Money, settlementDate: Date, isPrimary: Bool, branchCode: String, effectiveAt: Date, parentID: String?, region: String, status: PrivateDisclosureBlockStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.retryCount = retryCount
-        self.region = region
-        self.riskScore = riskScore
-        self.channel = channel
-        self.feeAmount = feeAmount
-        self.postedAt = postedAt
-        self.externalID = externalID
-        self.interestRate = interestRate
-        self.effectiveAt = effectiveAt
+        self.notes = notes
+        self.currency = currency
+        self.availableBalance = availableBalance
+        self.settlementDate = settlementDate
+        self.isPrimary = isPrimary
         self.branchCode = branchCode
-        self.reference = reference
-        self.approvedBy = approvedBy
+        self.effectiveAt = effectiveAt
         self.parentID = parentID
-        self.isReconciled = isReconciled
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case retryCount = "retry_count"
-        case region = "region"
-        case riskScore = "risk_score"
-        case channel = "channel"
-        case feeAmount = "fee_amount"
-        case postedAt = "posted_at"
-        case externalID = "external_i_d"
-        case interestRate = "interest_rate"
-        case effectiveAt = "effective_at"
+        case notes = "notes"
+        case currency = "currency"
+        case availableBalance = "available_balance"
+        case settlementDate = "settlement_date"
+        case isPrimary = "is_primary"
         case branchCode = "branch_code"
-        case reference = "reference"
-        case approvedBy = "approved_by"
+        case effectiveAt = "effective_at"
         case parentID = "parent_i_d"
-        case isReconciled = "is_reconciled"
+        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "retry_count", "region", "risk_score", "channel", "fee_amount", "posted_at", "external_i_d", "interest_rate", "effective_at", "branch_code", "reference", "approved_by", "parent_i_d", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "currency", "available_balance", "settlement_date", "is_primary", "branch_code", "effective_at", "parent_i_d", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            String(retryCount),
-            region,
-            String(riskScore),
-            channel,
-            MoneyFormatter.format(feeAmount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            externalID,
-            String(interestRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
+            currency.rawValue,
+            MoneyFormatter.format(availableBalance),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (isPrimary ? "Y" : "N"),
             branchCode,
-            reference,
-            (approvedBy ?? ""),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             (parentID ?? ""),
-            (isReconciled ? "Y" : "N"),
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateDisclosureBlock \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(retryCount)) · \(region) · \(channel)"
+        "PrivateDisclosureBlock \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(branchCode) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateDisclosureBlock {
         PrivateDisclosureBlock(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 12),
-            region: "\(prefix)-2-\(seed)",
-            riskScore: Double(seed % 103) / 100.0,
-            channel: "\(prefix)-4-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            externalID: "\(prefix)-7-\(seed)",
-            interestRate: Double(seed % 108) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            branchCode: "\(prefix)-10-\(seed)",
-            reference: "\(prefix)-11-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-12-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-13-\(seed)",
-            isReconciled: seed % 4 == 0,
+            notes: ["0", "\(seed)"],
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            isPrimary: seed % 3 == 0,
+            branchCode: "\(prefix)-5-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            region: "\(prefix)-8-\(seed)",
             status: PrivateDisclosureBlockStatus.allCases[seed % PrivateDisclosureBlockStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateDisclosureBlock) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateDisclosureBlock {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PrivateDisclosureBlock {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PrivateDisclosureBlock {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> PrivateDisclosureBlock {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PrivateDisclosureBlock {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivateDisclosureBlock {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> PrivateDisclosureBlock {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PrivateDisclosureBlock {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PrivateDisclosureBlock {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PrivateDisclosureBlock {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateDisclosureBlockStatus) -> PrivateDisclosureBlock {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case settlementDate
+        case branchCode
+        case effectiveAt
+        case region
+    }
+
+    public static func sorted(_ records: [PrivateDisclosureBlock], by key: SortKey, ascending: Bool = true) -> [PrivateDisclosureBlock] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateDisclosureBlock]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

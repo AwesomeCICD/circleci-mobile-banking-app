@@ -4,146 +4,317 @@ import Foundation
 import BankingCore
 
 public enum DigitalHouseholdMemberStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case reversed
-    case draft
     case approved
-    case active
+    case onHold
+    case submitted
+    case rejected
+    case queued
+    case archived
+    case inReview
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed: return true
+        case .rejected, .archived, .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: DigitalHouseholdMember.
-public struct DigitalHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var merchantCategoryCode: Int64
+    public var region: String
+    public var customerID: String
+    public var tags: [String]
+    public var createdAt: Date
+    public var isReconciled: Bool
+    public var branchCode: String
+    public var currency: CurrencyCode
+    public var productCode: String
     public var settlementDate: Date
     public var riskScore: Double
-    public var tags: [String]
     public var postedAt: Date?
-    public var branchCode: String
-    public var approvedBy: String?
-    public var isReconciled: Bool
-    public var retryCount: Int64
-    public var parentID: String?
-    public var productCode: String
-    public var memo: String?
-    public var notes: [String]
-    public var exchangeRate: Double
-    public var effectiveAt: Date
+    public var externalID: String
     public var status: DigitalHouseholdMemberStatus
 
-    public init(id: String, merchantCategoryCode: Int64, settlementDate: Date, riskScore: Double, tags: [String], postedAt: Date?, branchCode: String, approvedBy: String?, isReconciled: Bool, retryCount: Int64, parentID: String?, productCode: String, memo: String?, notes: [String], exchangeRate: Double, effectiveAt: Date, status: DigitalHouseholdMemberStatus) {
+    public init(id: String, region: String, customerID: String, tags: [String], createdAt: Date, isReconciled: Bool, branchCode: String, currency: CurrencyCode, productCode: String, settlementDate: Date, riskScore: Double, postedAt: Date?, externalID: String, status: DigitalHouseholdMemberStatus) {
         self.id = id
-        self.merchantCategoryCode = merchantCategoryCode
+        self.region = region
+        self.customerID = customerID
+        self.tags = tags
+        self.createdAt = createdAt
+        self.isReconciled = isReconciled
+        self.branchCode = branchCode
+        self.currency = currency
+        self.productCode = productCode
         self.settlementDate = settlementDate
         self.riskScore = riskScore
-        self.tags = tags
         self.postedAt = postedAt
-        self.branchCode = branchCode
-        self.approvedBy = approvedBy
-        self.isReconciled = isReconciled
-        self.retryCount = retryCount
-        self.parentID = parentID
-        self.productCode = productCode
-        self.memo = memo
-        self.notes = notes
-        self.exchangeRate = exchangeRate
-        self.effectiveAt = effectiveAt
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case merchantCategoryCode = "merchant_category_code"
+        case region = "region"
+        case customerID = "customer_i_d"
+        case tags = "tags"
+        case createdAt = "created_at"
+        case isReconciled = "is_reconciled"
+        case branchCode = "branch_code"
+        case currency = "currency"
+        case productCode = "product_code"
         case settlementDate = "settlement_date"
         case riskScore = "risk_score"
-        case tags = "tags"
         case postedAt = "posted_at"
-        case branchCode = "branch_code"
-        case approvedBy = "approved_by"
-        case isReconciled = "is_reconciled"
-        case retryCount = "retry_count"
-        case parentID = "parent_i_d"
-        case productCode = "product_code"
-        case memo = "memo"
-        case notes = "notes"
-        case exchangeRate = "exchange_rate"
-        case effectiveAt = "effective_at"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "merchant_category_code", "settlement_date", "risk_score", "tags", "posted_at", "branch_code", "approved_by", "is_reconciled", "retry_count", "parent_i_d", "product_code", "memo", "notes", "exchange_rate", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "region", "customer_i_d", "tags", "created_at", "is_reconciled", "branch_code", "currency", "product_code", "settlement_date", "risk_score", "posted_at", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(merchantCategoryCode),
+            region,
+            customerID,
+            tags.joined(separator: "|"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
+            branchCode,
+            currency.rawValue,
+            productCode,
             String(Int(settlementDate.timeIntervalSince1970)),
             String(riskScore),
-            tags.joined(separator: "|"),
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            branchCode,
-            (approvedBy ?? ""),
-            (isReconciled ? "Y" : "N"),
-            String(retryCount),
-            (parentID ?? ""),
-            productCode,
-            (memo ?? ""),
-            notes.joined(separator: "|"),
-            String(exchangeRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalHouseholdMember \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(branchCode) · \(String(retryCount))"
+        "DigitalHouseholdMember \(id) [\(status.rawValue)] \(region) · \(customerID) · \(String(Int(createdAt.timeIntervalSince1970))) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalHouseholdMember {
         DigitalHouseholdMember(
             id: "\(prefix)-\(seed)",
-            merchantCategoryCode: Int64(seed &* 11),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            riskScore: Double(seed % 102) / 100.0,
-            tags: ["3", "\(seed)"],
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            branchCode: "\(prefix)-5-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            region: "\(prefix)-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            tags: ["2", "\(seed)"],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
             isReconciled: seed % 3 == 0,
-            retryCount: Int64(seed &* 19),
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            productCode: "\(prefix)-10-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            notes: ["12", "\(seed)"],
-            exchangeRate: Double(seed % 113) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 74)),
+            branchCode: "\(prefix)-5-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            productCode: "\(prefix)-7-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            riskScore: Double(seed % 109) / 100.0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            externalID: "\(prefix)-11-\(seed)",
             status: DigitalHouseholdMemberStatus.allCases[seed % DigitalHouseholdMemberStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalHouseholdMember) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalHouseholdMember {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.tags = Redaction.mask(tags)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DigitalHouseholdMember {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DigitalHouseholdMember {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DigitalHouseholdMember {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DigitalHouseholdMember {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DigitalHouseholdMember {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DigitalHouseholdMember {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DigitalHouseholdMember {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DigitalHouseholdMember {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DigitalHouseholdMember {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DigitalHouseholdMember {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DigitalHouseholdMember {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DigitalHouseholdMember {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalHouseholdMemberStatus) -> DigitalHouseholdMember {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case customerID
+        case createdAt
+        case branchCode
+        case productCode
+        case settlementDate
+        case riskScore
+        case externalID
+    }
+
+    public static func sorted(_ records: [DigitalHouseholdMember], by key: SortKey, ascending: Bool = true) -> [DigitalHouseholdMember] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalHouseholdMember]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

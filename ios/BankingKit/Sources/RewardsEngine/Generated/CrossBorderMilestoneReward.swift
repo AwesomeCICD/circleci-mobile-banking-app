@@ -5,111 +5,268 @@ import BankingCore
 import Payments
 
 public enum CrossBorderMilestoneRewardStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case inReview
     case active
-    case onHold
+    case submitted
+    case queued
+    case inReview
+    case settled
+    case reversed
     case approved
+    case draft
 
     public var isTerminal: Bool {
         switch self {
+        case .settled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: CrossBorderMilestoneReward.
-public struct CrossBorderMilestoneReward: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderMilestoneReward: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var externalID: String
+    public var notes: [String]
+    public var memo: String?
+    public var reference: String
     public var interestRate: Double
+    public var availableBalance: Money
+    public var currency: CurrencyCode
     public var requiresReview: Bool
-    public var postedAt: Date?
-    public var exchangeRate: Double
-    public var retryCount: Int64
-    public var channel: String
-    public var branchCode: String
-    public var feeAmount: Money
-    public var productCode: String
+    public var customerID: String
     public var status: CrossBorderMilestoneRewardStatus
 
-    public init(id: String, interestRate: Double, requiresReview: Bool, postedAt: Date?, exchangeRate: Double, retryCount: Int64, channel: String, branchCode: String, feeAmount: Money, productCode: String, status: CrossBorderMilestoneRewardStatus) {
+    public init(id: String, externalID: String, notes: [String], memo: String?, reference: String, interestRate: Double, availableBalance: Money, currency: CurrencyCode, requiresReview: Bool, customerID: String, status: CrossBorderMilestoneRewardStatus) {
         self.id = id
+        self.externalID = externalID
+        self.notes = notes
+        self.memo = memo
+        self.reference = reference
         self.interestRate = interestRate
+        self.availableBalance = availableBalance
+        self.currency = currency
         self.requiresReview = requiresReview
-        self.postedAt = postedAt
-        self.exchangeRate = exchangeRate
-        self.retryCount = retryCount
-        self.channel = channel
-        self.branchCode = branchCode
-        self.feeAmount = feeAmount
-        self.productCode = productCode
+        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case externalID = "external_i_d"
+        case notes = "notes"
+        case memo = "memo"
+        case reference = "reference"
         case interestRate = "interest_rate"
+        case availableBalance = "available_balance"
+        case currency = "currency"
         case requiresReview = "requires_review"
-        case postedAt = "posted_at"
-        case exchangeRate = "exchange_rate"
-        case retryCount = "retry_count"
-        case channel = "channel"
-        case branchCode = "branch_code"
-        case feeAmount = "fee_amount"
-        case productCode = "product_code"
+        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "requires_review", "posted_at", "exchange_rate", "retry_count", "channel", "branch_code", "fee_amount", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "notes", "memo", "reference", "interest_rate", "available_balance", "currency", "requires_review", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            externalID,
+            notes.joined(separator: "|"),
+            (memo ?? ""),
+            reference,
             String(interestRate),
+            MoneyFormatter.format(availableBalance),
+            currency.rawValue,
             (requiresReview ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(exchangeRate),
-            String(retryCount),
-            channel,
-            branchCode,
-            MoneyFormatter.format(feeAmount),
-            productCode,
+            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderMilestoneReward \(id) [\(status.rawValue)] \(String(retryCount)) · \(channel) · \(branchCode) · \(MoneyFormatter.format(feeAmount))"
+        "CrossBorderMilestoneReward \(id) [\(status.rawValue)] \(externalID) · \(reference) · \(MoneyFormatter.format(availableBalance)) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderMilestoneReward {
         CrossBorderMilestoneReward(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
+            externalID: "\(prefix)-0-\(seed)",
+            notes: ["1", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            reference: "\(prefix)-3-\(seed)",
+            interestRate: Double(seed % 104) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
             requiresReview: seed % 3 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            exchangeRate: Double(seed % 103) / 100.0,
-            retryCount: Int64(seed &* 15),
-            channel: "\(prefix)-5-\(seed)",
-            branchCode: "\(prefix)-6-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-8-\(seed)",
+            customerID: "\(prefix)-8-\(seed)",
             status: CrossBorderMilestoneRewardStatus.allCases[seed % CrossBorderMilestoneRewardStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderMilestoneReward) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderMilestoneReward {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CrossBorderMilestoneReward {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderMilestoneReward {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CrossBorderMilestoneReward {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CrossBorderMilestoneReward {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CrossBorderMilestoneReward {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CrossBorderMilestoneReward {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CrossBorderMilestoneReward {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CrossBorderMilestoneReward {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderMilestoneReward {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderMilestoneRewardStatus) -> CrossBorderMilestoneReward {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case reference
+        case interestRate
+        case availableBalance
+        case customerID
+    }
+
+    public static func sorted(_ records: [CrossBorderMilestoneReward], by key: SortKey, ascending: Bool = true) -> [CrossBorderMilestoneReward] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderMilestoneReward]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

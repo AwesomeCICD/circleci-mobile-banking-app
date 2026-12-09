@@ -4,114 +4,300 @@ import Foundation
 import BankingCore
 
 public enum AnnualIdentityDocumentStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case expired
-    case settled
-    case failed
-    case archived
-    case approved
+    case draft
     case inReview
+    case cancelled
     case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .settled, .failed, .archived: return true
+        case .cancelled: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: AnnualIdentityDocument.
-public struct AnnualIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var approvedBy: String?
+    public var riskScore: Double
     public var channel: String
-    public var parentID: String?
-    public var settlementDate: Date
-    public var amount: Money
-    public var exchangeRate: Double
-    public var merchantCategoryCode: Int64
+    public var counterpartyIBAN: String
     public var retryCount: Int64
+    public var region: String
+    public var branchCode: String
+    public var availableBalance: Money
+    public var settlementDate: Date
+    public var exchangeRate: Double
+    public var parentID: String?
     public var status: AnnualIdentityDocumentStatus
 
-    public init(id: String, isPrimary: Bool, approvedBy: String?, channel: String, parentID: String?, settlementDate: Date, amount: Money, exchangeRate: Double, merchantCategoryCode: Int64, retryCount: Int64, status: AnnualIdentityDocumentStatus) {
+    public init(id: String, riskScore: Double, channel: String, counterpartyIBAN: String, retryCount: Int64, region: String, branchCode: String, availableBalance: Money, settlementDate: Date, exchangeRate: Double, parentID: String?, status: AnnualIdentityDocumentStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.approvedBy = approvedBy
+        self.riskScore = riskScore
         self.channel = channel
-        self.parentID = parentID
-        self.settlementDate = settlementDate
-        self.amount = amount
-        self.exchangeRate = exchangeRate
-        self.merchantCategoryCode = merchantCategoryCode
+        self.counterpartyIBAN = counterpartyIBAN
         self.retryCount = retryCount
+        self.region = region
+        self.branchCode = branchCode
+        self.availableBalance = availableBalance
+        self.settlementDate = settlementDate
+        self.exchangeRate = exchangeRate
+        self.parentID = parentID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case approvedBy = "approved_by"
+        case riskScore = "risk_score"
         case channel = "channel"
-        case parentID = "parent_i_d"
-        case settlementDate = "settlement_date"
-        case amount = "amount"
-        case exchangeRate = "exchange_rate"
-        case merchantCategoryCode = "merchant_category_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case retryCount = "retry_count"
+        case region = "region"
+        case branchCode = "branch_code"
+        case availableBalance = "available_balance"
+        case settlementDate = "settlement_date"
+        case exchangeRate = "exchange_rate"
+        case parentID = "parent_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "approved_by", "channel", "parent_i_d", "settlement_date", "amount", "exchange_rate", "merchant_category_code", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "risk_score", "channel", "counterparty_i_b_a_n", "retry_count", "region", "branch_code", "available_balance", "settlement_date", "exchange_rate", "parent_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            (approvedBy ?? ""),
+            String(riskScore),
             channel,
-            (parentID ?? ""),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
-            String(exchangeRate),
-            String(merchantCategoryCode),
+            counterpartyIBAN,
             String(retryCount),
+            region,
+            branchCode,
+            MoneyFormatter.format(availableBalance),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(exchangeRate),
+            (parentID ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualIdentityDocument \(id) [\(status.rawValue)] \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode))"
+        "AnnualIdentityDocument \(id) [\(status.rawValue)] \(channel) · \(counterpartyIBAN) · \(String(retryCount)) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualIdentityDocument {
         AnnualIdentityDocument(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            channel: "\(prefix)-2-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 106) / 100.0,
-            merchantCategoryCode: Int64(seed &* 18),
-            retryCount: Int64(seed &* 19),
+            riskScore: Double(seed % 100) / 100.0,
+            channel: "\(prefix)-1-\(seed)",
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            retryCount: Int64(seed &* 14),
+            region: "\(prefix)-4-\(seed)",
+            branchCode: "\(prefix)-5-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            exchangeRate: Double(seed % 108) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
             status: AnnualIdentityDocumentStatus.allCases[seed % AnnualIdentityDocumentStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualIdentityDocument) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualIdentityDocument {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.region = Redaction.mask(region)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> AnnualIdentityDocument {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> AnnualIdentityDocument {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> AnnualIdentityDocument {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> AnnualIdentityDocument {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> AnnualIdentityDocument {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> AnnualIdentityDocument {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> AnnualIdentityDocument {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> AnnualIdentityDocument {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> AnnualIdentityDocument {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> AnnualIdentityDocument {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualIdentityDocumentStatus) -> AnnualIdentityDocument {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case channel
+        case counterpartyIBAN
+        case retryCount
+        case region
+        case branchCode
+        case availableBalance
+        case settlementDate
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [AnnualIdentityDocument], by key: SortKey, ascending: Bool = true) -> [AnnualIdentityDocument] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualIdentityDocument]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

@@ -13,6 +13,8 @@ let allLibraries = [
     "BankingCore", "IBAN", "Cards", "Fees", "Limits", "Payments", "Transfers",
     "AccountLedger", "StatementEngine", "ProductCatalog", "RiskScoring",
     "ComplianceReporting", "CustomerProfile", "MerchantDirectory", "RewardsEngine",
+    "LoanServicing", "TreasuryOperations", "Onboarding", "NotificationCenter",
+    "DisputeManagement", "BillPay",
 ]
 
 let package = Package(
@@ -40,6 +42,12 @@ let package = Package(
         .target(name: "CustomerProfile", dependencies: ["BankingCore"]),
         .target(name: "MerchantDirectory", dependencies: ["BankingCore", "Cards"]),
         .target(name: "RewardsEngine", dependencies: ["BankingCore", "Payments"]),
+        .target(name: "LoanServicing", dependencies: ["BankingCore", "Payments"]),
+        .target(name: "TreasuryOperations", dependencies: ["BankingCore", "Transfers"]),
+        .target(name: "Onboarding", dependencies: ["BankingCore", "CustomerProfile"]),
+        .target(name: "NotificationCenter", dependencies: ["BankingCore"]),
+        .target(name: "DisputeManagement", dependencies: ["BankingCore", "Cards", "Payments"]),
+        .target(name: "BillPay", dependencies: ["BankingCore", "Payments", "IBAN"]),
 
         // Tests.
         .testTarget(name: "BankingCoreTests", dependencies: ["BankingCore"]),
@@ -54,6 +62,8 @@ let package = Package(
             dependencies: [
                 "BankingCore", "AccountLedger", "StatementEngine", "ProductCatalog", "RiskScoring",
                 "ComplianceReporting", "CustomerProfile", "MerchantDirectory", "RewardsEngine",
+                "LoanServicing", "TreasuryOperations", "Onboarding", "NotificationCenter",
+                "DisputeManagement", "BillPay", "Cards", "Payments", "IBAN",
             ]
         ),
     ],

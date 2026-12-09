@@ -5,113 +5,262 @@ import BankingCore
 import AccountLedger
 
 public enum JointMessageInsertStatus: String, Codable, CaseIterable, Sendable {
-    case failed
-    case archived
-    case queued
-    case pending
-    case reversed
+    case cancelled
+    case draft
     case onHold
-    case inReview
+    case archived
+    case submitted
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .archived, .reversed: return true
+        case .cancelled, .archived: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: JointMessageInsert.
-public struct JointMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var effectiveAt: Date
-    public var settlementDate: Date
-    public var parentID: String?
-    public var memo: String?
-    public var reference: String
-    public var feeAmount: Money
-    public var tags: [String]
+    public var createdAt: Date
+    public var channel: String
+    public var requiresReview: Bool
+    public var currency: CurrencyCode
     public var customerID: String
+    public var exchangeRate: Double
+    public var notes: [String]
+    public var merchantCategoryCode: Int64
+    public var isPrimary: Bool
     public var status: JointMessageInsertStatus
 
-    public init(id: String, exchangeRate: Double, effectiveAt: Date, settlementDate: Date, parentID: String?, memo: String?, reference: String, feeAmount: Money, tags: [String], customerID: String, status: JointMessageInsertStatus) {
+    public init(id: String, createdAt: Date, channel: String, requiresReview: Bool, currency: CurrencyCode, customerID: String, exchangeRate: Double, notes: [String], merchantCategoryCode: Int64, isPrimary: Bool, status: JointMessageInsertStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.effectiveAt = effectiveAt
-        self.settlementDate = settlementDate
-        self.parentID = parentID
-        self.memo = memo
-        self.reference = reference
-        self.feeAmount = feeAmount
-        self.tags = tags
+        self.createdAt = createdAt
+        self.channel = channel
+        self.requiresReview = requiresReview
+        self.currency = currency
         self.customerID = customerID
+        self.exchangeRate = exchangeRate
+        self.notes = notes
+        self.merchantCategoryCode = merchantCategoryCode
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case effectiveAt = "effective_at"
-        case settlementDate = "settlement_date"
-        case parentID = "parent_i_d"
-        case memo = "memo"
-        case reference = "reference"
-        case feeAmount = "fee_amount"
-        case tags = "tags"
+        case createdAt = "created_at"
+        case channel = "channel"
+        case requiresReview = "requires_review"
+        case currency = "currency"
         case customerID = "customer_i_d"
+        case exchangeRate = "exchange_rate"
+        case notes = "notes"
+        case merchantCategoryCode = "merchant_category_code"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "effective_at", "settlement_date", "parent_i_d", "memo", "reference", "fee_amount", "tags", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "channel", "requires_review", "currency", "customer_i_d", "exchange_rate", "notes", "merchant_category_code", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (parentID ?? ""),
-            (memo ?? ""),
-            reference,
-            MoneyFormatter.format(feeAmount),
-            tags.joined(separator: "|"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            channel,
+            (requiresReview ? "Y" : "N"),
+            currency.rawValue,
             customerID,
+            String(exchangeRate),
+            notes.joined(separator: "|"),
+            String(merchantCategoryCode),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointMessageInsert \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(reference) · \(MoneyFormatter.format(feeAmount))"
+        "JointMessageInsert \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(channel) · \(customerID) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointMessageInsert {
         JointMessageInsert(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            reference: "\(prefix)-5-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            tags: ["7", "\(seed)"],
-            customerID: "\(prefix)-8-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            channel: "\(prefix)-1-\(seed)",
+            requiresReview: seed % 4 == 0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            customerID: "\(prefix)-4-\(seed)",
+            exchangeRate: Double(seed % 105) / 100.0,
+            notes: ["6", "\(seed)"],
+            merchantCategoryCode: Int64(seed &* 18),
+            isPrimary: seed % 4 == 0,
             status: JointMessageInsertStatus.allCases[seed % JointMessageInsertStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointMessageInsert) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointMessageInsert {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> JointMessageInsert {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> JointMessageInsert {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> JointMessageInsert {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> JointMessageInsert {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> JointMessageInsert {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> JointMessageInsert {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> JointMessageInsert {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointMessageInsert {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> JointMessageInsert {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointMessageInsertStatus) -> JointMessageInsert {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case channel
+        case customerID
+        case exchangeRate
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [JointMessageInsert], by key: SortKey, ascending: Bool = true) -> [JointMessageInsert] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointMessageInsert]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

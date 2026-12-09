@@ -4,117 +4,326 @@ import Foundation
 import BankingCore
 
 public enum DigitalEmploymentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case inReview
-    case cancelled
-    case queued
+    case active
+    case expired
+    case onHold
+    case reversed
+    case failed
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled: return true
+        case .expired, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: DigitalEmploymentRecord.
-public struct DigitalEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var riskScore: Double
-    public var channel: String
-    public var counterpartyIBAN: String
-    public var retryCount: Int64
-    public var region: String
-    public var branchCode: String
-    public var availableBalance: Money
-    public var settlementDate: Date
     public var exchangeRate: Double
-    public var parentID: String?
+    public var createdAt: Date
+    public var amount: Money
+    public var productCode: String
+    public var feeAmount: Money
+    public var effectiveAt: Date
+    public var approvedBy: String?
+    public var branchCode: String
+    public var merchantCategoryCode: Int64
+    public var settlementDate: Date
+    public var isReconciled: Bool
+    public var requiresReview: Bool
     public var status: DigitalEmploymentRecordStatus
 
-    public init(id: String, riskScore: Double, channel: String, counterpartyIBAN: String, retryCount: Int64, region: String, branchCode: String, availableBalance: Money, settlementDate: Date, exchangeRate: Double, parentID: String?, status: DigitalEmploymentRecordStatus) {
+    public init(id: String, exchangeRate: Double, createdAt: Date, amount: Money, productCode: String, feeAmount: Money, effectiveAt: Date, approvedBy: String?, branchCode: String, merchantCategoryCode: Int64, settlementDate: Date, isReconciled: Bool, requiresReview: Bool, status: DigitalEmploymentRecordStatus) {
         self.id = id
-        self.riskScore = riskScore
-        self.channel = channel
-        self.counterpartyIBAN = counterpartyIBAN
-        self.retryCount = retryCount
-        self.region = region
-        self.branchCode = branchCode
-        self.availableBalance = availableBalance
-        self.settlementDate = settlementDate
         self.exchangeRate = exchangeRate
-        self.parentID = parentID
+        self.createdAt = createdAt
+        self.amount = amount
+        self.productCode = productCode
+        self.feeAmount = feeAmount
+        self.effectiveAt = effectiveAt
+        self.approvedBy = approvedBy
+        self.branchCode = branchCode
+        self.merchantCategoryCode = merchantCategoryCode
+        self.settlementDate = settlementDate
+        self.isReconciled = isReconciled
+        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case riskScore = "risk_score"
-        case channel = "channel"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case retryCount = "retry_count"
-        case region = "region"
-        case branchCode = "branch_code"
-        case availableBalance = "available_balance"
-        case settlementDate = "settlement_date"
         case exchangeRate = "exchange_rate"
-        case parentID = "parent_i_d"
+        case createdAt = "created_at"
+        case amount = "amount"
+        case productCode = "product_code"
+        case feeAmount = "fee_amount"
+        case effectiveAt = "effective_at"
+        case approvedBy = "approved_by"
+        case branchCode = "branch_code"
+        case merchantCategoryCode = "merchant_category_code"
+        case settlementDate = "settlement_date"
+        case isReconciled = "is_reconciled"
+        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "risk_score", "channel", "counterparty_i_b_a_n", "retry_count", "region", "branch_code", "available_balance", "settlement_date", "exchange_rate", "parent_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "created_at", "amount", "product_code", "fee_amount", "effective_at", "approved_by", "branch_code", "merchant_category_code", "settlement_date", "is_reconciled", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(riskScore),
-            channel,
-            counterpartyIBAN,
-            String(retryCount),
-            region,
-            branchCode,
-            MoneyFormatter.format(availableBalance),
-            String(Int(settlementDate.timeIntervalSince1970)),
             String(exchangeRate),
-            (parentID ?? ""),
+            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(amount),
+            productCode,
+            MoneyFormatter.format(feeAmount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            branchCode,
+            String(merchantCategoryCode),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
+            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalEmploymentRecord \(id) [\(status.rawValue)] \(channel) · \(counterpartyIBAN) · \(String(retryCount)) · \(region)"
+        "DigitalEmploymentRecord \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(productCode) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalEmploymentRecord {
         DigitalEmploymentRecord(
             id: "\(prefix)-\(seed)",
-            riskScore: Double(seed % 100) / 100.0,
-            channel: "\(prefix)-1-\(seed)",
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            retryCount: Int64(seed &* 14),
-            region: "\(prefix)-4-\(seed)",
-            branchCode: "\(prefix)-5-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            exchangeRate: Double(seed % 108) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            exchangeRate: Double(seed % 100) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-3-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            branchCode: "\(prefix)-7-\(seed)",
+            merchantCategoryCode: Int64(seed &* 19),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            isReconciled: seed % 3 == 0,
+            requiresReview: seed % 4 == 0,
             status: DigitalEmploymentRecordStatus.allCases[seed % DigitalEmploymentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalEmploymentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalEmploymentRecord {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalEmploymentRecordStatus) -> DigitalEmploymentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case createdAt
+        case amount
+        case productCode
+        case feeAmount
+        case effectiveAt
+        case branchCode
+        case merchantCategoryCode
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [DigitalEmploymentRecord], by key: SortKey, ascending: Bool = true) -> [DigitalEmploymentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalEmploymentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

@@ -6,72 +6,73 @@ import Cards
 
 public enum AnnualCategoryOverrideStatus: String, Codable, CaseIterable, Sendable {
     case expired
+    case reversed
+    case failed
     case onHold
-    case cancelled
-    case approved
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .cancelled: return true
+        case .expired, .reversed, .failed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: AnnualCategoryOverride.
-public struct AnnualCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var channel: String
-    public var accountNumber: String
-    public var customerID: String
-    public var postedAt: Date?
-    public var notes: [String]
     public var interestRate: Double
-    public var sequence: Int64
-    public var memo: String?
+    public var amount: Money
+    public var postedAt: Date?
+    public var feeAmount: Money
     public var riskScore: Double
-    public var settlementDate: Date
-    public var productCode: String
-    public var parentID: String?
-    public var isPrimary: Bool
-    public var branchCode: String
+    public var limitAmount: Money
+    public var effectiveAt: Date
+    public var availableBalance: Money
+    public var customerID: String
+    public var accountNumber: String
+    public var reference: String
+    public var requiresReview: Bool
+    public var tags: [String]
     public var status: AnnualCategoryOverrideStatus
 
-    public init(id: String, channel: String, accountNumber: String, customerID: String, postedAt: Date?, notes: [String], interestRate: Double, sequence: Int64, memo: String?, riskScore: Double, settlementDate: Date, productCode: String, parentID: String?, isPrimary: Bool, branchCode: String, status: AnnualCategoryOverrideStatus) {
+    public init(id: String, channel: String, interestRate: Double, amount: Money, postedAt: Date?, feeAmount: Money, riskScore: Double, limitAmount: Money, effectiveAt: Date, availableBalance: Money, customerID: String, accountNumber: String, reference: String, requiresReview: Bool, tags: [String], status: AnnualCategoryOverrideStatus) {
         self.id = id
         self.channel = channel
-        self.accountNumber = accountNumber
-        self.customerID = customerID
-        self.postedAt = postedAt
-        self.notes = notes
         self.interestRate = interestRate
-        self.sequence = sequence
-        self.memo = memo
+        self.amount = amount
+        self.postedAt = postedAt
+        self.feeAmount = feeAmount
         self.riskScore = riskScore
-        self.settlementDate = settlementDate
-        self.productCode = productCode
-        self.parentID = parentID
-        self.isPrimary = isPrimary
-        self.branchCode = branchCode
+        self.limitAmount = limitAmount
+        self.effectiveAt = effectiveAt
+        self.availableBalance = availableBalance
+        self.customerID = customerID
+        self.accountNumber = accountNumber
+        self.reference = reference
+        self.requiresReview = requiresReview
+        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
         case channel = "channel"
-        case accountNumber = "account_number"
-        case customerID = "customer_i_d"
-        case postedAt = "posted_at"
-        case notes = "notes"
         case interestRate = "interest_rate"
-        case sequence = "sequence"
-        case memo = "memo"
+        case amount = "amount"
+        case postedAt = "posted_at"
+        case feeAmount = "fee_amount"
         case riskScore = "risk_score"
-        case settlementDate = "settlement_date"
-        case productCode = "product_code"
-        case parentID = "parent_i_d"
-        case isPrimary = "is_primary"
-        case branchCode = "branch_code"
+        case limitAmount = "limit_amount"
+        case effectiveAt = "effective_at"
+        case availableBalance = "available_balance"
+        case customerID = "customer_i_d"
+        case accountNumber = "account_number"
+        case reference = "reference"
+        case requiresReview = "requires_review"
+        case tags = "tags"
         case status = "status"
     }
 
@@ -79,66 +80,299 @@ public struct AnnualCategoryOverride: Codable, Hashable, Sendable, Identifiable,
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "account_number", "customer_i_d", "posted_at", "notes", "interest_rate", "sequence", "memo", "risk_score", "settlement_date", "product_code", "parent_i_d", "is_primary", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "interest_rate", "amount", "posted_at", "fee_amount", "risk_score", "limit_amount", "effective_at", "available_balance", "customer_i_d", "account_number", "reference", "requires_review", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
             channel,
-            accountNumber,
-            customerID,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            notes.joined(separator: "|"),
             String(interestRate),
-            String(sequence),
-            (memo ?? ""),
+            MoneyFormatter.format(amount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(feeAmount),
             String(riskScore),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            productCode,
-            (parentID ?? ""),
-            (isPrimary ? "Y" : "N"),
-            branchCode,
+            MoneyFormatter.format(limitAmount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            MoneyFormatter.format(availableBalance),
+            customerID,
+            accountNumber,
+            reference,
+            (requiresReview ? "Y" : "N"),
+            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualCategoryOverride \(id) [\(status.rawValue)] \(channel) · \(accountNumber) · \(customerID) · \(String(sequence))"
+        "AnnualCategoryOverride \(id) [\(status.rawValue)] \(channel) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualCategoryOverride {
         AnnualCategoryOverride(
             id: "\(prefix)-\(seed)",
             channel: "\(prefix)-0-\(seed)",
-            accountNumber: "\(prefix)-1-\(seed)",
-            customerID: "\(prefix)-2-\(seed)",
+            interestRate: Double(seed % 101) / 100.0,
+            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
             postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            notes: ["4", "\(seed)"],
-            interestRate: Double(seed % 105) / 100.0,
-            sequence: Int64(seed &* 17),
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            riskScore: Double(seed % 108) / 100.0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            productCode: "\(prefix)-10-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            isPrimary: seed % 2 == 0,
-            branchCode: "\(prefix)-13-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 105) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-9-\(seed)",
+            accountNumber: "\(prefix)-10-\(seed)",
+            reference: "\(prefix)-11-\(seed)",
+            requiresReview: seed % 2 == 0,
+            tags: ["13", "\(seed)"],
             status: AnnualCategoryOverrideStatus.allCases[seed % AnnualCategoryOverrideStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualCategoryOverride) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualCategoryOverride {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> AnnualCategoryOverride {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> AnnualCategoryOverride {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> AnnualCategoryOverride {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> AnnualCategoryOverride {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> AnnualCategoryOverride {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> AnnualCategoryOverride {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> AnnualCategoryOverride {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> AnnualCategoryOverride {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> AnnualCategoryOverride {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> AnnualCategoryOverride {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> AnnualCategoryOverride {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> AnnualCategoryOverride {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> AnnualCategoryOverride {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> AnnualCategoryOverride {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualCategoryOverrideStatus) -> AnnualCategoryOverride {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case interestRate
+        case amount
+        case feeAmount
+        case riskScore
+        case limitAmount
+        case effectiveAt
+        case availableBalance
+        case customerID
+        case accountNumber
+        case reference
+    }
+
+    public static func sorted(_ records: [AnnualCategoryOverride], by key: SortKey, ascending: Bool = true) -> [AnnualCategoryOverride] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualCategoryOverride]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

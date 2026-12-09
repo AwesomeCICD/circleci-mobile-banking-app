@@ -6,134 +6,315 @@ import IBAN
 import AccountLedger
 
 public enum CrossBorderConsentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case cancelled
+    case approved
     case queued
-    case reversed
-    case settled
+    case pending
     case active
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed, .settled: return true
+        case .reversed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: CrossBorderConsentRecord.
-public struct CrossBorderConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var limitAmount: Money
-    public var settlementDate: Date
-    public var availableBalance: Money
-    public var closedAt: Date?
-    public var currency: CurrencyCode
-    public var customerID: String
+    public var notes: [String]
     public var merchantCategoryCode: Int64
-    public var isReconciled: Bool
-    public var approvedBy: String?
-    public var feeAmount: Money
+    public var exchangeRate: Double
+    public var limitAmount: Money
+    public var sequence: Int64
     public var amount: Money
-    public var isPrimary: Bool
+    public var closedAt: Date?
+    public var postedAt: Date?
+    public var settlementDate: Date
+    public var branchCode: String
+    public var counterpartyIBAN: String
     public var status: CrossBorderConsentRecordStatus
 
-    public init(id: String, externalID: String, limitAmount: Money, settlementDate: Date, availableBalance: Money, closedAt: Date?, currency: CurrencyCode, customerID: String, merchantCategoryCode: Int64, isReconciled: Bool, approvedBy: String?, feeAmount: Money, amount: Money, isPrimary: Bool, status: CrossBorderConsentRecordStatus) {
+    public init(id: String, notes: [String], merchantCategoryCode: Int64, exchangeRate: Double, limitAmount: Money, sequence: Int64, amount: Money, closedAt: Date?, postedAt: Date?, settlementDate: Date, branchCode: String, counterpartyIBAN: String, status: CrossBorderConsentRecordStatus) {
         self.id = id
-        self.externalID = externalID
-        self.limitAmount = limitAmount
-        self.settlementDate = settlementDate
-        self.availableBalance = availableBalance
-        self.closedAt = closedAt
-        self.currency = currency
-        self.customerID = customerID
+        self.notes = notes
         self.merchantCategoryCode = merchantCategoryCode
-        self.isReconciled = isReconciled
-        self.approvedBy = approvedBy
-        self.feeAmount = feeAmount
+        self.exchangeRate = exchangeRate
+        self.limitAmount = limitAmount
+        self.sequence = sequence
         self.amount = amount
-        self.isPrimary = isPrimary
+        self.closedAt = closedAt
+        self.postedAt = postedAt
+        self.settlementDate = settlementDate
+        self.branchCode = branchCode
+        self.counterpartyIBAN = counterpartyIBAN
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case limitAmount = "limit_amount"
-        case settlementDate = "settlement_date"
-        case availableBalance = "available_balance"
-        case closedAt = "closed_at"
-        case currency = "currency"
-        case customerID = "customer_i_d"
+        case notes = "notes"
         case merchantCategoryCode = "merchant_category_code"
-        case isReconciled = "is_reconciled"
-        case approvedBy = "approved_by"
-        case feeAmount = "fee_amount"
+        case exchangeRate = "exchange_rate"
+        case limitAmount = "limit_amount"
+        case sequence = "sequence"
         case amount = "amount"
-        case isPrimary = "is_primary"
+        case closedAt = "closed_at"
+        case postedAt = "posted_at"
+        case settlementDate = "settlement_date"
+        case branchCode = "branch_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "limit_amount", "settlement_date", "available_balance", "closed_at", "currency", "customer_i_d", "merchant_category_code", "is_reconciled", "approved_by", "fee_amount", "amount", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "merchant_category_code", "exchange_rate", "limit_amount", "sequence", "amount", "closed_at", "posted_at", "settlement_date", "branch_code", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            MoneyFormatter.format(limitAmount),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            currency.rawValue,
-            customerID,
+            notes.joined(separator: "|"),
             String(merchantCategoryCode),
-            (isReconciled ? "Y" : "N"),
-            (approvedBy ?? ""),
-            MoneyFormatter.format(feeAmount),
+            String(exchangeRate),
+            MoneyFormatter.format(limitAmount),
+            String(sequence),
             MoneyFormatter.format(amount),
-            (isPrimary ? "Y" : "N"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(settlementDate.timeIntervalSince1970)),
+            branchCode,
+            counterpartyIBAN,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderConsentRecord \(id) [\(status.rawValue)] \(externalID) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance))"
+        "CrossBorderConsentRecord \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(MoneyFormatter.format(limitAmount)) · \(String(sequence)) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderConsentRecord {
         CrossBorderConsentRecord(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            customerID: "\(prefix)-6-\(seed)",
-            merchantCategoryCode: Int64(seed &* 18),
-            isReconciled: seed % 4 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            isPrimary: seed % 2 == 0,
+            notes: ["0", "\(seed)"],
+            merchantCategoryCode: Int64(seed &* 12),
+            exchangeRate: Double(seed % 102) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 15),
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            branchCode: "\(prefix)-9-\(seed)",
+            counterpartyIBAN: "\(prefix)-10-\(seed)",
             status: CrossBorderConsentRecordStatus.allCases[seed % CrossBorderConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderConsentRecord {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderConsentRecordStatus) -> CrossBorderConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case exchangeRate
+        case limitAmount
+        case sequence
+        case amount
+        case settlementDate
+        case branchCode
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [CrossBorderConsentRecord], by key: SortKey, ascending: Bool = true) -> [CrossBorderConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

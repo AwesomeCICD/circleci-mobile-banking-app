@@ -6,150 +6,289 @@ import Cards
 
 public enum InterimPayoutScheduleStatus: String, Codable, CaseIterable, Sendable {
     case inReview
-    case draft
-    case archived
-    case onHold
-    case settled
-    case cancelled
+    case failed
     case pending
+    case cancelled
     case expired
+    case rejected
+    case active
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled, .cancelled, .expired: return true
+        case .failed, .cancelled, .expired, .rejected: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: InterimPayoutSchedule.
-public struct InterimPayoutSchedule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InterimPayoutSchedule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var feeAmount: Money
-    public var approvedBy: String?
-    public var counterpartyIBAN: String
-    public var postedAt: Date?
-    public var exchangeRate: Double
-    public var tags: [String]
-    public var limitAmount: Money
+    public var customerID: String
+    public var accountNumber: String
+    public var isReconciled: Bool
+    public var settlementDate: Date
     public var channel: String
-    public var isPrimary: Bool
-    public var sequence: Int64
-    public var riskScore: Double
-    public var parentID: String?
+    public var externalID: String
+    public var interestRate: Double
     public var memo: String?
-    public var availableBalance: Money
+    public var amount: Money
+    public var parentID: String?
     public var status: InterimPayoutScheduleStatus
 
-    public init(id: String, retryCount: Int64, feeAmount: Money, approvedBy: String?, counterpartyIBAN: String, postedAt: Date?, exchangeRate: Double, tags: [String], limitAmount: Money, channel: String, isPrimary: Bool, sequence: Int64, riskScore: Double, parentID: String?, memo: String?, availableBalance: Money, status: InterimPayoutScheduleStatus) {
+    public init(id: String, customerID: String, accountNumber: String, isReconciled: Bool, settlementDate: Date, channel: String, externalID: String, interestRate: Double, memo: String?, amount: Money, parentID: String?, status: InterimPayoutScheduleStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.feeAmount = feeAmount
-        self.approvedBy = approvedBy
-        self.counterpartyIBAN = counterpartyIBAN
-        self.postedAt = postedAt
-        self.exchangeRate = exchangeRate
-        self.tags = tags
-        self.limitAmount = limitAmount
+        self.customerID = customerID
+        self.accountNumber = accountNumber
+        self.isReconciled = isReconciled
+        self.settlementDate = settlementDate
         self.channel = channel
-        self.isPrimary = isPrimary
-        self.sequence = sequence
-        self.riskScore = riskScore
-        self.parentID = parentID
+        self.externalID = externalID
+        self.interestRate = interestRate
         self.memo = memo
-        self.availableBalance = availableBalance
+        self.amount = amount
+        self.parentID = parentID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case feeAmount = "fee_amount"
-        case approvedBy = "approved_by"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case postedAt = "posted_at"
-        case exchangeRate = "exchange_rate"
-        case tags = "tags"
-        case limitAmount = "limit_amount"
+        case customerID = "customer_i_d"
+        case accountNumber = "account_number"
+        case isReconciled = "is_reconciled"
+        case settlementDate = "settlement_date"
         case channel = "channel"
-        case isPrimary = "is_primary"
-        case sequence = "sequence"
-        case riskScore = "risk_score"
-        case parentID = "parent_i_d"
+        case externalID = "external_i_d"
+        case interestRate = "interest_rate"
         case memo = "memo"
-        case availableBalance = "available_balance"
+        case amount = "amount"
+        case parentID = "parent_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "fee_amount", "approved_by", "counterparty_i_b_a_n", "posted_at", "exchange_rate", "tags", "limit_amount", "channel", "is_primary", "sequence", "risk_score", "parent_i_d", "memo", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "account_number", "is_reconciled", "settlement_date", "channel", "external_i_d", "interest_rate", "memo", "amount", "parent_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            MoneyFormatter.format(feeAmount),
-            (approvedBy ?? ""),
-            counterpartyIBAN,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(exchangeRate),
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(limitAmount),
+            customerID,
+            accountNumber,
+            (isReconciled ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
             channel,
-            (isPrimary ? "Y" : "N"),
-            String(sequence),
-            String(riskScore),
-            (parentID ?? ""),
+            externalID,
+            String(interestRate),
             (memo ?? ""),
-            MoneyFormatter.format(availableBalance),
+            MoneyFormatter.format(amount),
+            (parentID ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InterimPayoutSchedule \(id) [\(status.rawValue)] \(String(retryCount)) · \(MoneyFormatter.format(feeAmount)) · \(counterpartyIBAN) · \(MoneyFormatter.format(limitAmount))"
+        "InterimPayoutSchedule \(id) [\(status.rawValue)] \(customerID) · \(accountNumber) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "INT") -> InterimPayoutSchedule {
         InterimPayoutSchedule(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            exchangeRate: Double(seed % 105) / 100.0,
-            tags: ["6", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-8-\(seed)",
-            isPrimary: seed % 2 == 0,
-            sequence: Int64(seed &* 21),
-            riskScore: Double(seed % 111) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-12-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-13-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-0-\(seed)",
+            accountNumber: "\(prefix)-1-\(seed)",
+            isReconciled: seed % 4 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            channel: "\(prefix)-4-\(seed)",
+            externalID: "\(prefix)-5-\(seed)",
+            interestRate: Double(seed % 106) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
             status: InterimPayoutScheduleStatus.allCases[seed % InterimPayoutScheduleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InterimPayoutSchedule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InterimPayoutSchedule {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> InterimPayoutSchedule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InterimPayoutSchedule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InterimPayoutSchedule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InterimPayoutSchedule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> InterimPayoutSchedule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InterimPayoutSchedule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InterimPayoutSchedule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InterimPayoutSchedule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InterimPayoutSchedule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InterimPayoutSchedule {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: InterimPayoutScheduleStatus) -> InterimPayoutSchedule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case accountNumber
+        case settlementDate
+        case channel
+        case externalID
+        case interestRate
+        case amount
+    }
+
+    public static func sorted(_ records: [InterimPayoutSchedule], by key: SortKey, ascending: Bool = true) -> [InterimPayoutSchedule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InterimPayoutSchedule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

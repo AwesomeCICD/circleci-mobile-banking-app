@@ -5,124 +5,294 @@ import BankingCore
 import Payments
 
 public enum PrivateTierBenefitStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case archived
-    case reversed
+    case pending
     case queued
+    case failed
+    case approved
+    case expired
+    case archived
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .reversed: return true
+        case .failed, .expired, .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: PrivateTierBenefit.
-public struct PrivateTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var productCode: String
-    public var retryCount: Int64
-    public var notes: [String]
-    public var riskScore: Double
-    public var parentID: String?
     public var availableBalance: Money
+    public var reference: String
+    public var sequence: Int64
     public var customerID: String
+    public var parentID: String?
     public var memo: String?
-    public var postedAt: Date?
-    public var channel: String
-    public var accountNumber: String
+    public var notes: [String]
+    public var settlementDate: Date
+    public var riskScore: Double
+    public var counterpartyIBAN: String
     public var status: PrivateTierBenefitStatus
 
-    public init(id: String, productCode: String, retryCount: Int64, notes: [String], riskScore: Double, parentID: String?, availableBalance: Money, customerID: String, memo: String?, postedAt: Date?, channel: String, accountNumber: String, status: PrivateTierBenefitStatus) {
+    public init(id: String, availableBalance: Money, reference: String, sequence: Int64, customerID: String, parentID: String?, memo: String?, notes: [String], settlementDate: Date, riskScore: Double, counterpartyIBAN: String, status: PrivateTierBenefitStatus) {
         self.id = id
-        self.productCode = productCode
-        self.retryCount = retryCount
-        self.notes = notes
-        self.riskScore = riskScore
-        self.parentID = parentID
         self.availableBalance = availableBalance
+        self.reference = reference
+        self.sequence = sequence
         self.customerID = customerID
+        self.parentID = parentID
         self.memo = memo
-        self.postedAt = postedAt
-        self.channel = channel
-        self.accountNumber = accountNumber
+        self.notes = notes
+        self.settlementDate = settlementDate
+        self.riskScore = riskScore
+        self.counterpartyIBAN = counterpartyIBAN
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case productCode = "product_code"
-        case retryCount = "retry_count"
-        case notes = "notes"
-        case riskScore = "risk_score"
-        case parentID = "parent_i_d"
         case availableBalance = "available_balance"
+        case reference = "reference"
+        case sequence = "sequence"
         case customerID = "customer_i_d"
+        case parentID = "parent_i_d"
         case memo = "memo"
-        case postedAt = "posted_at"
-        case channel = "channel"
-        case accountNumber = "account_number"
+        case notes = "notes"
+        case settlementDate = "settlement_date"
+        case riskScore = "risk_score"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "product_code", "retry_count", "notes", "risk_score", "parent_i_d", "available_balance", "customer_i_d", "memo", "posted_at", "channel", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "available_balance", "reference", "sequence", "customer_i_d", "parent_i_d", "memo", "notes", "settlement_date", "risk_score", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            productCode,
-            String(retryCount),
-            notes.joined(separator: "|"),
-            String(riskScore),
-            (parentID ?? ""),
             MoneyFormatter.format(availableBalance),
+            reference,
+            String(sequence),
             customerID,
+            (parentID ?? ""),
             (memo ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            channel,
-            accountNumber,
+            notes.joined(separator: "|"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(riskScore),
+            counterpartyIBAN,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateTierBenefit \(id) [\(status.rawValue)] \(productCode) · \(String(retryCount)) · \(MoneyFormatter.format(availableBalance)) · \(customerID)"
+        "PrivateTierBenefit \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(reference) · \(String(sequence)) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateTierBenefit {
         PrivateTierBenefit(
             id: "\(prefix)-\(seed)",
-            productCode: "\(prefix)-0-\(seed)",
-            retryCount: Int64(seed &* 12),
-            notes: ["2", "\(seed)"],
-            riskScore: Double(seed % 103) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-1-\(seed)",
+            sequence: Int64(seed &* 13),
+            customerID: "\(prefix)-3-\(seed)",
             parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            customerID: "\(prefix)-6-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            channel: "\(prefix)-9-\(seed)",
-            accountNumber: "\(prefix)-10-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            notes: ["6", "\(seed)"],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            riskScore: Double(seed % 108) / 100.0,
+            counterpartyIBAN: "\(prefix)-9-\(seed)",
             status: PrivateTierBenefitStatus.allCases[seed % PrivateTierBenefitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateTierBenefit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateTierBenefit {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> PrivateTierBenefit {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> PrivateTierBenefit {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PrivateTierBenefit {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PrivateTierBenefit {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PrivateTierBenefit {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PrivateTierBenefit {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PrivateTierBenefit {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PrivateTierBenefit {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PrivateTierBenefit {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PrivateTierBenefit {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateTierBenefitStatus) -> PrivateTierBenefit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case reference
+        case sequence
+        case customerID
+        case settlementDate
+        case riskScore
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [PrivateTierBenefit], by key: SortKey, ascending: Bool = true) -> [PrivateTierBenefit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateTierBenefit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

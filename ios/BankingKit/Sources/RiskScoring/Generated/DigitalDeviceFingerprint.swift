@@ -6,67 +6,72 @@ import Cards
 import Limits
 
 public enum DigitalDeviceFingerprintStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case reversed
-    case draft
+    case failed
     case settled
+    case submitted
+    case queued
+    case expired
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled: return true
+        case .failed, .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: DigitalDeviceFingerprint.
-public struct DigitalDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var customerID: String
-    public var approvedBy: String?
-    public var limitAmount: Money
-    public var merchantCategoryCode: Int64
-    public var settlementDate: Date
-    public var retryCount: Int64
-    public var interestRate: Double
     public var currency: CurrencyCode
+    public var counterpartyIBAN: String
+    public var createdAt: Date
+    public var closedAt: Date?
+    public var retryCount: Int64
+    public var requiresReview: Bool
+    public var postedAt: Date?
+    public var sequence: Int64
     public var riskScore: Double
-    public var branchCode: String
-    public var effectiveAt: Date
-    public var availableBalance: Money
+    public var tags: [String]
+    public var reference: String
+    public var exchangeRate: Double
     public var status: DigitalDeviceFingerprintStatus
 
-    public init(id: String, customerID: String, approvedBy: String?, limitAmount: Money, merchantCategoryCode: Int64, settlementDate: Date, retryCount: Int64, interestRate: Double, currency: CurrencyCode, riskScore: Double, branchCode: String, effectiveAt: Date, availableBalance: Money, status: DigitalDeviceFingerprintStatus) {
+    public init(id: String, customerID: String, currency: CurrencyCode, counterpartyIBAN: String, createdAt: Date, closedAt: Date?, retryCount: Int64, requiresReview: Bool, postedAt: Date?, sequence: Int64, riskScore: Double, tags: [String], reference: String, exchangeRate: Double, status: DigitalDeviceFingerprintStatus) {
         self.id = id
         self.customerID = customerID
-        self.approvedBy = approvedBy
-        self.limitAmount = limitAmount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.settlementDate = settlementDate
-        self.retryCount = retryCount
-        self.interestRate = interestRate
         self.currency = currency
+        self.counterpartyIBAN = counterpartyIBAN
+        self.createdAt = createdAt
+        self.closedAt = closedAt
+        self.retryCount = retryCount
+        self.requiresReview = requiresReview
+        self.postedAt = postedAt
+        self.sequence = sequence
         self.riskScore = riskScore
-        self.branchCode = branchCode
-        self.effectiveAt = effectiveAt
-        self.availableBalance = availableBalance
+        self.tags = tags
+        self.reference = reference
+        self.exchangeRate = exchangeRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
         case customerID = "customer_i_d"
-        case approvedBy = "approved_by"
-        case limitAmount = "limit_amount"
-        case merchantCategoryCode = "merchant_category_code"
-        case settlementDate = "settlement_date"
-        case retryCount = "retry_count"
-        case interestRate = "interest_rate"
         case currency = "currency"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case createdAt = "created_at"
+        case closedAt = "closed_at"
+        case retryCount = "retry_count"
+        case requiresReview = "requires_review"
+        case postedAt = "posted_at"
+        case sequence = "sequence"
         case riskScore = "risk_score"
-        case branchCode = "branch_code"
-        case effectiveAt = "effective_at"
-        case availableBalance = "available_balance"
+        case tags = "tags"
+        case reference = "reference"
+        case exchangeRate = "exchange_rate"
         case status = "status"
     }
 
@@ -74,59 +79,268 @@ public struct DigitalDeviceFingerprint: Codable, Hashable, Sendable, Identifiabl
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "approved_by", "limit_amount", "merchant_category_code", "settlement_date", "retry_count", "interest_rate", "currency", "risk_score", "branch_code", "effective_at", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "currency", "counterparty_i_b_a_n", "created_at", "closed_at", "retry_count", "requires_review", "posted_at", "sequence", "risk_score", "tags", "reference", "exchange_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
             customerID,
-            (approvedBy ?? ""),
-            MoneyFormatter.format(limitAmount),
-            String(merchantCategoryCode),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(retryCount),
-            String(interestRate),
             currency.rawValue,
+            counterpartyIBAN,
+            String(Int(createdAt.timeIntervalSince1970)),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(retryCount),
+            (requiresReview ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(sequence),
             String(riskScore),
-            branchCode,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
+            tags.joined(separator: "|"),
+            reference,
+            String(exchangeRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalDeviceFingerprint \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(limitAmount)) · \(String(merchantCategoryCode)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "DigitalDeviceFingerprint \(id) [\(status.rawValue)] \(customerID) · \(counterpartyIBAN) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalDeviceFingerprint {
         DigitalDeviceFingerprint(
             id: "\(prefix)-\(seed)",
             customerID: "\(prefix)-0-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 14),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            retryCount: Int64(seed &* 16),
-            interestRate: Double(seed % 106) / 100.0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            riskScore: Double(seed % 108) / 100.0,
-            branchCode: "\(prefix)-9-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            retryCount: Int64(seed &* 16),
+            requiresReview: seed % 2 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            sequence: Int64(seed &* 19),
+            riskScore: Double(seed % 109) / 100.0,
+            tags: ["10", "\(seed)"],
+            reference: "\(prefix)-11-\(seed)",
+            exchangeRate: Double(seed % 112) / 100.0,
             status: DigitalDeviceFingerprintStatus.allCases[seed % DigitalDeviceFingerprintStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalDeviceFingerprint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalDeviceFingerprintStatus) -> DigitalDeviceFingerprint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case counterpartyIBAN
+        case createdAt
+        case retryCount
+        case sequence
+        case riskScore
+        case reference
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [DigitalDeviceFingerprint], by key: SortKey, ascending: Bool = true) -> [DigitalDeviceFingerprint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalDeviceFingerprint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

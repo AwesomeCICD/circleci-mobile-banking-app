@@ -5,125 +5,268 @@ import BankingCore
 import Payments
 
 public enum CorporateBonusCampaignStatus: String, Codable, CaseIterable, Sendable {
+    case onHold
     case cancelled
-    case pending
+    case submitted
+    case active
     case settled
-    case expired
-    case queued
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .settled, .expired: return true
+        case .cancelled, .settled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: CorporateBonusCampaign.
-public struct CorporateBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var effectiveAt: Date
+    public var availableBalance: Money
     public var parentID: String?
-    public var approvedBy: String?
-    public var postedAt: Date?
-    public var accountNumber: String
-    public var retryCount: Int64
-    public var channel: String
-    public var tags: [String]
-    public var merchantCategoryCode: Int64
-    public var riskScore: Double
-    public var interestRate: Double
-    public var productCode: String
+    public var requiresReview: Bool
+    public var region: String
+    public var exchangeRate: Double
+    public var amount: Money
+    public var currency: CurrencyCode
+    public var settlementDate: Date
     public var status: CorporateBonusCampaignStatus
 
-    public init(id: String, parentID: String?, approvedBy: String?, postedAt: Date?, accountNumber: String, retryCount: Int64, channel: String, tags: [String], merchantCategoryCode: Int64, riskScore: Double, interestRate: Double, productCode: String, status: CorporateBonusCampaignStatus) {
+    public init(id: String, effectiveAt: Date, availableBalance: Money, parentID: String?, requiresReview: Bool, region: String, exchangeRate: Double, amount: Money, currency: CurrencyCode, settlementDate: Date, status: CorporateBonusCampaignStatus) {
         self.id = id
+        self.effectiveAt = effectiveAt
+        self.availableBalance = availableBalance
         self.parentID = parentID
-        self.approvedBy = approvedBy
-        self.postedAt = postedAt
-        self.accountNumber = accountNumber
-        self.retryCount = retryCount
-        self.channel = channel
-        self.tags = tags
-        self.merchantCategoryCode = merchantCategoryCode
-        self.riskScore = riskScore
-        self.interestRate = interestRate
-        self.productCode = productCode
+        self.requiresReview = requiresReview
+        self.region = region
+        self.exchangeRate = exchangeRate
+        self.amount = amount
+        self.currency = currency
+        self.settlementDate = settlementDate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case effectiveAt = "effective_at"
+        case availableBalance = "available_balance"
         case parentID = "parent_i_d"
-        case approvedBy = "approved_by"
-        case postedAt = "posted_at"
-        case accountNumber = "account_number"
-        case retryCount = "retry_count"
-        case channel = "channel"
-        case tags = "tags"
-        case merchantCategoryCode = "merchant_category_code"
-        case riskScore = "risk_score"
-        case interestRate = "interest_rate"
-        case productCode = "product_code"
+        case requiresReview = "requires_review"
+        case region = "region"
+        case exchangeRate = "exchange_rate"
+        case amount = "amount"
+        case currency = "currency"
+        case settlementDate = "settlement_date"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "approved_by", "posted_at", "account_number", "retry_count", "channel", "tags", "merchant_category_code", "risk_score", "interest_rate", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "available_balance", "parent_i_d", "requires_review", "region", "exchange_rate", "amount", "currency", "settlement_date", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            MoneyFormatter.format(availableBalance),
             (parentID ?? ""),
-            (approvedBy ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            accountNumber,
-            String(retryCount),
-            channel,
-            tags.joined(separator: "|"),
-            String(merchantCategoryCode),
-            String(riskScore),
-            String(interestRate),
-            productCode,
+            (requiresReview ? "Y" : "N"),
+            region,
+            String(exchangeRate),
+            MoneyFormatter.format(amount),
+            currency.rawValue,
+            String(Int(settlementDate.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateBonusCampaign \(id) [\(status.rawValue)] \(accountNumber) · \(String(retryCount)) · \(channel) · \(String(merchantCategoryCode))"
+        "CorporateBonusCampaign \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance)) · \(region) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateBonusCampaign {
         CorporateBonusCampaign(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            accountNumber: "\(prefix)-3-\(seed)",
-            retryCount: Int64(seed &* 15),
-            channel: "\(prefix)-5-\(seed)",
-            tags: ["6", "\(seed)"],
-            merchantCategoryCode: Int64(seed &* 18),
-            riskScore: Double(seed % 108) / 100.0,
-            interestRate: Double(seed % 109) / 100.0,
-            productCode: "\(prefix)-10-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            requiresReview: seed % 2 == 0,
+            region: "\(prefix)-4-\(seed)",
+            exchangeRate: Double(seed % 105) / 100.0,
+            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             status: CorporateBonusCampaignStatus.allCases[seed % CorporateBonusCampaignStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateBonusCampaign) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateBonusCampaign {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CorporateBonusCampaign {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CorporateBonusCampaign {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CorporateBonusCampaign {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CorporateBonusCampaign {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CorporateBonusCampaign {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CorporateBonusCampaign {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CorporateBonusCampaign {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CorporateBonusCampaign {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CorporateBonusCampaign {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateBonusCampaignStatus) -> CorporateBonusCampaign {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case availableBalance
+        case region
+        case exchangeRate
+        case amount
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [CorporateBonusCampaign], by key: SortKey, ascending: Bool = true) -> [CorporateBonusCampaign] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateBonusCampaign]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

@@ -5,112 +5,268 @@ import BankingCore
 import Cards
 
 public enum JointMerchantContactStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case draft
-    case failed
-    case onHold
-    case queued
+    case settled
+    case inReview
+    case expired
     case reversed
+    case submitted
+    case approved
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed, .reversed: return true
+        case .settled, .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: JointMerchantContact.
-public struct JointMerchantContact: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointMerchantContact: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var sequence: Int64
+    public var reference: String
     public var currency: CurrencyCode
-    public var amount: Money
-    public var branchCode: String
+    public var customerID: String
     public var retryCount: Int64
-    public var isReconciled: Bool
-    public var tags: [String]
-    public var riskScore: Double
-    public var limitAmount: Money
+    public var isPrimary: Bool
+    public var merchantCategoryCode: Int64
+    public var branchCode: String
+    public var approvedBy: String?
+    public var settlementDate: Date
     public var status: JointMerchantContactStatus
 
-    public init(id: String, sequence: Int64, currency: CurrencyCode, amount: Money, branchCode: String, retryCount: Int64, isReconciled: Bool, tags: [String], riskScore: Double, limitAmount: Money, status: JointMerchantContactStatus) {
+    public init(id: String, reference: String, currency: CurrencyCode, customerID: String, retryCount: Int64, isPrimary: Bool, merchantCategoryCode: Int64, branchCode: String, approvedBy: String?, settlementDate: Date, status: JointMerchantContactStatus) {
         self.id = id
-        self.sequence = sequence
+        self.reference = reference
         self.currency = currency
-        self.amount = amount
-        self.branchCode = branchCode
+        self.customerID = customerID
         self.retryCount = retryCount
-        self.isReconciled = isReconciled
-        self.tags = tags
-        self.riskScore = riskScore
-        self.limitAmount = limitAmount
+        self.isPrimary = isPrimary
+        self.merchantCategoryCode = merchantCategoryCode
+        self.branchCode = branchCode
+        self.approvedBy = approvedBy
+        self.settlementDate = settlementDate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case sequence = "sequence"
+        case reference = "reference"
         case currency = "currency"
-        case amount = "amount"
-        case branchCode = "branch_code"
+        case customerID = "customer_i_d"
         case retryCount = "retry_count"
-        case isReconciled = "is_reconciled"
-        case tags = "tags"
-        case riskScore = "risk_score"
-        case limitAmount = "limit_amount"
+        case isPrimary = "is_primary"
+        case merchantCategoryCode = "merchant_category_code"
+        case branchCode = "branch_code"
+        case approvedBy = "approved_by"
+        case settlementDate = "settlement_date"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "sequence", "currency", "amount", "branch_code", "retry_count", "is_reconciled", "tags", "risk_score", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "reference", "currency", "customer_i_d", "retry_count", "is_primary", "merchant_category_code", "branch_code", "approved_by", "settlement_date", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(sequence),
+            reference,
             currency.rawValue,
-            MoneyFormatter.format(amount),
-            branchCode,
+            customerID,
             String(retryCount),
-            (isReconciled ? "Y" : "N"),
-            tags.joined(separator: "|"),
-            String(riskScore),
-            MoneyFormatter.format(limitAmount),
+            (isPrimary ? "Y" : "N"),
+            String(merchantCategoryCode),
+            branchCode,
+            (approvedBy ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointMerchantContact \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(amount)) · \(branchCode) · \(String(retryCount))"
+        "JointMerchantContact \(id) [\(status.rawValue)] \(reference) · \(customerID) · \(String(retryCount)) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointMerchantContact {
         JointMerchantContact(
             id: "\(prefix)-\(seed)",
-            sequence: Int64(seed &* 11),
+            reference: "\(prefix)-0-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            branchCode: "\(prefix)-3-\(seed)",
-            retryCount: Int64(seed &* 15),
-            isReconciled: seed % 4 == 0,
-            tags: ["6", "\(seed)"],
-            riskScore: Double(seed % 107) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-2-\(seed)",
+            retryCount: Int64(seed &* 14),
+            isPrimary: seed % 3 == 0,
+            merchantCategoryCode: Int64(seed &* 16),
+            branchCode: "\(prefix)-6-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             status: JointMerchantContactStatus.allCases[seed % JointMerchantContactStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointMerchantContact) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointMerchantContact {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withReference(_ value: String) -> JointMerchantContact {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> JointMerchantContact {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> JointMerchantContact {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> JointMerchantContact {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> JointMerchantContact {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointMerchantContact {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> JointMerchantContact {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> JointMerchantContact {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> JointMerchantContact {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointMerchantContactStatus) -> JointMerchantContact {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case customerID
+        case retryCount
+        case merchantCategoryCode
+        case branchCode
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [JointMerchantContact], by key: SortKey, ascending: Bool = true) -> [JointMerchantContact] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointMerchantContact]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

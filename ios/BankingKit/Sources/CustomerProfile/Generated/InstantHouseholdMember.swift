@@ -4,113 +4,319 @@ import Foundation
 import BankingCore
 
 public enum InstantHouseholdMemberStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case rejected
-    case reversed
-    case approved
-    case active
     case pending
-    case expired
+    case settled
+    case failed
+    case approved
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .rejected, .reversed, .expired: return true
+        case .settled, .failed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: InstantHouseholdMember.
-public struct InstantHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantHouseholdMember: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var parentID: String?
-    public var counterpartyIBAN: String
-    public var merchantCategoryCode: Int64
-    public var isPrimary: Bool
+    public var isReconciled: Bool
+    public var sequence: Int64
+    public var riskScore: Double
     public var productCode: String
+    public var branchCode: String
+    public var interestRate: Double
+    public var effectiveAt: Date
+    public var limitAmount: Money
+    public var amount: Money
     public var retryCount: Int64
-    public var reference: String
-    public var externalID: String
-    public var createdAt: Date
+    public var isPrimary: Bool
     public var status: InstantHouseholdMemberStatus
 
-    public init(id: String, parentID: String?, counterpartyIBAN: String, merchantCategoryCode: Int64, isPrimary: Bool, productCode: String, retryCount: Int64, reference: String, externalID: String, createdAt: Date, status: InstantHouseholdMemberStatus) {
+    public init(id: String, isReconciled: Bool, sequence: Int64, riskScore: Double, productCode: String, branchCode: String, interestRate: Double, effectiveAt: Date, limitAmount: Money, amount: Money, retryCount: Int64, isPrimary: Bool, status: InstantHouseholdMemberStatus) {
         self.id = id
-        self.parentID = parentID
-        self.counterpartyIBAN = counterpartyIBAN
-        self.merchantCategoryCode = merchantCategoryCode
-        self.isPrimary = isPrimary
+        self.isReconciled = isReconciled
+        self.sequence = sequence
+        self.riskScore = riskScore
         self.productCode = productCode
+        self.branchCode = branchCode
+        self.interestRate = interestRate
+        self.effectiveAt = effectiveAt
+        self.limitAmount = limitAmount
+        self.amount = amount
         self.retryCount = retryCount
-        self.reference = reference
-        self.externalID = externalID
-        self.createdAt = createdAt
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case parentID = "parent_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case merchantCategoryCode = "merchant_category_code"
-        case isPrimary = "is_primary"
+        case isReconciled = "is_reconciled"
+        case sequence = "sequence"
+        case riskScore = "risk_score"
         case productCode = "product_code"
+        case branchCode = "branch_code"
+        case interestRate = "interest_rate"
+        case effectiveAt = "effective_at"
+        case limitAmount = "limit_amount"
+        case amount = "amount"
         case retryCount = "retry_count"
-        case reference = "reference"
-        case externalID = "external_i_d"
-        case createdAt = "created_at"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "counterparty_i_b_a_n", "merchant_category_code", "is_primary", "product_code", "retry_count", "reference", "external_i_d", "created_at", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "sequence", "risk_score", "product_code", "branch_code", "interest_rate", "effective_at", "limit_amount", "amount", "retry_count", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (parentID ?? ""),
-            counterpartyIBAN,
-            String(merchantCategoryCode),
-            (isPrimary ? "Y" : "N"),
+            (isReconciled ? "Y" : "N"),
+            String(sequence),
+            String(riskScore),
             productCode,
+            branchCode,
+            String(interestRate),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            MoneyFormatter.format(limitAmount),
+            MoneyFormatter.format(amount),
             String(retryCount),
-            reference,
-            externalID,
-            String(Int(createdAt.timeIntervalSince1970)),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantHouseholdMember \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(merchantCategoryCode)) · \(productCode) · \(String(retryCount))"
+        "InstantHouseholdMember \(id) [\(status.rawValue)] \(String(sequence)) · \(productCode) · \(branchCode) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantHouseholdMember {
         InstantHouseholdMember(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            merchantCategoryCode: Int64(seed &* 13),
-            isPrimary: seed % 2 == 0,
-            productCode: "\(prefix)-4-\(seed)",
-            retryCount: Int64(seed &* 16),
-            reference: "\(prefix)-6-\(seed)",
-            externalID: "\(prefix)-7-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            isReconciled: seed % 2 == 0,
+            sequence: Int64(seed &* 12),
+            riskScore: Double(seed % 102) / 100.0,
+            productCode: "\(prefix)-3-\(seed)",
+            branchCode: "\(prefix)-4-\(seed)",
+            interestRate: Double(seed % 105) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 20),
+            isPrimary: seed % 3 == 0,
             status: InstantHouseholdMemberStatus.allCases[seed % InstantHouseholdMemberStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantHouseholdMember) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantHouseholdMember {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InstantHouseholdMember {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> InstantHouseholdMember {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> InstantHouseholdMember {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> InstantHouseholdMember {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> InstantHouseholdMember {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InstantHouseholdMember {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InstantHouseholdMember {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> InstantHouseholdMember {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InstantHouseholdMember {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InstantHouseholdMember {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InstantHouseholdMember {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantHouseholdMemberStatus) -> InstantHouseholdMember {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case riskScore
+        case productCode
+        case branchCode
+        case interestRate
+        case effectiveAt
+        case limitAmount
+        case amount
+        case retryCount
+    }
+
+    public static func sorted(_ records: [InstantHouseholdMember], by key: SortKey, ascending: Bool = true) -> [InstantHouseholdMember] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantHouseholdMember]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

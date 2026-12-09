@@ -6,125 +6,268 @@ import IBAN
 import AccountLedger
 
 public enum MerchantKycReviewStatus: String, Codable, CaseIterable, Sendable {
-    case pending
+    case approved
     case active
-    case expired
-    case submitted
-    case settled
-    case rejected
+    case draft
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .settled, .rejected: return true
+        case .archived: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: MerchantKycReview.
-public struct MerchantKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct MerchantKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var requiresReview: Bool
-    public var merchantCategoryCode: Int64
-    public var notes: [String]
-    public var closedAt: Date?
-    public var customerID: String
-    public var interestRate: Double
-    public var branchCode: String
-    public var exchangeRate: Double
-    public var retryCount: Int64
+    public var feeAmount: Money
+    public var effectiveAt: Date
+    public var currency: CurrencyCode
     public var limitAmount: Money
-    public var riskScore: Double
+    public var isPrimary: Bool
+    public var approvedBy: String?
+    public var reference: String
+    public var amount: Money
+    public var channel: String
     public var status: MerchantKycReviewStatus
 
-    public init(id: String, requiresReview: Bool, merchantCategoryCode: Int64, notes: [String], closedAt: Date?, customerID: String, interestRate: Double, branchCode: String, exchangeRate: Double, retryCount: Int64, limitAmount: Money, riskScore: Double, status: MerchantKycReviewStatus) {
+    public init(id: String, feeAmount: Money, effectiveAt: Date, currency: CurrencyCode, limitAmount: Money, isPrimary: Bool, approvedBy: String?, reference: String, amount: Money, channel: String, status: MerchantKycReviewStatus) {
         self.id = id
-        self.requiresReview = requiresReview
-        self.merchantCategoryCode = merchantCategoryCode
-        self.notes = notes
-        self.closedAt = closedAt
-        self.customerID = customerID
-        self.interestRate = interestRate
-        self.branchCode = branchCode
-        self.exchangeRate = exchangeRate
-        self.retryCount = retryCount
+        self.feeAmount = feeAmount
+        self.effectiveAt = effectiveAt
+        self.currency = currency
         self.limitAmount = limitAmount
-        self.riskScore = riskScore
+        self.isPrimary = isPrimary
+        self.approvedBy = approvedBy
+        self.reference = reference
+        self.amount = amount
+        self.channel = channel
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case requiresReview = "requires_review"
-        case merchantCategoryCode = "merchant_category_code"
-        case notes = "notes"
-        case closedAt = "closed_at"
-        case customerID = "customer_i_d"
-        case interestRate = "interest_rate"
-        case branchCode = "branch_code"
-        case exchangeRate = "exchange_rate"
-        case retryCount = "retry_count"
+        case feeAmount = "fee_amount"
+        case effectiveAt = "effective_at"
+        case currency = "currency"
         case limitAmount = "limit_amount"
-        case riskScore = "risk_score"
+        case isPrimary = "is_primary"
+        case approvedBy = "approved_by"
+        case reference = "reference"
+        case amount = "amount"
+        case channel = "channel"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "requires_review", "merchant_category_code", "notes", "closed_at", "customer_i_d", "interest_rate", "branch_code", "exchange_rate", "retry_count", "limit_amount", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "fee_amount", "effective_at", "currency", "limit_amount", "is_primary", "approved_by", "reference", "amount", "channel", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (requiresReview ? "Y" : "N"),
-            String(merchantCategoryCode),
-            notes.joined(separator: "|"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            customerID,
-            String(interestRate),
-            branchCode,
-            String(exchangeRate),
-            String(retryCount),
+            MoneyFormatter.format(feeAmount),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            currency.rawValue,
             MoneyFormatter.format(limitAmount),
-            String(riskScore),
+            (isPrimary ? "Y" : "N"),
+            (approvedBy ?? ""),
+            reference,
+            MoneyFormatter.format(amount),
+            channel,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "MerchantKycReview \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(customerID) · \(branchCode) · \(String(retryCount))"
+        "MerchantKycReview \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "MER") -> MerchantKycReview {
         MerchantKycReview(
             id: "\(prefix)-\(seed)",
-            requiresReview: seed % 2 == 0,
-            merchantCategoryCode: Int64(seed &* 12),
-            notes: ["2", "\(seed)"],
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            customerID: "\(prefix)-4-\(seed)",
-            interestRate: Double(seed % 105) / 100.0,
-            branchCode: "\(prefix)-6-\(seed)",
-            exchangeRate: Double(seed % 107) / 100.0,
-            retryCount: Int64(seed &* 19),
-            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            riskScore: Double(seed % 110) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            isPrimary: seed % 3 == 0,
+            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            reference: "\(prefix)-6-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-8-\(seed)",
             status: MerchantKycReviewStatus.allCases[seed % MerchantKycReviewStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: MerchantKycReview) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> MerchantKycReview {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.reference = Redaction.mask(reference)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> MerchantKycReview {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> MerchantKycReview {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> MerchantKycReview {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> MerchantKycReview {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> MerchantKycReview {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> MerchantKycReview {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> MerchantKycReview {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> MerchantKycReview {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> MerchantKycReview {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withStatus(_ value: MerchantKycReviewStatus) -> MerchantKycReview {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case effectiveAt
+        case limitAmount
+        case reference
+        case amount
+        case channel
+    }
+
+    public static func sorted(_ records: [MerchantKycReview], by key: SortKey, ascending: Bool = true) -> [MerchantKycReview] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [MerchantKycReview]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

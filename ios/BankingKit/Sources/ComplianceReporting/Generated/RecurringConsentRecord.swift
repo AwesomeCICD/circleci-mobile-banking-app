@@ -6,114 +6,352 @@ import IBAN
 import AccountLedger
 
 public enum RecurringConsentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case failed
-    case expired
-    case reversed
+    case active
     case approved
-    case submitted
-    case draft
     case settled
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .expired, .reversed, .settled: return true
+        case .settled: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: RecurringConsentRecord.
-public struct RecurringConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var feeAmount: Money
-    public var parentID: String?
-    public var retryCount: Int64
-    public var branchCode: String
-    public var channel: String
+    public var exchangeRate: Double
+    public var isReconciled: Bool
+    public var reference: String
     public var approvedBy: String?
-    public var requiresReview: Bool
+    public var feeAmount: Money
+    public var createdAt: Date
+    public var customerID: String
+    public var merchantCategoryCode: Int64
+    public var accountNumber: String
+    public var productCode: String
     public var isPrimary: Bool
+    public var currency: CurrencyCode
+    public var parentID: String?
+    public var tags: [String]
     public var status: RecurringConsentRecordStatus
 
-    public init(id: String, amount: Money, feeAmount: Money, parentID: String?, retryCount: Int64, branchCode: String, channel: String, approvedBy: String?, requiresReview: Bool, isPrimary: Bool, status: RecurringConsentRecordStatus) {
+    public init(id: String, exchangeRate: Double, isReconciled: Bool, reference: String, approvedBy: String?, feeAmount: Money, createdAt: Date, customerID: String, merchantCategoryCode: Int64, accountNumber: String, productCode: String, isPrimary: Bool, currency: CurrencyCode, parentID: String?, tags: [String], status: RecurringConsentRecordStatus) {
         self.id = id
-        self.amount = amount
-        self.feeAmount = feeAmount
-        self.parentID = parentID
-        self.retryCount = retryCount
-        self.branchCode = branchCode
-        self.channel = channel
+        self.exchangeRate = exchangeRate
+        self.isReconciled = isReconciled
+        self.reference = reference
         self.approvedBy = approvedBy
-        self.requiresReview = requiresReview
+        self.feeAmount = feeAmount
+        self.createdAt = createdAt
+        self.customerID = customerID
+        self.merchantCategoryCode = merchantCategoryCode
+        self.accountNumber = accountNumber
+        self.productCode = productCode
         self.isPrimary = isPrimary
+        self.currency = currency
+        self.parentID = parentID
+        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case feeAmount = "fee_amount"
-        case parentID = "parent_i_d"
-        case retryCount = "retry_count"
-        case branchCode = "branch_code"
-        case channel = "channel"
+        case exchangeRate = "exchange_rate"
+        case isReconciled = "is_reconciled"
+        case reference = "reference"
         case approvedBy = "approved_by"
-        case requiresReview = "requires_review"
+        case feeAmount = "fee_amount"
+        case createdAt = "created_at"
+        case customerID = "customer_i_d"
+        case merchantCategoryCode = "merchant_category_code"
+        case accountNumber = "account_number"
+        case productCode = "product_code"
         case isPrimary = "is_primary"
+        case currency = "currency"
+        case parentID = "parent_i_d"
+        case tags = "tags"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "fee_amount", "parent_i_d", "retry_count", "branch_code", "channel", "approved_by", "requires_review", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "is_reconciled", "reference", "approved_by", "fee_amount", "created_at", "customer_i_d", "merchant_category_code", "account_number", "product_code", "is_primary", "currency", "parent_i_d", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            MoneyFormatter.format(feeAmount),
-            (parentID ?? ""),
-            String(retryCount),
-            branchCode,
-            channel,
+            String(exchangeRate),
+            (isReconciled ? "Y" : "N"),
+            reference,
             (approvedBy ?? ""),
-            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(feeAmount),
+            String(Int(createdAt.timeIntervalSince1970)),
+            customerID,
+            String(merchantCategoryCode),
+            accountNumber,
+            productCode,
             (isPrimary ? "Y" : "N"),
+            currency.rawValue,
+            (parentID ?? ""),
+            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringConsentRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(feeAmount)) · \(String(retryCount)) · \(branchCode)"
+        "RecurringConsentRecord \(id) [\(status.rawValue)] \(reference) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringConsentRecord {
         RecurringConsentRecord(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            retryCount: Int64(seed &* 14),
-            branchCode: "\(prefix)-4-\(seed)",
-            channel: "\(prefix)-5-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            requiresReview: seed % 3 == 0,
-            isPrimary: seed % 4 == 0,
+            exchangeRate: Double(seed % 100) / 100.0,
+            isReconciled: seed % 3 == 0,
+            reference: "\(prefix)-2-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            customerID: "\(prefix)-6-\(seed)",
+            merchantCategoryCode: Int64(seed &* 18),
+            accountNumber: "\(prefix)-8-\(seed)",
+            productCode: "\(prefix)-9-\(seed)",
+            isPrimary: seed % 3 == 0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            parentID: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            tags: ["13", "\(seed)"],
             status: RecurringConsentRecordStatus.allCases[seed % RecurringConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringConsentRecord {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RecurringConsentRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RecurringConsentRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RecurringConsentRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RecurringConsentRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RecurringConsentRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RecurringConsentRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RecurringConsentRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RecurringConsentRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RecurringConsentRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RecurringConsentRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RecurringConsentRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RecurringConsentRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RecurringConsentRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RecurringConsentRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringConsentRecordStatus) -> RecurringConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case reference
+        case feeAmount
+        case createdAt
+        case customerID
+        case merchantCategoryCode
+        case accountNumber
+        case productCode
+    }
+
+    public static func sorted(_ records: [RecurringConsentRecord], by key: SortKey, ascending: Bool = true) -> [RecurringConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

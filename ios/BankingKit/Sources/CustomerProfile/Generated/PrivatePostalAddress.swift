@@ -4,135 +4,331 @@ import Foundation
 import BankingCore
 
 public enum PrivatePostalAddressStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case queued
-    case submitted
     case cancelled
+    case inReview
+    case reversed
+    case failed
+    case submitted
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .cancelled: return true
+        case .cancelled, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: PrivatePostalAddress.
-public struct PrivatePostalAddress: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivatePostalAddress: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var reference: String
-    public var accountNumber: String
-    public var branchCode: String
-    public var approvedBy: String?
-    public var memo: String?
+    public var currency: CurrencyCode
+    public var merchantCategoryCode: Int64
+    public var exchangeRate: Double
     public var riskScore: Double
-    public var parentID: String?
-    public var isReconciled: Bool
-    public var productCode: String
-    public var amount: Money
+    public var tags: [String]
+    public var reference: String
+    public var region: String
     public var channel: String
-    public var customerID: String
+    public var retryCount: Int64
+    public var closedAt: Date?
+    public var effectiveAt: Date
+    public var counterpartyIBAN: String
     public var status: PrivatePostalAddressStatus
 
-    public init(id: String, region: String, reference: String, accountNumber: String, branchCode: String, approvedBy: String?, memo: String?, riskScore: Double, parentID: String?, isReconciled: Bool, productCode: String, amount: Money, channel: String, customerID: String, status: PrivatePostalAddressStatus) {
+    public init(id: String, currency: CurrencyCode, merchantCategoryCode: Int64, exchangeRate: Double, riskScore: Double, tags: [String], reference: String, region: String, channel: String, retryCount: Int64, closedAt: Date?, effectiveAt: Date, counterpartyIBAN: String, status: PrivatePostalAddressStatus) {
         self.id = id
-        self.region = region
-        self.reference = reference
-        self.accountNumber = accountNumber
-        self.branchCode = branchCode
-        self.approvedBy = approvedBy
-        self.memo = memo
+        self.currency = currency
+        self.merchantCategoryCode = merchantCategoryCode
+        self.exchangeRate = exchangeRate
         self.riskScore = riskScore
-        self.parentID = parentID
-        self.isReconciled = isReconciled
-        self.productCode = productCode
-        self.amount = amount
+        self.tags = tags
+        self.reference = reference
+        self.region = region
         self.channel = channel
-        self.customerID = customerID
+        self.retryCount = retryCount
+        self.closedAt = closedAt
+        self.effectiveAt = effectiveAt
+        self.counterpartyIBAN = counterpartyIBAN
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case reference = "reference"
-        case accountNumber = "account_number"
-        case branchCode = "branch_code"
-        case approvedBy = "approved_by"
-        case memo = "memo"
+        case currency = "currency"
+        case merchantCategoryCode = "merchant_category_code"
+        case exchangeRate = "exchange_rate"
         case riskScore = "risk_score"
-        case parentID = "parent_i_d"
-        case isReconciled = "is_reconciled"
-        case productCode = "product_code"
-        case amount = "amount"
+        case tags = "tags"
+        case reference = "reference"
+        case region = "region"
         case channel = "channel"
-        case customerID = "customer_i_d"
+        case retryCount = "retry_count"
+        case closedAt = "closed_at"
+        case effectiveAt = "effective_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "reference", "account_number", "branch_code", "approved_by", "memo", "risk_score", "parent_i_d", "is_reconciled", "product_code", "amount", "channel", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "merchant_category_code", "exchange_rate", "risk_score", "tags", "reference", "region", "channel", "retry_count", "closed_at", "effective_at", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            reference,
-            accountNumber,
-            branchCode,
-            (approvedBy ?? ""),
-            (memo ?? ""),
+            currency.rawValue,
+            String(merchantCategoryCode),
+            String(exchangeRate),
             String(riskScore),
-            (parentID ?? ""),
-            (isReconciled ? "Y" : "N"),
-            productCode,
-            MoneyFormatter.format(amount),
+            tags.joined(separator: "|"),
+            reference,
+            region,
             channel,
-            customerID,
+            String(retryCount),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            counterpartyIBAN,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivatePostalAddress \(id) [\(status.rawValue)] \(region) · \(reference) · \(accountNumber) · \(branchCode)"
+        "PrivatePostalAddress \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(reference) · \(region) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivatePostalAddress {
         PrivatePostalAddress(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            reference: "\(prefix)-1-\(seed)",
-            accountNumber: "\(prefix)-2-\(seed)",
-            branchCode: "\(prefix)-3-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            riskScore: Double(seed % 106) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            isReconciled: seed % 4 == 0,
-            productCode: "\(prefix)-9-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-11-\(seed)",
-            customerID: "\(prefix)-12-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            merchantCategoryCode: Int64(seed &* 12),
+            exchangeRate: Double(seed % 102) / 100.0,
+            riskScore: Double(seed % 103) / 100.0,
+            tags: ["4", "\(seed)"],
+            reference: "\(prefix)-5-\(seed)",
+            region: "\(prefix)-6-\(seed)",
+            channel: "\(prefix)-7-\(seed)",
+            retryCount: Int64(seed &* 19),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            counterpartyIBAN: "\(prefix)-11-\(seed)",
             status: PrivatePostalAddressStatus.allCases[seed % PrivatePostalAddressStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivatePostalAddress) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivatePostalAddress {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PrivatePostalAddress {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PrivatePostalAddress {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> PrivatePostalAddress {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PrivatePostalAddress {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> PrivatePostalAddress {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> PrivatePostalAddress {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PrivatePostalAddress {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PrivatePostalAddress {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PrivatePostalAddress {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PrivatePostalAddress {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PrivatePostalAddress {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PrivatePostalAddress {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivatePostalAddressStatus) -> PrivatePostalAddress {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case exchangeRate
+        case riskScore
+        case reference
+        case region
+        case channel
+        case retryCount
+        case effectiveAt
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [PrivatePostalAddress], by key: SortKey, ascending: Bool = true) -> [PrivatePostalAddress] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivatePostalAddress]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

@@ -5,111 +5,297 @@ import BankingCore
 import AccountLedger
 
 public enum BatchTransactionGroupStatus: String, Codable, CaseIterable, Sendable {
-    case approved
+    case cancelled
     case archived
+    case inReview
     case submitted
-    case settled
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled: return true
+        case .cancelled, .archived: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: BatchTransactionGroup.
-public struct BatchTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var availableBalance: Money
-    public var sequence: Int64
-    public var isPrimary: Bool
-    public var closedAt: Date?
     public var amount: Money
-    public var tags: [String]
+    public var isPrimary: Bool
+    public var memo: String?
+    public var accountNumber: String
+    public var sequence: Int64
+    public var requiresReview: Bool
+    public var isReconciled: Bool
+    public var settlementDate: Date
     public var riskScore: Double
-    public var limitAmount: Money
-    public var notes: [String]
+    public var tags: [String]
+    public var effectiveAt: Date
     public var status: BatchTransactionGroupStatus
 
-    public init(id: String, availableBalance: Money, sequence: Int64, isPrimary: Bool, closedAt: Date?, amount: Money, tags: [String], riskScore: Double, limitAmount: Money, notes: [String], status: BatchTransactionGroupStatus) {
+    public init(id: String, amount: Money, isPrimary: Bool, memo: String?, accountNumber: String, sequence: Int64, requiresReview: Bool, isReconciled: Bool, settlementDate: Date, riskScore: Double, tags: [String], effectiveAt: Date, status: BatchTransactionGroupStatus) {
         self.id = id
-        self.availableBalance = availableBalance
-        self.sequence = sequence
-        self.isPrimary = isPrimary
-        self.closedAt = closedAt
         self.amount = amount
-        self.tags = tags
+        self.isPrimary = isPrimary
+        self.memo = memo
+        self.accountNumber = accountNumber
+        self.sequence = sequence
+        self.requiresReview = requiresReview
+        self.isReconciled = isReconciled
+        self.settlementDate = settlementDate
         self.riskScore = riskScore
-        self.limitAmount = limitAmount
-        self.notes = notes
+        self.tags = tags
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case availableBalance = "available_balance"
-        case sequence = "sequence"
-        case isPrimary = "is_primary"
-        case closedAt = "closed_at"
         case amount = "amount"
-        case tags = "tags"
+        case isPrimary = "is_primary"
+        case memo = "memo"
+        case accountNumber = "account_number"
+        case sequence = "sequence"
+        case requiresReview = "requires_review"
+        case isReconciled = "is_reconciled"
+        case settlementDate = "settlement_date"
         case riskScore = "risk_score"
-        case limitAmount = "limit_amount"
-        case notes = "notes"
+        case tags = "tags"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "available_balance", "sequence", "is_primary", "closed_at", "amount", "tags", "risk_score", "limit_amount", "notes", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "is_primary", "memo", "account_number", "sequence", "requires_review", "is_reconciled", "settlement_date", "risk_score", "tags", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(availableBalance),
-            String(sequence),
-            (isPrimary ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             MoneyFormatter.format(amount),
-            tags.joined(separator: "|"),
+            (isPrimary ? "Y" : "N"),
+            (memo ?? ""),
+            accountNumber,
+            String(sequence),
+            (requiresReview ? "Y" : "N"),
+            (isReconciled ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
             String(riskScore),
-            MoneyFormatter.format(limitAmount),
-            notes.joined(separator: "|"),
+            tags.joined(separator: "|"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchTransactionGroup \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(String(sequence)) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(limitAmount))"
+        "BatchTransactionGroup \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(accountNumber) · \(String(sequence)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchTransactionGroup {
         BatchTransactionGroup(
             id: "\(prefix)-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 12),
-            isPrimary: seed % 4 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            tags: ["5", "\(seed)"],
-            riskScore: Double(seed % 106) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            notes: ["8", "\(seed)"],
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            isPrimary: seed % 3 == 0,
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            accountNumber: "\(prefix)-3-\(seed)",
+            sequence: Int64(seed &* 15),
+            requiresReview: seed % 4 == 0,
+            isReconciled: seed % 2 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            riskScore: Double(seed % 108) / 100.0,
+            tags: ["9", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
             status: BatchTransactionGroupStatus.allCases[seed % BatchTransactionGroupStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchTransactionGroup) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchTransactionGroup {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BatchTransactionGroup {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BatchTransactionGroup {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BatchTransactionGroup {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BatchTransactionGroup {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BatchTransactionGroup {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchTransactionGroup {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> BatchTransactionGroup {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchTransactionGroup {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BatchTransactionGroup {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> BatchTransactionGroup {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchTransactionGroup {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchTransactionGroupStatus) -> BatchTransactionGroup {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case accountNumber
+        case sequence
+        case settlementDate
+        case riskScore
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [BatchTransactionGroup], by key: SortKey, ascending: Bool = true) -> [BatchTransactionGroup] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [BatchTransactionGroup]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

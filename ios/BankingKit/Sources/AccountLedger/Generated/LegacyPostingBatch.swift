@@ -4,112 +4,313 @@ import Foundation
 import BankingCore
 
 public enum LegacyPostingBatchStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case active
-    case queued
     case archived
-    case cancelled
-    case settled
+    case queued
+    case submitted
+    case pending
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled, .settled: return true
+        case .archived: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: LegacyPostingBatch.
-public struct LegacyPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var settlementDate: Date
+    public var currency: CurrencyCode
+    public var createdAt: Date
+    public var notes: [String]
+    public var requiresReview: Bool
     public var memo: String?
     public var effectiveAt: Date
-    public var notes: [String]
-    public var counterpartyIBAN: String
-    public var parentID: String?
-    public var feeAmount: Money
-    public var closedAt: Date?
-    public var riskScore: Double
-    public var currency: CurrencyCode
+    public var productCode: String
+    public var branchCode: String
+    public var accountNumber: String
+    public var externalID: String
+    public var retryCount: Int64
     public var status: LegacyPostingBatchStatus
 
-    public init(id: String, memo: String?, effectiveAt: Date, notes: [String], counterpartyIBAN: String, parentID: String?, feeAmount: Money, closedAt: Date?, riskScore: Double, currency: CurrencyCode, status: LegacyPostingBatchStatus) {
+    public init(id: String, settlementDate: Date, currency: CurrencyCode, createdAt: Date, notes: [String], requiresReview: Bool, memo: String?, effectiveAt: Date, productCode: String, branchCode: String, accountNumber: String, externalID: String, retryCount: Int64, status: LegacyPostingBatchStatus) {
         self.id = id
+        self.settlementDate = settlementDate
+        self.currency = currency
+        self.createdAt = createdAt
+        self.notes = notes
+        self.requiresReview = requiresReview
         self.memo = memo
         self.effectiveAt = effectiveAt
-        self.notes = notes
-        self.counterpartyIBAN = counterpartyIBAN
-        self.parentID = parentID
-        self.feeAmount = feeAmount
-        self.closedAt = closedAt
-        self.riskScore = riskScore
-        self.currency = currency
+        self.productCode = productCode
+        self.branchCode = branchCode
+        self.accountNumber = accountNumber
+        self.externalID = externalID
+        self.retryCount = retryCount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case settlementDate = "settlement_date"
+        case currency = "currency"
+        case createdAt = "created_at"
+        case notes = "notes"
+        case requiresReview = "requires_review"
         case memo = "memo"
         case effectiveAt = "effective_at"
-        case notes = "notes"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case parentID = "parent_i_d"
-        case feeAmount = "fee_amount"
-        case closedAt = "closed_at"
-        case riskScore = "risk_score"
-        case currency = "currency"
+        case productCode = "product_code"
+        case branchCode = "branch_code"
+        case accountNumber = "account_number"
+        case externalID = "external_i_d"
+        case retryCount = "retry_count"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "memo", "effective_at", "notes", "counterparty_i_b_a_n", "parent_i_d", "fee_amount", "closed_at", "risk_score", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "currency", "created_at", "notes", "requires_review", "memo", "effective_at", "product_code", "branch_code", "account_number", "external_i_d", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            currency.rawValue,
+            String(Int(createdAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
+            (requiresReview ? "Y" : "N"),
             (memo ?? ""),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
-            counterpartyIBAN,
-            (parentID ?? ""),
-            MoneyFormatter.format(feeAmount),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(riskScore),
-            currency.rawValue,
+            productCode,
+            branchCode,
+            accountNumber,
+            externalID,
+            String(retryCount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacyPostingBatch \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(MoneyFormatter.format(feeAmount))"
+        "LegacyPostingBatch \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacyPostingBatch {
         LegacyPostingBatch(
             id: "\(prefix)-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            notes: ["2", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            riskScore: Double(seed % 107) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            notes: ["3", "\(seed)"],
+            requiresReview: seed % 3 == 0,
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            productCode: "\(prefix)-7-\(seed)",
+            branchCode: "\(prefix)-8-\(seed)",
+            accountNumber: "\(prefix)-9-\(seed)",
+            externalID: "\(prefix)-10-\(seed)",
+            retryCount: Int64(seed &* 22),
             status: LegacyPostingBatchStatus.allCases[seed % LegacyPostingBatchStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyPostingBatch) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyPostingBatch {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.productCode = Redaction.mask(productCode)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> LegacyPostingBatch {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> LegacyPostingBatch {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> LegacyPostingBatch {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> LegacyPostingBatch {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> LegacyPostingBatch {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> LegacyPostingBatch {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> LegacyPostingBatch {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> LegacyPostingBatch {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> LegacyPostingBatch {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> LegacyPostingBatch {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> LegacyPostingBatch {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> LegacyPostingBatch {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyPostingBatchStatus) -> LegacyPostingBatch {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case createdAt
+        case effectiveAt
+        case productCode
+        case branchCode
+        case accountNumber
+        case externalID
+        case retryCount
+    }
+
+    public static func sorted(_ records: [LegacyPostingBatch], by key: SortKey, ascending: Bool = true) -> [LegacyPostingBatch] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyPostingBatch]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

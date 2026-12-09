@@ -4,120 +4,362 @@ import Foundation
 import BankingCore
 
 public enum PartnerReversalStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case rejected
     case active
-    case submitted
-    case expired
-    case pending
-    case queued
     case cancelled
+    case approved
+    case failed
+    case rejected
+    case inReview
+    case pending
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .expired, .cancelled: return true
+        case .cancelled, .failed, .rejected, .settled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: PartnerReversal.
-public struct PartnerReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PartnerReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var externalID: String
-    public var exchangeRate: Double
-    public var amount: Money
+    public var productCode: String
+    public var limitAmount: Money
+    public var settlementDate: Date
+    public var isPrimary: Bool
     public var branchCode: String
-    public var createdAt: Date
-    public var postedAt: Date?
-    public var riskScore: Double
+    public var channel: String
+    public var reference: String
+    public var exchangeRate: Double
     public var customerID: String
-    public var effectiveAt: Date
+    public var requiresReview: Bool
+    public var region: String
+    public var memo: String?
+    public var isReconciled: Bool
+    public var merchantCategoryCode: Int64
     public var status: PartnerReversalStatus
 
-    public init(id: String, retryCount: Int64, externalID: String, exchangeRate: Double, amount: Money, branchCode: String, createdAt: Date, postedAt: Date?, riskScore: Double, customerID: String, effectiveAt: Date, status: PartnerReversalStatus) {
+    public init(id: String, productCode: String, limitAmount: Money, settlementDate: Date, isPrimary: Bool, branchCode: String, channel: String, reference: String, exchangeRate: Double, customerID: String, requiresReview: Bool, region: String, memo: String?, isReconciled: Bool, merchantCategoryCode: Int64, status: PartnerReversalStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.externalID = externalID
-        self.exchangeRate = exchangeRate
-        self.amount = amount
+        self.productCode = productCode
+        self.limitAmount = limitAmount
+        self.settlementDate = settlementDate
+        self.isPrimary = isPrimary
         self.branchCode = branchCode
-        self.createdAt = createdAt
-        self.postedAt = postedAt
-        self.riskScore = riskScore
+        self.channel = channel
+        self.reference = reference
+        self.exchangeRate = exchangeRate
         self.customerID = customerID
-        self.effectiveAt = effectiveAt
+        self.requiresReview = requiresReview
+        self.region = region
+        self.memo = memo
+        self.isReconciled = isReconciled
+        self.merchantCategoryCode = merchantCategoryCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case externalID = "external_i_d"
-        case exchangeRate = "exchange_rate"
-        case amount = "amount"
+        case productCode = "product_code"
+        case limitAmount = "limit_amount"
+        case settlementDate = "settlement_date"
+        case isPrimary = "is_primary"
         case branchCode = "branch_code"
-        case createdAt = "created_at"
-        case postedAt = "posted_at"
-        case riskScore = "risk_score"
+        case channel = "channel"
+        case reference = "reference"
+        case exchangeRate = "exchange_rate"
         case customerID = "customer_i_d"
-        case effectiveAt = "effective_at"
+        case requiresReview = "requires_review"
+        case region = "region"
+        case memo = "memo"
+        case isReconciled = "is_reconciled"
+        case merchantCategoryCode = "merchant_category_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "external_i_d", "exchange_rate", "amount", "branch_code", "created_at", "posted_at", "risk_score", "customer_i_d", "effective_at", "status"]
+    public static let csvHeader: [String] = ["id", "product_code", "limit_amount", "settlement_date", "is_primary", "branch_code", "channel", "reference", "exchange_rate", "customer_i_d", "requires_review", "region", "memo", "is_reconciled", "merchant_category_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            externalID,
-            String(exchangeRate),
-            MoneyFormatter.format(amount),
+            productCode,
+            MoneyFormatter.format(limitAmount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (isPrimary ? "Y" : "N"),
             branchCode,
-            String(Int(createdAt.timeIntervalSince1970)),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(riskScore),
+            channel,
+            reference,
+            String(exchangeRate),
             customerID,
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
+            region,
+            (memo ?? ""),
+            (isReconciled ? "Y" : "N"),
+            String(merchantCategoryCode),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PartnerReversal \(id) [\(status.rawValue)] \(String(retryCount)) · \(externalID) · \(MoneyFormatter.format(amount)) · \(branchCode)"
+        "PartnerReversal \(id) [\(status.rawValue)] \(productCode) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "PAR") -> PartnerReversal {
         PartnerReversal(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            externalID: "\(prefix)-1-\(seed)",
-            exchangeRate: Double(seed % 102) / 100.0,
-            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-0-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            isPrimary: seed % 2 == 0,
             branchCode: "\(prefix)-4-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            riskScore: Double(seed % 107) / 100.0,
+            channel: "\(prefix)-5-\(seed)",
+            reference: "\(prefix)-6-\(seed)",
+            exchangeRate: Double(seed % 107) / 100.0,
             customerID: "\(prefix)-8-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            requiresReview: seed % 2 == 0,
+            region: "\(prefix)-10-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            isReconciled: seed % 2 == 0,
+            merchantCategoryCode: Int64(seed &* 24),
             status: PartnerReversalStatus.allCases[seed % PartnerReversalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PartnerReversal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PartnerReversal {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.channel = Redaction.mask(channel)
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PartnerReversal {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PartnerReversal {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PartnerReversal {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PartnerReversal {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> PartnerReversal {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PartnerReversal {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> PartnerReversal {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> PartnerReversal {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PartnerReversal {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PartnerReversal {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PartnerReversal {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PartnerReversal {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PartnerReversal {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PartnerReversal {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: PartnerReversalStatus) -> PartnerReversal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case limitAmount
+        case settlementDate
+        case branchCode
+        case channel
+        case reference
+        case exchangeRate
+        case customerID
+        case region
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [PartnerReversal], by key: SortKey, ascending: Bool = true) -> [PartnerReversal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PartnerReversal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

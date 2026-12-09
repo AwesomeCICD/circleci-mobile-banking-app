@@ -5,112 +5,319 @@ import BankingCore
 import AccountLedger
 
 public enum InstantInterestSummaryStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case archived
-    case submitted
-    case reversed
+    case failed
+    case expired
     case inReview
-    case onHold
+    case approved
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .reversed: return true
+        case .failed, .expired, .rejected: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: InstantInterestSummary.
-public struct InstantInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
     public var settlementDate: Date
-    public var closedAt: Date?
-    public var feeAmount: Money
-    public var availableBalance: Money
-    public var createdAt: Date
-    public var productCode: String
     public var counterpartyIBAN: String
-    public var memo: String?
-    public var riskScore: Double
+    public var isPrimary: Bool
+    public var interestRate: Double
+    public var branchCode: String
+    public var region: String
+    public var reference: String
+    public var currency: CurrencyCode
+    public var exchangeRate: Double
+    public var isReconciled: Bool
+    public var requiresReview: Bool
+    public var availableBalance: Money
     public var status: InstantInterestSummaryStatus
 
-    public init(id: String, settlementDate: Date, closedAt: Date?, feeAmount: Money, availableBalance: Money, createdAt: Date, productCode: String, counterpartyIBAN: String, memo: String?, riskScore: Double, status: InstantInterestSummaryStatus) {
+    public init(id: String, settlementDate: Date, counterpartyIBAN: String, isPrimary: Bool, interestRate: Double, branchCode: String, region: String, reference: String, currency: CurrencyCode, exchangeRate: Double, isReconciled: Bool, requiresReview: Bool, availableBalance: Money, status: InstantInterestSummaryStatus) {
         self.id = id
         self.settlementDate = settlementDate
-        self.closedAt = closedAt
-        self.feeAmount = feeAmount
-        self.availableBalance = availableBalance
-        self.createdAt = createdAt
-        self.productCode = productCode
         self.counterpartyIBAN = counterpartyIBAN
-        self.memo = memo
-        self.riskScore = riskScore
+        self.isPrimary = isPrimary
+        self.interestRate = interestRate
+        self.branchCode = branchCode
+        self.region = region
+        self.reference = reference
+        self.currency = currency
+        self.exchangeRate = exchangeRate
+        self.isReconciled = isReconciled
+        self.requiresReview = requiresReview
+        self.availableBalance = availableBalance
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
         case settlementDate = "settlement_date"
-        case closedAt = "closed_at"
-        case feeAmount = "fee_amount"
-        case availableBalance = "available_balance"
-        case createdAt = "created_at"
-        case productCode = "product_code"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case memo = "memo"
-        case riskScore = "risk_score"
+        case isPrimary = "is_primary"
+        case interestRate = "interest_rate"
+        case branchCode = "branch_code"
+        case region = "region"
+        case reference = "reference"
+        case currency = "currency"
+        case exchangeRate = "exchange_rate"
+        case isReconciled = "is_reconciled"
+        case requiresReview = "requires_review"
+        case availableBalance = "available_balance"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "closed_at", "fee_amount", "available_balance", "created_at", "product_code", "counterparty_i_b_a_n", "memo", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "counterparty_i_b_a_n", "is_primary", "interest_rate", "branch_code", "region", "reference", "currency", "exchange_rate", "is_reconciled", "requires_review", "available_balance", "status"]
 
     public var csvRow: [String] {
         [
             id,
             String(Int(settlementDate.timeIntervalSince1970)),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(feeAmount),
-            MoneyFormatter.format(availableBalance),
-            String(Int(createdAt.timeIntervalSince1970)),
-            productCode,
             counterpartyIBAN,
-            (memo ?? ""),
-            String(riskScore),
+            (isPrimary ? "Y" : "N"),
+            String(interestRate),
+            branchCode,
+            region,
+            reference,
+            currency.rawValue,
+            String(exchangeRate),
+            (isReconciled ? "Y" : "N"),
+            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(availableBalance),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantInterestSummary \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "InstantInterestSummary \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(counterpartyIBAN) · \(branchCode) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantInterestSummary {
         InstantInterestSummary(
             id: "\(prefix)-\(seed)",
             settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            productCode: "\(prefix)-5-\(seed)",
-            counterpartyIBAN: "\(prefix)-6-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            riskScore: Double(seed % 108) / 100.0,
+            counterpartyIBAN: "\(prefix)-1-\(seed)",
+            isPrimary: seed % 4 == 0,
+            interestRate: Double(seed % 103) / 100.0,
+            branchCode: "\(prefix)-4-\(seed)",
+            region: "\(prefix)-5-\(seed)",
+            reference: "\(prefix)-6-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            exchangeRate: Double(seed % 108) / 100.0,
+            isReconciled: seed % 2 == 0,
+            requiresReview: seed % 3 == 0,
+            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
             status: InstantInterestSummaryStatus.allCases[seed % InstantInterestSummaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantInterestSummary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantInterestSummary {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.region = Redaction.mask(region)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InstantInterestSummary {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> InstantInterestSummary {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InstantInterestSummary {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InstantInterestSummary {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> InstantInterestSummary {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> InstantInterestSummary {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InstantInterestSummary {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantInterestSummary {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InstantInterestSummary {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InstantInterestSummary {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> InstantInterestSummary {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> InstantInterestSummary {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantInterestSummaryStatus) -> InstantInterestSummary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case counterpartyIBAN
+        case interestRate
+        case branchCode
+        case region
+        case reference
+        case exchangeRate
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [InstantInterestSummary], by key: SortKey, ascending: Bool = true) -> [InstantInterestSummary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantInterestSummary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

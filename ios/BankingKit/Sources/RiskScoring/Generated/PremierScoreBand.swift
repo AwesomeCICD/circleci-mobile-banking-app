@@ -6,136 +6,269 @@ import Cards
 import Limits
 
 public enum PremierScoreBandStatus: String, Codable, CaseIterable, Sendable {
-    case failed
-    case onHold
-    case active
-    case pending
-    case settled
     case draft
+    case reversed
+    case queued
+    case active
+    case cancelled
+    case expired
+    case archived
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .settled: return true
+        case .reversed, .cancelled, .expired, .archived: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: PremierScoreBand.
-public struct PremierScoreBand: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierScoreBand: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var riskScore: Double
-    public var memo: String?
-    public var requiresReview: Bool
-    public var region: String
-    public var retryCount: Int64
-    public var interestRate: Double
-    public var postedAt: Date?
-    public var branchCode: String
-    public var sequence: Int64
-    public var counterpartyIBAN: String
     public var externalID: String
-    public var isReconciled: Bool
-    public var feeAmount: Money
+    public var sequence: Int64
+    public var interestRate: Double
+    public var requiresReview: Bool
+    public var parentID: String?
+    public var customerID: String
+    public var region: String
+    public var postedAt: Date?
+    public var memo: String?
     public var status: PremierScoreBandStatus
 
-    public init(id: String, riskScore: Double, memo: String?, requiresReview: Bool, region: String, retryCount: Int64, interestRate: Double, postedAt: Date?, branchCode: String, sequence: Int64, counterpartyIBAN: String, externalID: String, isReconciled: Bool, feeAmount: Money, status: PremierScoreBandStatus) {
+    public init(id: String, externalID: String, sequence: Int64, interestRate: Double, requiresReview: Bool, parentID: String?, customerID: String, region: String, postedAt: Date?, memo: String?, status: PremierScoreBandStatus) {
         self.id = id
-        self.riskScore = riskScore
-        self.memo = memo
-        self.requiresReview = requiresReview
-        self.region = region
-        self.retryCount = retryCount
-        self.interestRate = interestRate
-        self.postedAt = postedAt
-        self.branchCode = branchCode
-        self.sequence = sequence
-        self.counterpartyIBAN = counterpartyIBAN
         self.externalID = externalID
-        self.isReconciled = isReconciled
-        self.feeAmount = feeAmount
+        self.sequence = sequence
+        self.interestRate = interestRate
+        self.requiresReview = requiresReview
+        self.parentID = parentID
+        self.customerID = customerID
+        self.region = region
+        self.postedAt = postedAt
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case riskScore = "risk_score"
-        case memo = "memo"
-        case requiresReview = "requires_review"
-        case region = "region"
-        case retryCount = "retry_count"
-        case interestRate = "interest_rate"
-        case postedAt = "posted_at"
-        case branchCode = "branch_code"
-        case sequence = "sequence"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
         case externalID = "external_i_d"
-        case isReconciled = "is_reconciled"
-        case feeAmount = "fee_amount"
+        case sequence = "sequence"
+        case interestRate = "interest_rate"
+        case requiresReview = "requires_review"
+        case parentID = "parent_i_d"
+        case customerID = "customer_i_d"
+        case region = "region"
+        case postedAt = "posted_at"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "risk_score", "memo", "requires_review", "region", "retry_count", "interest_rate", "posted_at", "branch_code", "sequence", "counterparty_i_b_a_n", "external_i_d", "is_reconciled", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "sequence", "interest_rate", "requires_review", "parent_i_d", "customer_i_d", "region", "posted_at", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(riskScore),
-            (memo ?? ""),
-            (requiresReview ? "Y" : "N"),
-            region,
-            String(retryCount),
-            String(interestRate),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            branchCode,
-            String(sequence),
-            counterpartyIBAN,
             externalID,
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(feeAmount),
+            String(sequence),
+            String(interestRate),
+            (requiresReview ? "Y" : "N"),
+            (parentID ?? ""),
+            customerID,
+            region,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierScoreBand \(id) [\(status.rawValue)] \(region) · \(String(retryCount)) · \(branchCode) · \(String(sequence))"
+        "PremierScoreBand \(id) [\(status.rawValue)] \(externalID) · \(String(sequence)) · \(customerID) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierScoreBand {
         PremierScoreBand(
             id: "\(prefix)-\(seed)",
-            riskScore: Double(seed % 100) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            requiresReview: seed % 4 == 0,
-            region: "\(prefix)-3-\(seed)",
-            retryCount: Int64(seed &* 15),
-            interestRate: Double(seed % 105) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            branchCode: "\(prefix)-7-\(seed)",
-            sequence: Int64(seed &* 19),
-            counterpartyIBAN: "\(prefix)-9-\(seed)",
-            externalID: "\(prefix)-10-\(seed)",
-            isReconciled: seed % 4 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-0-\(seed)",
+            sequence: Int64(seed &* 12),
+            interestRate: Double(seed % 102) / 100.0,
+            requiresReview: seed % 2 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            customerID: "\(prefix)-5-\(seed)",
+            region: "\(prefix)-6-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: PremierScoreBandStatus.allCases[seed % PremierScoreBandStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierScoreBand) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierScoreBand {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PremierScoreBand {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PremierScoreBand {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PremierScoreBand {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PremierScoreBand {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PremierScoreBand {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PremierScoreBand {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PremierScoreBand {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PremierScoreBand {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PremierScoreBand {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierScoreBandStatus) -> PremierScoreBand {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case sequence
+        case interestRate
+        case customerID
+        case region
+    }
+
+    public static func sorted(_ records: [PremierScoreBand], by key: SortKey, ascending: Bool = true) -> [PremierScoreBand] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PremierScoreBand]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

@@ -6,138 +6,352 @@ import IBAN
 import AccountLedger
 
 public enum StudentConsentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case rejected
-    case archived
-    case cancelled
     case expired
-    case failed
-    case draft
-    case pending
+    case submitted
+    case approved
+    case archived
+    case reversed
+    case settled
+    case inReview
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .archived, .cancelled, .expired, .failed: return true
+        case .expired, .archived, .reversed, .settled, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: StudentConsentRecord.
-public struct StudentConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct StudentConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var effectiveAt: Date
+    public var merchantCategoryCode: Int64
+    public var branchCode: String
+    public var createdAt: Date
+    public var reference: String
+    public var interestRate: Double
+    public var limitAmount: Money
     public var sequence: Int64
-    public var feeAmount: Money
     public var notes: [String]
     public var tags: [String]
     public var productCode: String
-    public var settlementDate: Date
-    public var interestRate: Double
-    public var exchangeRate: Double
-    public var accountNumber: String
-    public var approvedBy: String?
-    public var customerID: String
-    public var isReconciled: Bool
-    public var postedAt: Date?
+    public var closedAt: Date?
+    public var externalID: String
     public var status: StudentConsentRecordStatus
 
-    public init(id: String, sequence: Int64, feeAmount: Money, notes: [String], tags: [String], productCode: String, settlementDate: Date, interestRate: Double, exchangeRate: Double, accountNumber: String, approvedBy: String?, customerID: String, isReconciled: Bool, postedAt: Date?, status: StudentConsentRecordStatus) {
+    public init(id: String, effectiveAt: Date, merchantCategoryCode: Int64, branchCode: String, createdAt: Date, reference: String, interestRate: Double, limitAmount: Money, sequence: Int64, notes: [String], tags: [String], productCode: String, closedAt: Date?, externalID: String, status: StudentConsentRecordStatus) {
         self.id = id
+        self.effectiveAt = effectiveAt
+        self.merchantCategoryCode = merchantCategoryCode
+        self.branchCode = branchCode
+        self.createdAt = createdAt
+        self.reference = reference
+        self.interestRate = interestRate
+        self.limitAmount = limitAmount
         self.sequence = sequence
-        self.feeAmount = feeAmount
         self.notes = notes
         self.tags = tags
         self.productCode = productCode
-        self.settlementDate = settlementDate
-        self.interestRate = interestRate
-        self.exchangeRate = exchangeRate
-        self.accountNumber = accountNumber
-        self.approvedBy = approvedBy
-        self.customerID = customerID
-        self.isReconciled = isReconciled
-        self.postedAt = postedAt
+        self.closedAt = closedAt
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case effectiveAt = "effective_at"
+        case merchantCategoryCode = "merchant_category_code"
+        case branchCode = "branch_code"
+        case createdAt = "created_at"
+        case reference = "reference"
+        case interestRate = "interest_rate"
+        case limitAmount = "limit_amount"
         case sequence = "sequence"
-        case feeAmount = "fee_amount"
         case notes = "notes"
         case tags = "tags"
         case productCode = "product_code"
-        case settlementDate = "settlement_date"
-        case interestRate = "interest_rate"
-        case exchangeRate = "exchange_rate"
-        case accountNumber = "account_number"
-        case approvedBy = "approved_by"
-        case customerID = "customer_i_d"
-        case isReconciled = "is_reconciled"
-        case postedAt = "posted_at"
+        case closedAt = "closed_at"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "sequence", "fee_amount", "notes", "tags", "product_code", "settlement_date", "interest_rate", "exchange_rate", "account_number", "approved_by", "customer_i_d", "is_reconciled", "posted_at", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "merchant_category_code", "branch_code", "created_at", "reference", "interest_rate", "limit_amount", "sequence", "notes", "tags", "product_code", "closed_at", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(merchantCategoryCode),
+            branchCode,
+            String(Int(createdAt.timeIntervalSince1970)),
+            reference,
+            String(interestRate),
+            MoneyFormatter.format(limitAmount),
             String(sequence),
-            MoneyFormatter.format(feeAmount),
             notes.joined(separator: "|"),
             tags.joined(separator: "|"),
             productCode,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(interestRate),
-            String(exchangeRate),
-            accountNumber,
-            (approvedBy ?? ""),
-            customerID,
-            (isReconciled ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "StudentConsentRecord \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(feeAmount)) · \(productCode) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "StudentConsentRecord \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(branchCode) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "STU") -> StudentConsentRecord {
         StudentConsentRecord(
             id: "\(prefix)-\(seed)",
-            sequence: Int64(seed &* 11),
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            notes: ["2", "\(seed)"],
-            tags: ["3", "\(seed)"],
-            productCode: "\(prefix)-4-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            interestRate: Double(seed % 106) / 100.0,
-            exchangeRate: Double(seed % 107) / 100.0,
-            accountNumber: "\(prefix)-8-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            customerID: "\(prefix)-10-\(seed)",
-            isReconciled: seed % 4 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            merchantCategoryCode: Int64(seed &* 12),
+            branchCode: "\(prefix)-2-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            reference: "\(prefix)-4-\(seed)",
+            interestRate: Double(seed % 105) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 18),
+            notes: ["8", "\(seed)"],
+            tags: ["9", "\(seed)"],
+            productCode: "\(prefix)-10-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
+            externalID: "\(prefix)-12-\(seed)",
             status: StudentConsentRecordStatus.allCases[seed % StudentConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: StudentConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> StudentConsentRecord {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.reference = Redaction.mask(reference)
+        copy.notes = Redaction.mask(notes)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> StudentConsentRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> StudentConsentRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> StudentConsentRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> StudentConsentRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> StudentConsentRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> StudentConsentRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> StudentConsentRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> StudentConsentRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> StudentConsentRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> StudentConsentRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> StudentConsentRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> StudentConsentRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> StudentConsentRecord {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: StudentConsentRecordStatus) -> StudentConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case merchantCategoryCode
+        case branchCode
+        case createdAt
+        case reference
+        case interestRate
+        case limitAmount
+        case sequence
+        case productCode
+        case externalID
+    }
+
+    public static func sorted(_ records: [StudentConsentRecord], by key: SortKey, ascending: Bool = true) -> [StudentConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [StudentConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

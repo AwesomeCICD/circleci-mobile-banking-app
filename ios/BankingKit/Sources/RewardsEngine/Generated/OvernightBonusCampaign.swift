@@ -5,113 +5,283 @@ import BankingCore
 import Payments
 
 public enum OvernightBonusCampaignStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case cancelled
-    case expired
-    case approved
-    case failed
     case onHold
+    case draft
+    case rejected
+    case failed
+    case archived
+    case pending
+    case cancelled
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .cancelled, .expired, .failed: return true
+        case .rejected, .failed, .archived, .cancelled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: OvernightBonusCampaign.
-public struct OvernightBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var isReconciled: Bool
+    public var amount: Money
     public var parentID: String?
-    public var effectiveAt: Date
-    public var channel: String
     public var postedAt: Date?
-    public var reference: String
+    public var customerID: String
     public var branchCode: String
-    public var feeAmount: Money
-    public var counterpartyIBAN: String
-    public var interestRate: Double
+    public var currency: CurrencyCode
+    public var reference: String
+    public var merchantCategoryCode: Int64
+    public var memo: String?
     public var status: OvernightBonusCampaignStatus
 
-    public init(id: String, parentID: String?, effectiveAt: Date, channel: String, postedAt: Date?, reference: String, branchCode: String, feeAmount: Money, counterpartyIBAN: String, interestRate: Double, status: OvernightBonusCampaignStatus) {
+    public init(id: String, isReconciled: Bool, amount: Money, parentID: String?, postedAt: Date?, customerID: String, branchCode: String, currency: CurrencyCode, reference: String, merchantCategoryCode: Int64, memo: String?, status: OvernightBonusCampaignStatus) {
         self.id = id
+        self.isReconciled = isReconciled
+        self.amount = amount
         self.parentID = parentID
-        self.effectiveAt = effectiveAt
-        self.channel = channel
         self.postedAt = postedAt
-        self.reference = reference
+        self.customerID = customerID
         self.branchCode = branchCode
-        self.feeAmount = feeAmount
-        self.counterpartyIBAN = counterpartyIBAN
-        self.interestRate = interestRate
+        self.currency = currency
+        self.reference = reference
+        self.merchantCategoryCode = merchantCategoryCode
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case isReconciled = "is_reconciled"
+        case amount = "amount"
         case parentID = "parent_i_d"
-        case effectiveAt = "effective_at"
-        case channel = "channel"
         case postedAt = "posted_at"
-        case reference = "reference"
+        case customerID = "customer_i_d"
         case branchCode = "branch_code"
-        case feeAmount = "fee_amount"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case interestRate = "interest_rate"
+        case currency = "currency"
+        case reference = "reference"
+        case merchantCategoryCode = "merchant_category_code"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "effective_at", "channel", "posted_at", "reference", "branch_code", "fee_amount", "counterparty_i_b_a_n", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "amount", "parent_i_d", "posted_at", "customer_i_d", "branch_code", "currency", "reference", "merchant_category_code", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(amount),
             (parentID ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            channel,
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            reference,
+            customerID,
             branchCode,
-            MoneyFormatter.format(feeAmount),
-            counterpartyIBAN,
-            String(interestRate),
+            currency.rawValue,
+            reference,
+            String(merchantCategoryCode),
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightBonusCampaign \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(channel) · \(reference) · \(branchCode)"
+        "OvernightBonusCampaign \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(customerID) · \(branchCode) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightBonusCampaign {
         OvernightBonusCampaign(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            channel: "\(prefix)-2-\(seed)",
+            isReconciled: seed % 2 == 0,
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
             postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            reference: "\(prefix)-4-\(seed)",
+            customerID: "\(prefix)-4-\(seed)",
             branchCode: "\(prefix)-5-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-7-\(seed)",
-            interestRate: Double(seed % 108) / 100.0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            reference: "\(prefix)-7-\(seed)",
+            merchantCategoryCode: Int64(seed &* 19),
+            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
             status: OvernightBonusCampaignStatus.allCases[seed % OvernightBonusCampaignStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightBonusCampaign) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightBonusCampaign {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.reference = Redaction.mask(reference)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightBonusCampaign {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> OvernightBonusCampaign {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> OvernightBonusCampaign {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> OvernightBonusCampaign {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> OvernightBonusCampaign {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> OvernightBonusCampaign {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> OvernightBonusCampaign {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> OvernightBonusCampaign {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> OvernightBonusCampaign {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> OvernightBonusCampaign {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightBonusCampaignStatus) -> OvernightBonusCampaign {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case customerID
+        case branchCode
+        case reference
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [OvernightBonusCampaign], by key: SortKey, ascending: Bool = true) -> [OvernightBonusCampaign] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightBonusCampaign]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

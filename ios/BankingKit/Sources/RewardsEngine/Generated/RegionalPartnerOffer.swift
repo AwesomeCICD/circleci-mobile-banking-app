@@ -5,76 +5,60 @@ import BankingCore
 import Payments
 
 public enum RegionalPartnerOfferStatus: String, Codable, CaseIterable, Sendable {
-    case active
-    case approved
-    case settled
-    case inReview
-    case draft
+    case cancelled
+    case expired
+    case onHold
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled: return true
+        case .cancelled, .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: RegionalPartnerOffer.
-public struct RegionalPartnerOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalPartnerOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var createdAt: Date
-    public var riskScore: Double
-    public var parentID: String?
-    public var externalID: String
+    public var closedAt: Date?
     public var productCode: String
+    public var parentID: String?
+    public var memo: String?
+    public var branchCode: String
     public var currency: CurrencyCode
-    public var tags: [String]
+    public var reference: String
     public var availableBalance: Money
-    public var retryCount: Int64
-    public var requiresReview: Bool
     public var amount: Money
-    public var merchantCategoryCode: Int64
-    public var isReconciled: Bool
     public var approvedBy: String?
     public var status: RegionalPartnerOfferStatus
 
-    public init(id: String, limitAmount: Money, createdAt: Date, riskScore: Double, parentID: String?, externalID: String, productCode: String, currency: CurrencyCode, tags: [String], availableBalance: Money, retryCount: Int64, requiresReview: Bool, amount: Money, merchantCategoryCode: Int64, isReconciled: Bool, approvedBy: String?, status: RegionalPartnerOfferStatus) {
+    public init(id: String, closedAt: Date?, productCode: String, parentID: String?, memo: String?, branchCode: String, currency: CurrencyCode, reference: String, availableBalance: Money, amount: Money, approvedBy: String?, status: RegionalPartnerOfferStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.createdAt = createdAt
-        self.riskScore = riskScore
-        self.parentID = parentID
-        self.externalID = externalID
+        self.closedAt = closedAt
         self.productCode = productCode
+        self.parentID = parentID
+        self.memo = memo
+        self.branchCode = branchCode
         self.currency = currency
-        self.tags = tags
+        self.reference = reference
         self.availableBalance = availableBalance
-        self.retryCount = retryCount
-        self.requiresReview = requiresReview
         self.amount = amount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.isReconciled = isReconciled
         self.approvedBy = approvedBy
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case createdAt = "created_at"
-        case riskScore = "risk_score"
-        case parentID = "parent_i_d"
-        case externalID = "external_i_d"
+        case closedAt = "closed_at"
         case productCode = "product_code"
+        case parentID = "parent_i_d"
+        case memo = "memo"
+        case branchCode = "branch_code"
         case currency = "currency"
-        case tags = "tags"
+        case reference = "reference"
         case availableBalance = "available_balance"
-        case retryCount = "retry_count"
-        case requiresReview = "requires_review"
         case amount = "amount"
-        case merchantCategoryCode = "merchant_category_code"
-        case isReconciled = "is_reconciled"
         case approvedBy = "approved_by"
         case status = "status"
     }
@@ -82,68 +66,220 @@ public struct RegionalPartnerOffer: Codable, Hashable, Sendable, Identifiable, V
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "created_at", "risk_score", "parent_i_d", "external_i_d", "product_code", "currency", "tags", "available_balance", "retry_count", "requires_review", "amount", "merchant_category_code", "is_reconciled", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "product_code", "parent_i_d", "memo", "branch_code", "currency", "reference", "available_balance", "amount", "approved_by", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(riskScore),
-            (parentID ?? ""),
-            externalID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             productCode,
+            (parentID ?? ""),
+            (memo ?? ""),
+            branchCode,
             currency.rawValue,
-            tags.joined(separator: "|"),
+            reference,
             MoneyFormatter.format(availableBalance),
-            String(retryCount),
-            (requiresReview ? "Y" : "N"),
             MoneyFormatter.format(amount),
-            String(merchantCategoryCode),
-            (isReconciled ? "Y" : "N"),
             (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalPartnerOffer \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(externalID) · \(productCode)"
+        "RegionalPartnerOffer \(id) [\(status.rawValue)] \(productCode) · \(branchCode) · \(reference) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalPartnerOffer {
         RegionalPartnerOffer(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            riskScore: Double(seed % 102) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            externalID: "\(prefix)-4-\(seed)",
-            productCode: "\(prefix)-5-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            productCode: "\(prefix)-1-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            branchCode: "\(prefix)-4-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            tags: ["7", "\(seed)"],
-            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 20),
-            requiresReview: seed % 3 == 0,
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 23),
-            isReconciled: seed % 3 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-14-\(seed)",
+            reference: "\(prefix)-6-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
             status: RegionalPartnerOfferStatus.allCases[seed % RegionalPartnerOfferStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalPartnerOffer) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalPartnerOffer {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.reference = Redaction.mask(reference)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RegionalPartnerOffer {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RegionalPartnerOffer {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RegionalPartnerOffer {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RegionalPartnerOffer {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RegionalPartnerOffer {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RegionalPartnerOffer {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RegionalPartnerOffer {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RegionalPartnerOffer {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RegionalPartnerOffer {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RegionalPartnerOffer {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalPartnerOfferStatus) -> RegionalPartnerOffer {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case branchCode
+        case reference
+        case availableBalance
+        case amount
+    }
+
+    public static func sorted(_ records: [RegionalPartnerOffer], by key: SortKey, ascending: Bool = true) -> [RegionalPartnerOffer] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalPartnerOffer]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

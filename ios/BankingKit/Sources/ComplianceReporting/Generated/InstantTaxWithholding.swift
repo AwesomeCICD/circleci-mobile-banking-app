@@ -6,144 +6,382 @@ import IBAN
 import AccountLedger
 
 public enum InstantTaxWithholdingStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case failed
-    case submitted
-    case settled
+    case onHold
+    case archived
+    case queued
+    case pending
+    case cancelled
+    case draft
+    case rejected
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .failed, .settled: return true
+        case .archived, .cancelled, .rejected, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: InstantTaxWithholding.
-public struct InstantTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var counterpartyIBAN: String
-    public var feeAmount: Money
+    public var customerID: String
+    public var retryCount: Int64
+    public var branchCode: String
+    public var merchantCategoryCode: Int64
     public var currency: CurrencyCode
-    public var postedAt: Date?
-    public var reference: String
-    public var effectiveAt: Date
-    public var region: String
-    public var memo: String?
-    public var sequence: Int64
-    public var createdAt: Date
-    public var externalID: String
+    public var accountNumber: String
+    public var tags: [String]
     public var limitAmount: Money
-    public var isPrimary: Bool
-    public var notes: [String]
+    public var parentID: String?
+    public var externalID: String
+    public var channel: String
     public var interestRate: Double
+    public var effectiveAt: Date
+    public var isPrimary: Bool
+    public var postedAt: Date?
     public var status: InstantTaxWithholdingStatus
 
-    public init(id: String, counterpartyIBAN: String, feeAmount: Money, currency: CurrencyCode, postedAt: Date?, reference: String, effectiveAt: Date, region: String, memo: String?, sequence: Int64, createdAt: Date, externalID: String, limitAmount: Money, isPrimary: Bool, notes: [String], interestRate: Double, status: InstantTaxWithholdingStatus) {
+    public init(id: String, customerID: String, retryCount: Int64, branchCode: String, merchantCategoryCode: Int64, currency: CurrencyCode, accountNumber: String, tags: [String], limitAmount: Money, parentID: String?, externalID: String, channel: String, interestRate: Double, effectiveAt: Date, isPrimary: Bool, postedAt: Date?, status: InstantTaxWithholdingStatus) {
         self.id = id
-        self.counterpartyIBAN = counterpartyIBAN
-        self.feeAmount = feeAmount
+        self.customerID = customerID
+        self.retryCount = retryCount
+        self.branchCode = branchCode
+        self.merchantCategoryCode = merchantCategoryCode
         self.currency = currency
-        self.postedAt = postedAt
-        self.reference = reference
-        self.effectiveAt = effectiveAt
-        self.region = region
-        self.memo = memo
-        self.sequence = sequence
-        self.createdAt = createdAt
-        self.externalID = externalID
+        self.accountNumber = accountNumber
+        self.tags = tags
         self.limitAmount = limitAmount
-        self.isPrimary = isPrimary
-        self.notes = notes
+        self.parentID = parentID
+        self.externalID = externalID
+        self.channel = channel
         self.interestRate = interestRate
+        self.effectiveAt = effectiveAt
+        self.isPrimary = isPrimary
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case feeAmount = "fee_amount"
+        case customerID = "customer_i_d"
+        case retryCount = "retry_count"
+        case branchCode = "branch_code"
+        case merchantCategoryCode = "merchant_category_code"
         case currency = "currency"
-        case postedAt = "posted_at"
-        case reference = "reference"
-        case effectiveAt = "effective_at"
-        case region = "region"
-        case memo = "memo"
-        case sequence = "sequence"
-        case createdAt = "created_at"
-        case externalID = "external_i_d"
+        case accountNumber = "account_number"
+        case tags = "tags"
         case limitAmount = "limit_amount"
-        case isPrimary = "is_primary"
-        case notes = "notes"
+        case parentID = "parent_i_d"
+        case externalID = "external_i_d"
+        case channel = "channel"
         case interestRate = "interest_rate"
+        case effectiveAt = "effective_at"
+        case isPrimary = "is_primary"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "fee_amount", "currency", "posted_at", "reference", "effective_at", "region", "memo", "sequence", "created_at", "external_i_d", "limit_amount", "is_primary", "notes", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "retry_count", "branch_code", "merchant_category_code", "currency", "account_number", "tags", "limit_amount", "parent_i_d", "external_i_d", "channel", "interest_rate", "effective_at", "is_primary", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            counterpartyIBAN,
-            MoneyFormatter.format(feeAmount),
+            customerID,
+            String(retryCount),
+            branchCode,
+            String(merchantCategoryCode),
             currency.rawValue,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            reference,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            region,
-            (memo ?? ""),
-            String(sequence),
-            String(Int(createdAt.timeIntervalSince1970)),
-            externalID,
+            accountNumber,
+            tags.joined(separator: "|"),
             MoneyFormatter.format(limitAmount),
-            (isPrimary ? "Y" : "N"),
-            notes.joined(separator: "|"),
+            (parentID ?? ""),
+            externalID,
+            channel,
             String(interestRate),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (isPrimary ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantTaxWithholding \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(feeAmount)) · \(reference) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "InstantTaxWithholding \(id) [\(status.rawValue)] \(customerID) · \(String(retryCount)) · \(branchCode) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantTaxWithholding {
         InstantTaxWithholding(
             id: "\(prefix)-\(seed)",
-            counterpartyIBAN: "\(prefix)-0-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-0-\(seed)",
+            retryCount: Int64(seed &* 12),
+            branchCode: "\(prefix)-2-\(seed)",
+            merchantCategoryCode: Int64(seed &* 14),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            reference: "\(prefix)-4-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            region: "\(prefix)-6-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            sequence: Int64(seed &* 19),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            externalID: "\(prefix)-10-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            isPrimary: seed % 2 == 0,
-            notes: ["13", "\(seed)"],
-            interestRate: Double(seed % 114) / 100.0,
+            accountNumber: "\(prefix)-5-\(seed)",
+            tags: ["6", "\(seed)"],
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            externalID: "\(prefix)-9-\(seed)",
+            channel: "\(prefix)-10-\(seed)",
+            interestRate: Double(seed % 111) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
+            isPrimary: seed % 3 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 104)) : nil,
             status: InstantTaxWithholdingStatus.allCases[seed % InstantTaxWithholdingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantTaxWithholding) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantTaxWithholding {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> InstantTaxWithholding {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InstantTaxWithholding {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> InstantTaxWithholding {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InstantTaxWithholding {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantTaxWithholding {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InstantTaxWithholding {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> InstantTaxWithholding {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> InstantTaxWithholding {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InstantTaxWithholding {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InstantTaxWithholding {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> InstantTaxWithholding {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InstantTaxWithholding {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InstantTaxWithholding {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InstantTaxWithholding {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> InstantTaxWithholding {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantTaxWithholdingStatus) -> InstantTaxWithholding {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case retryCount
+        case branchCode
+        case merchantCategoryCode
+        case accountNumber
+        case limitAmount
+        case externalID
+        case channel
+        case interestRate
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [InstantTaxWithholding], by key: SortKey, ascending: Bool = true) -> [InstantTaxWithholding] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [InstantTaxWithholding]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

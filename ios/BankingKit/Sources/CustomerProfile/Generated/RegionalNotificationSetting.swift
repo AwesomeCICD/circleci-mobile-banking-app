@@ -4,131 +4,345 @@ import Foundation
 import BankingCore
 
 public enum RegionalNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
-    case draft
+    case rejected
+    case queued
+    case failed
     case expired
-    case pending
-    case approved
-    case reversed
-    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed, .archived: return true
+        case .rejected, .failed, .expired: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: RegionalNotificationSetting.
-public struct RegionalNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var limitAmount: Money
-    public var channel: String
-    public var availableBalance: Money
+    public var counterpartyIBAN: String
+    public var postedAt: Date?
+    public var sequence: Int64
+    public var externalID: String
     public var merchantCategoryCode: Int64
-    public var branchCode: String
-    public var parentID: String?
-    public var region: String
-    public var customerID: String
     public var requiresReview: Bool
+    public var customerID: String
+    public var riskScore: Double
+    public var notes: [String]
     public var retryCount: Int64
-    public var memo: String?
+    public var parentID: String?
+    public var reference: String
+    public var createdAt: Date
     public var status: RegionalNotificationSettingStatus
 
-    public init(id: String, interestRate: Double, limitAmount: Money, channel: String, availableBalance: Money, merchantCategoryCode: Int64, branchCode: String, parentID: String?, region: String, customerID: String, requiresReview: Bool, retryCount: Int64, memo: String?, status: RegionalNotificationSettingStatus) {
+    public init(id: String, counterpartyIBAN: String, postedAt: Date?, sequence: Int64, externalID: String, merchantCategoryCode: Int64, requiresReview: Bool, customerID: String, riskScore: Double, notes: [String], retryCount: Int64, parentID: String?, reference: String, createdAt: Date, status: RegionalNotificationSettingStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.limitAmount = limitAmount
-        self.channel = channel
-        self.availableBalance = availableBalance
+        self.counterpartyIBAN = counterpartyIBAN
+        self.postedAt = postedAt
+        self.sequence = sequence
+        self.externalID = externalID
         self.merchantCategoryCode = merchantCategoryCode
-        self.branchCode = branchCode
-        self.parentID = parentID
-        self.region = region
-        self.customerID = customerID
         self.requiresReview = requiresReview
+        self.customerID = customerID
+        self.riskScore = riskScore
+        self.notes = notes
         self.retryCount = retryCount
-        self.memo = memo
+        self.parentID = parentID
+        self.reference = reference
+        self.createdAt = createdAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case limitAmount = "limit_amount"
-        case channel = "channel"
-        case availableBalance = "available_balance"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case postedAt = "posted_at"
+        case sequence = "sequence"
+        case externalID = "external_i_d"
         case merchantCategoryCode = "merchant_category_code"
-        case branchCode = "branch_code"
-        case parentID = "parent_i_d"
-        case region = "region"
-        case customerID = "customer_i_d"
         case requiresReview = "requires_review"
+        case customerID = "customer_i_d"
+        case riskScore = "risk_score"
+        case notes = "notes"
         case retryCount = "retry_count"
-        case memo = "memo"
+        case parentID = "parent_i_d"
+        case reference = "reference"
+        case createdAt = "created_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "limit_amount", "channel", "available_balance", "merchant_category_code", "branch_code", "parent_i_d", "region", "customer_i_d", "requires_review", "retry_count", "memo", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "posted_at", "sequence", "external_i_d", "merchant_category_code", "requires_review", "customer_i_d", "risk_score", "notes", "retry_count", "parent_i_d", "reference", "created_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            MoneyFormatter.format(limitAmount),
-            channel,
-            MoneyFormatter.format(availableBalance),
+            counterpartyIBAN,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(sequence),
+            externalID,
             String(merchantCategoryCode),
-            branchCode,
-            (parentID ?? ""),
-            region,
-            customerID,
             (requiresReview ? "Y" : "N"),
+            customerID,
+            String(riskScore),
+            notes.joined(separator: "|"),
             String(retryCount),
-            (memo ?? ""),
+            (parentID ?? ""),
+            reference,
+            String(Int(createdAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalNotificationSetting \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(channel) · \(MoneyFormatter.format(availableBalance)) · \(String(merchantCategoryCode))"
+        "RegionalNotificationSetting \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(sequence)) · \(externalID) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalNotificationSetting {
         RegionalNotificationSetting(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-2-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            sequence: Int64(seed &* 13),
+            externalID: "\(prefix)-3-\(seed)",
             merchantCategoryCode: Int64(seed &* 15),
-            branchCode: "\(prefix)-5-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            region: "\(prefix)-7-\(seed)",
-            customerID: "\(prefix)-8-\(seed)",
-            requiresReview: seed % 2 == 0,
-            retryCount: Int64(seed &* 21),
-            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            requiresReview: seed % 4 == 0,
+            customerID: "\(prefix)-6-\(seed)",
+            riskScore: Double(seed % 107) / 100.0,
+            notes: ["8", "\(seed)"],
+            retryCount: Int64(seed &* 20),
+            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            reference: "\(prefix)-11-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
             status: RegionalNotificationSettingStatus.allCases[seed % RegionalNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalNotificationSetting {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.externalID = Redaction.mask(externalID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        copy.parentID = Redaction.mask(parentID)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RegionalNotificationSetting {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RegionalNotificationSetting {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RegionalNotificationSetting {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RegionalNotificationSetting {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RegionalNotificationSetting {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RegionalNotificationSetting {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RegionalNotificationSetting {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RegionalNotificationSetting {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RegionalNotificationSetting {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RegionalNotificationSetting {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RegionalNotificationSetting {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RegionalNotificationSetting {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RegionalNotificationSetting {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalNotificationSettingStatus) -> RegionalNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case sequence
+        case externalID
+        case merchantCategoryCode
+        case customerID
+        case riskScore
+        case retryCount
+        case reference
+        case createdAt
+    }
+
+    public static func sorted(_ records: [RegionalNotificationSetting], by key: SortKey, ascending: Bool = true) -> [RegionalNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

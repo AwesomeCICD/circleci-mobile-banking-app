@@ -5,140 +5,377 @@ import BankingCore
 import Fees
 
 public enum LegacyEligibilityRuleStatus: String, Codable, CaseIterable, Sendable {
-    case active
-    case settled
-    case queued
-    case pending
+    case cancelled
+    case reversed
     case onHold
-    case inReview
+    case archived
+    case rejected
+    case approved
+    case failed
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .settled: return true
+        case .cancelled, .reversed, .archived, .rejected, .failed: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: LegacyEligibilityRule.
-public struct LegacyEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var interestRate: Double
-    public var customerID: String
-    public var createdAt: Date
-    public var isPrimary: Bool
-    public var closedAt: Date?
-    public var reference: String
-    public var branchCode: String
-    public var isReconciled: Bool
-    public var riskScore: Double
     public var tags: [String]
-    public var productCode: String
+    public var interestRate: Double
+    public var effectiveAt: Date
+    public var region: String
+    public var reference: String
+    public var counterpartyIBAN: String
+    public var isReconciled: Bool
     public var limitAmount: Money
-    public var currency: CurrencyCode
+    public var requiresReview: Bool
+    public var customerID: String
+    public var parentID: String?
+    public var notes: [String]
+    public var productCode: String
+    public var amount: Money
+    public var approvedBy: String?
     public var status: LegacyEligibilityRuleStatus
 
-    public init(id: String, retryCount: Int64, interestRate: Double, customerID: String, createdAt: Date, isPrimary: Bool, closedAt: Date?, reference: String, branchCode: String, isReconciled: Bool, riskScore: Double, tags: [String], productCode: String, limitAmount: Money, currency: CurrencyCode, status: LegacyEligibilityRuleStatus) {
+    public init(id: String, tags: [String], interestRate: Double, effectiveAt: Date, region: String, reference: String, counterpartyIBAN: String, isReconciled: Bool, limitAmount: Money, requiresReview: Bool, customerID: String, parentID: String?, notes: [String], productCode: String, amount: Money, approvedBy: String?, status: LegacyEligibilityRuleStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.interestRate = interestRate
-        self.customerID = customerID
-        self.createdAt = createdAt
-        self.isPrimary = isPrimary
-        self.closedAt = closedAt
-        self.reference = reference
-        self.branchCode = branchCode
-        self.isReconciled = isReconciled
-        self.riskScore = riskScore
         self.tags = tags
-        self.productCode = productCode
+        self.interestRate = interestRate
+        self.effectiveAt = effectiveAt
+        self.region = region
+        self.reference = reference
+        self.counterpartyIBAN = counterpartyIBAN
+        self.isReconciled = isReconciled
         self.limitAmount = limitAmount
-        self.currency = currency
+        self.requiresReview = requiresReview
+        self.customerID = customerID
+        self.parentID = parentID
+        self.notes = notes
+        self.productCode = productCode
+        self.amount = amount
+        self.approvedBy = approvedBy
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case interestRate = "interest_rate"
-        case customerID = "customer_i_d"
-        case createdAt = "created_at"
-        case isPrimary = "is_primary"
-        case closedAt = "closed_at"
-        case reference = "reference"
-        case branchCode = "branch_code"
-        case isReconciled = "is_reconciled"
-        case riskScore = "risk_score"
         case tags = "tags"
-        case productCode = "product_code"
+        case interestRate = "interest_rate"
+        case effectiveAt = "effective_at"
+        case region = "region"
+        case reference = "reference"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isReconciled = "is_reconciled"
         case limitAmount = "limit_amount"
-        case currency = "currency"
+        case requiresReview = "requires_review"
+        case customerID = "customer_i_d"
+        case parentID = "parent_i_d"
+        case notes = "notes"
+        case productCode = "product_code"
+        case amount = "amount"
+        case approvedBy = "approved_by"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "interest_rate", "customer_i_d", "created_at", "is_primary", "closed_at", "reference", "branch_code", "is_reconciled", "risk_score", "tags", "product_code", "limit_amount", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "tags", "interest_rate", "effective_at", "region", "reference", "counterparty_i_b_a_n", "is_reconciled", "limit_amount", "requires_review", "customer_i_d", "parent_i_d", "notes", "product_code", "amount", "approved_by", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            String(interestRate),
-            customerID,
-            String(Int(createdAt.timeIntervalSince1970)),
-            (isPrimary ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            reference,
-            branchCode,
-            (isReconciled ? "Y" : "N"),
-            String(riskScore),
             tags.joined(separator: "|"),
-            productCode,
+            String(interestRate),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            region,
+            reference,
+            counterpartyIBAN,
+            (isReconciled ? "Y" : "N"),
             MoneyFormatter.format(limitAmount),
-            currency.rawValue,
+            (requiresReview ? "Y" : "N"),
+            customerID,
+            (parentID ?? ""),
+            notes.joined(separator: "|"),
+            productCode,
+            MoneyFormatter.format(amount),
+            (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacyEligibilityRule \(id) [\(status.rawValue)] \(String(retryCount)) · \(customerID) · \(String(Int(createdAt.timeIntervalSince1970))) · \(reference)"
+        "LegacyEligibilityRule \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region) · \(reference) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacyEligibilityRule {
         LegacyEligibilityRule(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
+            tags: ["0", "\(seed)"],
             interestRate: Double(seed % 101) / 100.0,
-            customerID: "\(prefix)-2-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            isPrimary: seed % 3 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            reference: "\(prefix)-6-\(seed)",
-            branchCode: "\(prefix)-7-\(seed)",
-            isReconciled: seed % 4 == 0,
-            riskScore: Double(seed % 109) / 100.0,
-            tags: ["10", "\(seed)"],
-            productCode: "\(prefix)-11-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            region: "\(prefix)-3-\(seed)",
+            reference: "\(prefix)-4-\(seed)",
+            counterpartyIBAN: "\(prefix)-5-\(seed)",
+            isReconciled: seed % 2 == 0,
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            requiresReview: seed % 4 == 0,
+            customerID: "\(prefix)-9-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            notes: ["11", "\(seed)"],
+            productCode: "\(prefix)-12-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-14-\(seed)",
             status: LegacyEligibilityRuleStatus.allCases[seed % LegacyEligibilityRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyEligibilityRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyEligibilityRule {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.region = Redaction.mask(region)
+        copy.reference = Redaction.mask(reference)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> LegacyEligibilityRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> LegacyEligibilityRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> LegacyEligibilityRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> LegacyEligibilityRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> LegacyEligibilityRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> LegacyEligibilityRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> LegacyEligibilityRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> LegacyEligibilityRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> LegacyEligibilityRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> LegacyEligibilityRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> LegacyEligibilityRule {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> LegacyEligibilityRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> LegacyEligibilityRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> LegacyEligibilityRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> LegacyEligibilityRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyEligibilityRuleStatus) -> LegacyEligibilityRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case effectiveAt
+        case region
+        case reference
+        case counterpartyIBAN
+        case limitAmount
+        case customerID
+        case productCode
+        case amount
+    }
+
+    public static func sorted(_ records: [LegacyEligibilityRule], by key: SortKey, ascending: Bool = true) -> [LegacyEligibilityRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyEligibilityRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

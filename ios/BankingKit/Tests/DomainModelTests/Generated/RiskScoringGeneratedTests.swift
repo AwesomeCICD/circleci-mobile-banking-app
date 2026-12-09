@@ -16,6 +16,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, RetailRiskSignal.csvHeader.count)
         XCTAssertFalse(RetailRiskSignalFormatter().format([record, RetailRiskSignal.sample(seed: 8)]).isEmpty)
+        let other = RetailRiskSignal.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RetailRiskSignal.aggregate([record, other]).count, 2)
+        for key in RetailRiskSignal.SortKey.allCases {
+            XCTAssertEqual(RetailRiskSignal.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testRecurringRiskSignalRoundTripsAndValidates() throws {
@@ -25,6 +33,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, RecurringRiskSignal.csvHeader.count)
         XCTAssertFalse(RecurringRiskSignalFormatter().format([record, RecurringRiskSignal.sample(seed: 8)]).isEmpty)
+        let other = RecurringRiskSignal.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RecurringRiskSignal.aggregate([record, other]).count, 2)
+        for key in RecurringRiskSignal.SortKey.allCases {
+            XCTAssertEqual(RecurringRiskSignal.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testRegionalRiskSignalRoundTripsAndValidates() throws {
@@ -34,6 +50,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, RegionalRiskSignal.csvHeader.count)
         XCTAssertFalse(RegionalRiskSignalFormatter().format([record, RegionalRiskSignal.sample(seed: 8)]).isEmpty)
+        let other = RegionalRiskSignal.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RegionalRiskSignal.aggregate([record, other]).count, 2)
+        for key in RegionalRiskSignal.SortKey.allCases {
+            XCTAssertEqual(RegionalRiskSignal.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testLegacyRiskSignalRoundTripsAndValidates() throws {
@@ -43,6 +67,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, LegacyRiskSignal.csvHeader.count)
         XCTAssertFalse(LegacyRiskSignalFormatter().format([record, LegacyRiskSignal.sample(seed: 8)]).isEmpty)
+        let other = LegacyRiskSignal.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(LegacyRiskSignal.aggregate([record, other]).count, 2)
+        for key in LegacyRiskSignal.SortKey.allCases {
+            XCTAssertEqual(LegacyRiskSignal.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testMerchantRiskSignalRoundTripsAndValidates() throws {
@@ -52,96 +84,269 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, MerchantRiskSignal.csvHeader.count)
         XCTAssertFalse(MerchantRiskSignalFormatter().format([record, MerchantRiskSignal.sample(seed: 8)]).isEmpty)
+        let other = MerchantRiskSignal.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(MerchantRiskSignal.aggregate([record, other]).count, 2)
+        for key in MerchantRiskSignal.SortKey.allCases {
+            XCTAssertEqual(MerchantRiskSignal.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRetailVelocityCheckRoundTripsAndValidates() throws {
-        let record = RetailVelocityCheck.sample(seed: 7)
+    func testSeasonalRiskSignalRoundTripsAndValidates() throws {
+        let record = SeasonalRiskSignal.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RetailVelocityCheck.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(SeasonalRiskSignal.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RetailVelocityCheck.csvHeader.count)
-        XCTAssertFalse(RetailVelocityCheckFormatter().format([record, RetailVelocityCheck.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, SeasonalRiskSignal.csvHeader.count)
+        XCTAssertFalse(SeasonalRiskSignalFormatter().format([record, SeasonalRiskSignal.sample(seed: 8)]).isEmpty)
+        let other = SeasonalRiskSignal.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(SeasonalRiskSignal.aggregate([record, other]).count, 2)
+        for key in SeasonalRiskSignal.SortKey.allCases {
+            XCTAssertEqual(SeasonalRiskSignal.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRecurringVelocityCheckRoundTripsAndValidates() throws {
-        let record = RecurringVelocityCheck.sample(seed: 7)
+    func testInstitutionalRiskSignalRoundTripsAndValidates() throws {
+        let record = InstitutionalRiskSignal.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RecurringVelocityCheck.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(InstitutionalRiskSignal.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RecurringVelocityCheck.csvHeader.count)
-        XCTAssertFalse(RecurringVelocityCheckFormatter().format([record, RecurringVelocityCheck.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, InstitutionalRiskSignal.csvHeader.count)
+        XCTAssertFalse(InstitutionalRiskSignalFormatter().format([record, InstitutionalRiskSignal.sample(seed: 8)]).isEmpty)
+        let other = InstitutionalRiskSignal.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(InstitutionalRiskSignal.aggregate([record, other]).count, 2)
+        for key in InstitutionalRiskSignal.SortKey.allCases {
+            XCTAssertEqual(InstitutionalRiskSignal.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRegionalVelocityCheckRoundTripsAndValidates() throws {
-        let record = RegionalVelocityCheck.sample(seed: 7)
+    func testWholesaleVelocityCheckRoundTripsAndValidates() throws {
+        let record = WholesaleVelocityCheck.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RegionalVelocityCheck.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(WholesaleVelocityCheck.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RegionalVelocityCheck.csvHeader.count)
-        XCTAssertFalse(RegionalVelocityCheckFormatter().format([record, RegionalVelocityCheck.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, WholesaleVelocityCheck.csvHeader.count)
+        XCTAssertFalse(WholesaleVelocityCheckFormatter().format([record, WholesaleVelocityCheck.sample(seed: 8)]).isEmpty)
+        let other = WholesaleVelocityCheck.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(WholesaleVelocityCheck.aggregate([record, other]).count, 2)
+        for key in WholesaleVelocityCheck.SortKey.allCases {
+            XCTAssertEqual(WholesaleVelocityCheck.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testLegacyVelocityCheckRoundTripsAndValidates() throws {
-        let record = LegacyVelocityCheck.sample(seed: 7)
+    func testInstantVelocityCheckRoundTripsAndValidates() throws {
+        let record = InstantVelocityCheck.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(LegacyVelocityCheck.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(InstantVelocityCheck.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, LegacyVelocityCheck.csvHeader.count)
-        XCTAssertFalse(LegacyVelocityCheckFormatter().format([record, LegacyVelocityCheck.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, InstantVelocityCheck.csvHeader.count)
+        XCTAssertFalse(InstantVelocityCheckFormatter().format([record, InstantVelocityCheck.sample(seed: 8)]).isEmpty)
+        let other = InstantVelocityCheck.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(InstantVelocityCheck.aggregate([record, other]).count, 2)
+        for key in InstantVelocityCheck.SortKey.allCases {
+            XCTAssertEqual(InstantVelocityCheck.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testMerchantVelocityCheckRoundTripsAndValidates() throws {
-        let record = MerchantVelocityCheck.sample(seed: 7)
+    func testJointVelocityCheckRoundTripsAndValidates() throws {
+        let record = JointVelocityCheck.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(MerchantVelocityCheck.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(JointVelocityCheck.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, MerchantVelocityCheck.csvHeader.count)
-        XCTAssertFalse(MerchantVelocityCheckFormatter().format([record, MerchantVelocityCheck.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, JointVelocityCheck.csvHeader.count)
+        XCTAssertFalse(JointVelocityCheckFormatter().format([record, JointVelocityCheck.sample(seed: 8)]).isEmpty)
+        let other = JointVelocityCheck.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(JointVelocityCheck.aggregate([record, other]).count, 2)
+        for key in JointVelocityCheck.SortKey.allCases {
+            XCTAssertEqual(JointVelocityCheck.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRetailDeviceFingerprintRoundTripsAndValidates() throws {
-        let record = RetailDeviceFingerprint.sample(seed: 7)
+    func testBranchVelocityCheckRoundTripsAndValidates() throws {
+        let record = BranchVelocityCheck.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RetailDeviceFingerprint.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(BranchVelocityCheck.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RetailDeviceFingerprint.csvHeader.count)
-        XCTAssertFalse(RetailDeviceFingerprintFormatter().format([record, RetailDeviceFingerprint.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, BranchVelocityCheck.csvHeader.count)
+        XCTAssertFalse(BranchVelocityCheckFormatter().format([record, BranchVelocityCheck.sample(seed: 8)]).isEmpty)
+        let other = BranchVelocityCheck.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(BranchVelocityCheck.aggregate([record, other]).count, 2)
+        for key in BranchVelocityCheck.SortKey.allCases {
+            XCTAssertEqual(BranchVelocityCheck.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRecurringDeviceFingerprintRoundTripsAndValidates() throws {
-        let record = RecurringDeviceFingerprint.sample(seed: 7)
+    func testSweepVelocityCheckRoundTripsAndValidates() throws {
+        let record = SweepVelocityCheck.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RecurringDeviceFingerprint.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(SweepVelocityCheck.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RecurringDeviceFingerprint.csvHeader.count)
-        XCTAssertFalse(RecurringDeviceFingerprintFormatter().format([record, RecurringDeviceFingerprint.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, SweepVelocityCheck.csvHeader.count)
+        XCTAssertFalse(SweepVelocityCheckFormatter().format([record, SweepVelocityCheck.sample(seed: 8)]).isEmpty)
+        let other = SweepVelocityCheck.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(SweepVelocityCheck.aggregate([record, other]).count, 2)
+        for key in SweepVelocityCheck.SortKey.allCases {
+            XCTAssertEqual(SweepVelocityCheck.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRegionalDeviceFingerprintRoundTripsAndValidates() throws {
-        let record = RegionalDeviceFingerprint.sample(seed: 7)
+    func testSecuredVelocityCheckRoundTripsAndValidates() throws {
+        let record = SecuredVelocityCheck.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RegionalDeviceFingerprint.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(SecuredVelocityCheck.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RegionalDeviceFingerprint.csvHeader.count)
-        XCTAssertFalse(RegionalDeviceFingerprintFormatter().format([record, RegionalDeviceFingerprint.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, SecuredVelocityCheck.csvHeader.count)
+        XCTAssertFalse(SecuredVelocityCheckFormatter().format([record, SecuredVelocityCheck.sample(seed: 8)]).isEmpty)
+        let other = SecuredVelocityCheck.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(SecuredVelocityCheck.aggregate([record, other]).count, 2)
+        for key in SecuredVelocityCheck.SortKey.allCases {
+            XCTAssertEqual(SecuredVelocityCheck.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testLegacyDeviceFingerprintRoundTripsAndValidates() throws {
-        let record = LegacyDeviceFingerprint.sample(seed: 7)
+    func testCustodialVelocityCheckRoundTripsAndValidates() throws {
+        let record = CustodialVelocityCheck.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(LegacyDeviceFingerprint.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(CustodialVelocityCheck.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, LegacyDeviceFingerprint.csvHeader.count)
-        XCTAssertFalse(LegacyDeviceFingerprintFormatter().format([record, LegacyDeviceFingerprint.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, CustodialVelocityCheck.csvHeader.count)
+        XCTAssertFalse(CustodialVelocityCheckFormatter().format([record, CustodialVelocityCheck.sample(seed: 8)]).isEmpty)
+        let other = CustodialVelocityCheck.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(CustodialVelocityCheck.aggregate([record, other]).count, 2)
+        for key in CustodialVelocityCheck.SortKey.allCases {
+            XCTAssertEqual(CustodialVelocityCheck.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testMerchantDeviceFingerprintRoundTripsAndValidates() throws {
-        let record = MerchantDeviceFingerprint.sample(seed: 7)
+    func testDomesticDeviceFingerprintRoundTripsAndValidates() throws {
+        let record = DomesticDeviceFingerprint.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(MerchantDeviceFingerprint.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(DomesticDeviceFingerprint.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, MerchantDeviceFingerprint.csvHeader.count)
-        XCTAssertFalse(MerchantDeviceFingerprintFormatter().format([record, MerchantDeviceFingerprint.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, DomesticDeviceFingerprint.csvHeader.count)
+        XCTAssertFalse(DomesticDeviceFingerprintFormatter().format([record, DomesticDeviceFingerprint.sample(seed: 8)]).isEmpty)
+        let other = DomesticDeviceFingerprint.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(DomesticDeviceFingerprint.aggregate([record, other]).count, 2)
+        for key in DomesticDeviceFingerprint.SortKey.allCases {
+            XCTAssertEqual(DomesticDeviceFingerprint.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testDeferredDeviceFingerprintRoundTripsAndValidates() throws {
+        let record = DeferredDeviceFingerprint.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(DeferredDeviceFingerprint.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, DeferredDeviceFingerprint.csvHeader.count)
+        XCTAssertFalse(DeferredDeviceFingerprintFormatter().format([record, DeferredDeviceFingerprint.sample(seed: 8)]).isEmpty)
+        let other = DeferredDeviceFingerprint.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(DeferredDeviceFingerprint.aggregate([record, other]).count, 2)
+        for key in DeferredDeviceFingerprint.SortKey.allCases {
+            XCTAssertEqual(DeferredDeviceFingerprint.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testStudentDeviceFingerprintRoundTripsAndValidates() throws {
+        let record = StudentDeviceFingerprint.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(StudentDeviceFingerprint.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, StudentDeviceFingerprint.csvHeader.count)
+        XCTAssertFalse(StudentDeviceFingerprintFormatter().format([record, StudentDeviceFingerprint.sample(seed: 8)]).isEmpty)
+        let other = StudentDeviceFingerprint.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(StudentDeviceFingerprint.aggregate([record, other]).count, 2)
+        for key in StudentDeviceFingerprint.SortKey.allCases {
+            XCTAssertEqual(StudentDeviceFingerprint.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testEscrowDeviceFingerprintRoundTripsAndValidates() throws {
+        let record = EscrowDeviceFingerprint.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(EscrowDeviceFingerprint.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, EscrowDeviceFingerprint.csvHeader.count)
+        XCTAssertFalse(EscrowDeviceFingerprintFormatter().format([record, EscrowDeviceFingerprint.sample(seed: 8)]).isEmpty)
+        let other = EscrowDeviceFingerprint.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(EscrowDeviceFingerprint.aggregate([record, other]).count, 2)
+        for key in EscrowDeviceFingerprint.SortKey.allCases {
+            XCTAssertEqual(EscrowDeviceFingerprint.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testQuarterlyDeviceFingerprintRoundTripsAndValidates() throws {
+        let record = QuarterlyDeviceFingerprint.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(QuarterlyDeviceFingerprint.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, QuarterlyDeviceFingerprint.csvHeader.count)
+        XCTAssertFalse(QuarterlyDeviceFingerprintFormatter().format([record, QuarterlyDeviceFingerprint.sample(seed: 8)]).isEmpty)
+        let other = QuarterlyDeviceFingerprint.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(QuarterlyDeviceFingerprint.aggregate([record, other]).count, 2)
+        for key in QuarterlyDeviceFingerprint.SortKey.allCases {
+            XCTAssertEqual(QuarterlyDeviceFingerprint.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testPrepaidDeviceFingerprintRoundTripsAndValidates() throws {
+        let record = PrepaidDeviceFingerprint.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(PrepaidDeviceFingerprint.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, PrepaidDeviceFingerprint.csvHeader.count)
+        XCTAssertFalse(PrepaidDeviceFingerprintFormatter().format([record, PrepaidDeviceFingerprint.sample(seed: 8)]).isEmpty)
+        let other = PrepaidDeviceFingerprint.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(PrepaidDeviceFingerprint.aggregate([record, other]).count, 2)
+        for key in PrepaidDeviceFingerprint.SortKey.allCases {
+            XCTAssertEqual(PrepaidDeviceFingerprint.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testRetailGeoAnomalyRoundTripsAndValidates() throws {
@@ -151,6 +356,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, RetailGeoAnomaly.csvHeader.count)
         XCTAssertFalse(RetailGeoAnomalyFormatter().format([record, RetailGeoAnomaly.sample(seed: 8)]).isEmpty)
+        let other = RetailGeoAnomaly.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RetailGeoAnomaly.aggregate([record, other]).count, 2)
+        for key in RetailGeoAnomaly.SortKey.allCases {
+            XCTAssertEqual(RetailGeoAnomaly.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testRecurringGeoAnomalyRoundTripsAndValidates() throws {
@@ -160,6 +373,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, RecurringGeoAnomaly.csvHeader.count)
         XCTAssertFalse(RecurringGeoAnomalyFormatter().format([record, RecurringGeoAnomaly.sample(seed: 8)]).isEmpty)
+        let other = RecurringGeoAnomaly.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RecurringGeoAnomaly.aggregate([record, other]).count, 2)
+        for key in RecurringGeoAnomaly.SortKey.allCases {
+            XCTAssertEqual(RecurringGeoAnomaly.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testRegionalGeoAnomalyRoundTripsAndValidates() throws {
@@ -169,6 +390,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, RegionalGeoAnomaly.csvHeader.count)
         XCTAssertFalse(RegionalGeoAnomalyFormatter().format([record, RegionalGeoAnomaly.sample(seed: 8)]).isEmpty)
+        let other = RegionalGeoAnomaly.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RegionalGeoAnomaly.aggregate([record, other]).count, 2)
+        for key in RegionalGeoAnomaly.SortKey.allCases {
+            XCTAssertEqual(RegionalGeoAnomaly.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testLegacyGeoAnomalyRoundTripsAndValidates() throws {
@@ -178,6 +407,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, LegacyGeoAnomaly.csvHeader.count)
         XCTAssertFalse(LegacyGeoAnomalyFormatter().format([record, LegacyGeoAnomaly.sample(seed: 8)]).isEmpty)
+        let other = LegacyGeoAnomaly.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(LegacyGeoAnomaly.aggregate([record, other]).count, 2)
+        for key in LegacyGeoAnomaly.SortKey.allCases {
+            XCTAssertEqual(LegacyGeoAnomaly.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testMerchantGeoAnomalyRoundTripsAndValidates() throws {
@@ -187,96 +424,269 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, MerchantGeoAnomaly.csvHeader.count)
         XCTAssertFalse(MerchantGeoAnomalyFormatter().format([record, MerchantGeoAnomaly.sample(seed: 8)]).isEmpty)
+        let other = MerchantGeoAnomaly.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(MerchantGeoAnomaly.aggregate([record, other]).count, 2)
+        for key in MerchantGeoAnomaly.SortKey.allCases {
+            XCTAssertEqual(MerchantGeoAnomaly.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRetailScoreBandRoundTripsAndValidates() throws {
-        let record = RetailScoreBand.sample(seed: 7)
+    func testSeasonalGeoAnomalyRoundTripsAndValidates() throws {
+        let record = SeasonalGeoAnomaly.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RetailScoreBand.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(SeasonalGeoAnomaly.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RetailScoreBand.csvHeader.count)
-        XCTAssertFalse(RetailScoreBandFormatter().format([record, RetailScoreBand.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, SeasonalGeoAnomaly.csvHeader.count)
+        XCTAssertFalse(SeasonalGeoAnomalyFormatter().format([record, SeasonalGeoAnomaly.sample(seed: 8)]).isEmpty)
+        let other = SeasonalGeoAnomaly.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(SeasonalGeoAnomaly.aggregate([record, other]).count, 2)
+        for key in SeasonalGeoAnomaly.SortKey.allCases {
+            XCTAssertEqual(SeasonalGeoAnomaly.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRecurringScoreBandRoundTripsAndValidates() throws {
-        let record = RecurringScoreBand.sample(seed: 7)
+    func testInstitutionalGeoAnomalyRoundTripsAndValidates() throws {
+        let record = InstitutionalGeoAnomaly.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RecurringScoreBand.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(InstitutionalGeoAnomaly.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RecurringScoreBand.csvHeader.count)
-        XCTAssertFalse(RecurringScoreBandFormatter().format([record, RecurringScoreBand.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, InstitutionalGeoAnomaly.csvHeader.count)
+        XCTAssertFalse(InstitutionalGeoAnomalyFormatter().format([record, InstitutionalGeoAnomaly.sample(seed: 8)]).isEmpty)
+        let other = InstitutionalGeoAnomaly.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(InstitutionalGeoAnomaly.aggregate([record, other]).count, 2)
+        for key in InstitutionalGeoAnomaly.SortKey.allCases {
+            XCTAssertEqual(InstitutionalGeoAnomaly.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRegionalScoreBandRoundTripsAndValidates() throws {
-        let record = RegionalScoreBand.sample(seed: 7)
+    func testWholesaleScoreBandRoundTripsAndValidates() throws {
+        let record = WholesaleScoreBand.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RegionalScoreBand.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(WholesaleScoreBand.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RegionalScoreBand.csvHeader.count)
-        XCTAssertFalse(RegionalScoreBandFormatter().format([record, RegionalScoreBand.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, WholesaleScoreBand.csvHeader.count)
+        XCTAssertFalse(WholesaleScoreBandFormatter().format([record, WholesaleScoreBand.sample(seed: 8)]).isEmpty)
+        let other = WholesaleScoreBand.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(WholesaleScoreBand.aggregate([record, other]).count, 2)
+        for key in WholesaleScoreBand.SortKey.allCases {
+            XCTAssertEqual(WholesaleScoreBand.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testLegacyScoreBandRoundTripsAndValidates() throws {
-        let record = LegacyScoreBand.sample(seed: 7)
+    func testInstantScoreBandRoundTripsAndValidates() throws {
+        let record = InstantScoreBand.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(LegacyScoreBand.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(InstantScoreBand.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, LegacyScoreBand.csvHeader.count)
-        XCTAssertFalse(LegacyScoreBandFormatter().format([record, LegacyScoreBand.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, InstantScoreBand.csvHeader.count)
+        XCTAssertFalse(InstantScoreBandFormatter().format([record, InstantScoreBand.sample(seed: 8)]).isEmpty)
+        let other = InstantScoreBand.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(InstantScoreBand.aggregate([record, other]).count, 2)
+        for key in InstantScoreBand.SortKey.allCases {
+            XCTAssertEqual(InstantScoreBand.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testMerchantScoreBandRoundTripsAndValidates() throws {
-        let record = MerchantScoreBand.sample(seed: 7)
+    func testJointScoreBandRoundTripsAndValidates() throws {
+        let record = JointScoreBand.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(MerchantScoreBand.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(JointScoreBand.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, MerchantScoreBand.csvHeader.count)
-        XCTAssertFalse(MerchantScoreBandFormatter().format([record, MerchantScoreBand.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, JointScoreBand.csvHeader.count)
+        XCTAssertFalse(JointScoreBandFormatter().format([record, JointScoreBand.sample(seed: 8)]).isEmpty)
+        let other = JointScoreBand.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(JointScoreBand.aggregate([record, other]).count, 2)
+        for key in JointScoreBand.SortKey.allCases {
+            XCTAssertEqual(JointScoreBand.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRetailFraudCaseRoundTripsAndValidates() throws {
-        let record = RetailFraudCase.sample(seed: 7)
+    func testBranchScoreBandRoundTripsAndValidates() throws {
+        let record = BranchScoreBand.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RetailFraudCase.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(BranchScoreBand.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RetailFraudCase.csvHeader.count)
-        XCTAssertFalse(RetailFraudCaseFormatter().format([record, RetailFraudCase.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, BranchScoreBand.csvHeader.count)
+        XCTAssertFalse(BranchScoreBandFormatter().format([record, BranchScoreBand.sample(seed: 8)]).isEmpty)
+        let other = BranchScoreBand.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(BranchScoreBand.aggregate([record, other]).count, 2)
+        for key in BranchScoreBand.SortKey.allCases {
+            XCTAssertEqual(BranchScoreBand.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRecurringFraudCaseRoundTripsAndValidates() throws {
-        let record = RecurringFraudCase.sample(seed: 7)
+    func testSweepScoreBandRoundTripsAndValidates() throws {
+        let record = SweepScoreBand.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RecurringFraudCase.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(SweepScoreBand.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RecurringFraudCase.csvHeader.count)
-        XCTAssertFalse(RecurringFraudCaseFormatter().format([record, RecurringFraudCase.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, SweepScoreBand.csvHeader.count)
+        XCTAssertFalse(SweepScoreBandFormatter().format([record, SweepScoreBand.sample(seed: 8)]).isEmpty)
+        let other = SweepScoreBand.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(SweepScoreBand.aggregate([record, other]).count, 2)
+        for key in SweepScoreBand.SortKey.allCases {
+            XCTAssertEqual(SweepScoreBand.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRegionalFraudCaseRoundTripsAndValidates() throws {
-        let record = RegionalFraudCase.sample(seed: 7)
+    func testSecuredScoreBandRoundTripsAndValidates() throws {
+        let record = SecuredScoreBand.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RegionalFraudCase.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(SecuredScoreBand.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RegionalFraudCase.csvHeader.count)
-        XCTAssertFalse(RegionalFraudCaseFormatter().format([record, RegionalFraudCase.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, SecuredScoreBand.csvHeader.count)
+        XCTAssertFalse(SecuredScoreBandFormatter().format([record, SecuredScoreBand.sample(seed: 8)]).isEmpty)
+        let other = SecuredScoreBand.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(SecuredScoreBand.aggregate([record, other]).count, 2)
+        for key in SecuredScoreBand.SortKey.allCases {
+            XCTAssertEqual(SecuredScoreBand.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testLegacyFraudCaseRoundTripsAndValidates() throws {
-        let record = LegacyFraudCase.sample(seed: 7)
+    func testCustodialScoreBandRoundTripsAndValidates() throws {
+        let record = CustodialScoreBand.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(LegacyFraudCase.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(CustodialScoreBand.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, LegacyFraudCase.csvHeader.count)
-        XCTAssertFalse(LegacyFraudCaseFormatter().format([record, LegacyFraudCase.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, CustodialScoreBand.csvHeader.count)
+        XCTAssertFalse(CustodialScoreBandFormatter().format([record, CustodialScoreBand.sample(seed: 8)]).isEmpty)
+        let other = CustodialScoreBand.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(CustodialScoreBand.aggregate([record, other]).count, 2)
+        for key in CustodialScoreBand.SortKey.allCases {
+            XCTAssertEqual(CustodialScoreBand.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testMerchantFraudCaseRoundTripsAndValidates() throws {
-        let record = MerchantFraudCase.sample(seed: 7)
+    func testDomesticFraudCaseRoundTripsAndValidates() throws {
+        let record = DomesticFraudCase.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(MerchantFraudCase.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(DomesticFraudCase.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, MerchantFraudCase.csvHeader.count)
-        XCTAssertFalse(MerchantFraudCaseFormatter().format([record, MerchantFraudCase.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, DomesticFraudCase.csvHeader.count)
+        XCTAssertFalse(DomesticFraudCaseFormatter().format([record, DomesticFraudCase.sample(seed: 8)]).isEmpty)
+        let other = DomesticFraudCase.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(DomesticFraudCase.aggregate([record, other]).count, 2)
+        for key in DomesticFraudCase.SortKey.allCases {
+            XCTAssertEqual(DomesticFraudCase.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testDeferredFraudCaseRoundTripsAndValidates() throws {
+        let record = DeferredFraudCase.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(DeferredFraudCase.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, DeferredFraudCase.csvHeader.count)
+        XCTAssertFalse(DeferredFraudCaseFormatter().format([record, DeferredFraudCase.sample(seed: 8)]).isEmpty)
+        let other = DeferredFraudCase.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(DeferredFraudCase.aggregate([record, other]).count, 2)
+        for key in DeferredFraudCase.SortKey.allCases {
+            XCTAssertEqual(DeferredFraudCase.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testStudentFraudCaseRoundTripsAndValidates() throws {
+        let record = StudentFraudCase.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(StudentFraudCase.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, StudentFraudCase.csvHeader.count)
+        XCTAssertFalse(StudentFraudCaseFormatter().format([record, StudentFraudCase.sample(seed: 8)]).isEmpty)
+        let other = StudentFraudCase.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(StudentFraudCase.aggregate([record, other]).count, 2)
+        for key in StudentFraudCase.SortKey.allCases {
+            XCTAssertEqual(StudentFraudCase.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testEscrowFraudCaseRoundTripsAndValidates() throws {
+        let record = EscrowFraudCase.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(EscrowFraudCase.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, EscrowFraudCase.csvHeader.count)
+        XCTAssertFalse(EscrowFraudCaseFormatter().format([record, EscrowFraudCase.sample(seed: 8)]).isEmpty)
+        let other = EscrowFraudCase.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(EscrowFraudCase.aggregate([record, other]).count, 2)
+        for key in EscrowFraudCase.SortKey.allCases {
+            XCTAssertEqual(EscrowFraudCase.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testQuarterlyFraudCaseRoundTripsAndValidates() throws {
+        let record = QuarterlyFraudCase.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(QuarterlyFraudCase.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, QuarterlyFraudCase.csvHeader.count)
+        XCTAssertFalse(QuarterlyFraudCaseFormatter().format([record, QuarterlyFraudCase.sample(seed: 8)]).isEmpty)
+        let other = QuarterlyFraudCase.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(QuarterlyFraudCase.aggregate([record, other]).count, 2)
+        for key in QuarterlyFraudCase.SortKey.allCases {
+            XCTAssertEqual(QuarterlyFraudCase.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testPrepaidFraudCaseRoundTripsAndValidates() throws {
+        let record = PrepaidFraudCase.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(PrepaidFraudCase.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, PrepaidFraudCase.csvHeader.count)
+        XCTAssertFalse(PrepaidFraudCaseFormatter().format([record, PrepaidFraudCase.sample(seed: 8)]).isEmpty)
+        let other = PrepaidFraudCase.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(PrepaidFraudCase.aggregate([record, other]).count, 2)
+        for key in PrepaidFraudCase.SortKey.allCases {
+            XCTAssertEqual(PrepaidFraudCase.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testRetailChargebackRecordRoundTripsAndValidates() throws {
@@ -286,6 +696,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, RetailChargebackRecord.csvHeader.count)
         XCTAssertFalse(RetailChargebackRecordFormatter().format([record, RetailChargebackRecord.sample(seed: 8)]).isEmpty)
+        let other = RetailChargebackRecord.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RetailChargebackRecord.aggregate([record, other]).count, 2)
+        for key in RetailChargebackRecord.SortKey.allCases {
+            XCTAssertEqual(RetailChargebackRecord.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testRecurringChargebackRecordRoundTripsAndValidates() throws {
@@ -295,6 +713,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, RecurringChargebackRecord.csvHeader.count)
         XCTAssertFalse(RecurringChargebackRecordFormatter().format([record, RecurringChargebackRecord.sample(seed: 8)]).isEmpty)
+        let other = RecurringChargebackRecord.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RecurringChargebackRecord.aggregate([record, other]).count, 2)
+        for key in RecurringChargebackRecord.SortKey.allCases {
+            XCTAssertEqual(RecurringChargebackRecord.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testRegionalChargebackRecordRoundTripsAndValidates() throws {
@@ -304,6 +730,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, RegionalChargebackRecord.csvHeader.count)
         XCTAssertFalse(RegionalChargebackRecordFormatter().format([record, RegionalChargebackRecord.sample(seed: 8)]).isEmpty)
+        let other = RegionalChargebackRecord.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RegionalChargebackRecord.aggregate([record, other]).count, 2)
+        for key in RegionalChargebackRecord.SortKey.allCases {
+            XCTAssertEqual(RegionalChargebackRecord.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testLegacyChargebackRecordRoundTripsAndValidates() throws {
@@ -313,6 +747,14 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, LegacyChargebackRecord.csvHeader.count)
         XCTAssertFalse(LegacyChargebackRecordFormatter().format([record, LegacyChargebackRecord.sample(seed: 8)]).isEmpty)
+        let other = LegacyChargebackRecord.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(LegacyChargebackRecord.aggregate([record, other]).count, 2)
+        for key in LegacyChargebackRecord.SortKey.allCases {
+            XCTAssertEqual(LegacyChargebackRecord.sorted([other, record], by: key).count, 2)
+        }
     }
 
     func testMerchantChargebackRecordRoundTripsAndValidates() throws {
@@ -322,68 +764,387 @@ final class RiskScoringGeneratedTests: XCTestCase {
         XCTAssertEqual(decoded, record)
         XCTAssertEqual(record.csvRow.count, MerchantChargebackRecord.csvHeader.count)
         XCTAssertFalse(MerchantChargebackRecordFormatter().format([record, MerchantChargebackRecord.sample(seed: 8)]).isEmpty)
+        let other = MerchantChargebackRecord.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(MerchantChargebackRecord.aggregate([record, other]).count, 2)
+        for key in MerchantChargebackRecord.SortKey.allCases {
+            XCTAssertEqual(MerchantChargebackRecord.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRetailRuleOutcomeRoundTripsAndValidates() throws {
-        let record = RetailRuleOutcome.sample(seed: 7)
+    func testSeasonalChargebackRecordRoundTripsAndValidates() throws {
+        let record = SeasonalChargebackRecord.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RetailRuleOutcome.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(SeasonalChargebackRecord.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RetailRuleOutcome.csvHeader.count)
-        XCTAssertFalse(RetailRuleOutcomeFormatter().format([record, RetailRuleOutcome.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, SeasonalChargebackRecord.csvHeader.count)
+        XCTAssertFalse(SeasonalChargebackRecordFormatter().format([record, SeasonalChargebackRecord.sample(seed: 8)]).isEmpty)
+        let other = SeasonalChargebackRecord.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(SeasonalChargebackRecord.aggregate([record, other]).count, 2)
+        for key in SeasonalChargebackRecord.SortKey.allCases {
+            XCTAssertEqual(SeasonalChargebackRecord.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRecurringRuleOutcomeRoundTripsAndValidates() throws {
-        let record = RecurringRuleOutcome.sample(seed: 7)
+    func testInstitutionalChargebackRecordRoundTripsAndValidates() throws {
+        let record = InstitutionalChargebackRecord.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RecurringRuleOutcome.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(InstitutionalChargebackRecord.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RecurringRuleOutcome.csvHeader.count)
-        XCTAssertFalse(RecurringRuleOutcomeFormatter().format([record, RecurringRuleOutcome.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, InstitutionalChargebackRecord.csvHeader.count)
+        XCTAssertFalse(InstitutionalChargebackRecordFormatter().format([record, InstitutionalChargebackRecord.sample(seed: 8)]).isEmpty)
+        let other = InstitutionalChargebackRecord.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(InstitutionalChargebackRecord.aggregate([record, other]).count, 2)
+        for key in InstitutionalChargebackRecord.SortKey.allCases {
+            XCTAssertEqual(InstitutionalChargebackRecord.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRegionalRuleOutcomeRoundTripsAndValidates() throws {
-        let record = RegionalRuleOutcome.sample(seed: 7)
+    func testWholesaleRuleOutcomeRoundTripsAndValidates() throws {
+        let record = WholesaleRuleOutcome.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RegionalRuleOutcome.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(WholesaleRuleOutcome.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RegionalRuleOutcome.csvHeader.count)
-        XCTAssertFalse(RegionalRuleOutcomeFormatter().format([record, RegionalRuleOutcome.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, WholesaleRuleOutcome.csvHeader.count)
+        XCTAssertFalse(WholesaleRuleOutcomeFormatter().format([record, WholesaleRuleOutcome.sample(seed: 8)]).isEmpty)
+        let other = WholesaleRuleOutcome.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(WholesaleRuleOutcome.aggregate([record, other]).count, 2)
+        for key in WholesaleRuleOutcome.SortKey.allCases {
+            XCTAssertEqual(WholesaleRuleOutcome.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testLegacyRuleOutcomeRoundTripsAndValidates() throws {
-        let record = LegacyRuleOutcome.sample(seed: 7)
+    func testInstantRuleOutcomeRoundTripsAndValidates() throws {
+        let record = InstantRuleOutcome.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(LegacyRuleOutcome.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(InstantRuleOutcome.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, LegacyRuleOutcome.csvHeader.count)
-        XCTAssertFalse(LegacyRuleOutcomeFormatter().format([record, LegacyRuleOutcome.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, InstantRuleOutcome.csvHeader.count)
+        XCTAssertFalse(InstantRuleOutcomeFormatter().format([record, InstantRuleOutcome.sample(seed: 8)]).isEmpty)
+        let other = InstantRuleOutcome.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(InstantRuleOutcome.aggregate([record, other]).count, 2)
+        for key in InstantRuleOutcome.SortKey.allCases {
+            XCTAssertEqual(InstantRuleOutcome.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testMerchantRuleOutcomeRoundTripsAndValidates() throws {
-        let record = MerchantRuleOutcome.sample(seed: 7)
+    func testJointRuleOutcomeRoundTripsAndValidates() throws {
+        let record = JointRuleOutcome.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(MerchantRuleOutcome.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(JointRuleOutcome.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, MerchantRuleOutcome.csvHeader.count)
-        XCTAssertFalse(MerchantRuleOutcomeFormatter().format([record, MerchantRuleOutcome.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, JointRuleOutcome.csvHeader.count)
+        XCTAssertFalse(JointRuleOutcomeFormatter().format([record, JointRuleOutcome.sample(seed: 8)]).isEmpty)
+        let other = JointRuleOutcome.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(JointRuleOutcome.aggregate([record, other]).count, 2)
+        for key in JointRuleOutcome.SortKey.allCases {
+            XCTAssertEqual(JointRuleOutcome.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRetailWatchlistHitRoundTripsAndValidates() throws {
-        let record = RetailWatchlistHit.sample(seed: 7)
+    func testBranchRuleOutcomeRoundTripsAndValidates() throws {
+        let record = BranchRuleOutcome.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RetailWatchlistHit.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(BranchRuleOutcome.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RetailWatchlistHit.csvHeader.count)
-        XCTAssertFalse(RetailWatchlistHitFormatter().format([record, RetailWatchlistHit.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, BranchRuleOutcome.csvHeader.count)
+        XCTAssertFalse(BranchRuleOutcomeFormatter().format([record, BranchRuleOutcome.sample(seed: 8)]).isEmpty)
+        let other = BranchRuleOutcome.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(BranchRuleOutcome.aggregate([record, other]).count, 2)
+        for key in BranchRuleOutcome.SortKey.allCases {
+            XCTAssertEqual(BranchRuleOutcome.sorted([other, record], by: key).count, 2)
+        }
     }
 
-    func testRecurringWatchlistHitRoundTripsAndValidates() throws {
-        let record = RecurringWatchlistHit.sample(seed: 7)
+    func testSweepRuleOutcomeRoundTripsAndValidates() throws {
+        let record = SweepRuleOutcome.sample(seed: 7)
         XCTAssertTrue(record.isValid, "\(record.validate())")
-        let decoded = try decoder.decode(RecurringWatchlistHit.self, from: encoder.encode(record))
+        let decoded = try decoder.decode(SweepRuleOutcome.self, from: encoder.encode(record))
         XCTAssertEqual(decoded, record)
-        XCTAssertEqual(record.csvRow.count, RecurringWatchlistHit.csvHeader.count)
-        XCTAssertFalse(RecurringWatchlistHitFormatter().format([record, RecurringWatchlistHit.sample(seed: 8)]).isEmpty)
+        XCTAssertEqual(record.csvRow.count, SweepRuleOutcome.csvHeader.count)
+        XCTAssertFalse(SweepRuleOutcomeFormatter().format([record, SweepRuleOutcome.sample(seed: 8)]).isEmpty)
+        let other = SweepRuleOutcome.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(SweepRuleOutcome.aggregate([record, other]).count, 2)
+        for key in SweepRuleOutcome.SortKey.allCases {
+            XCTAssertEqual(SweepRuleOutcome.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testSecuredRuleOutcomeRoundTripsAndValidates() throws {
+        let record = SecuredRuleOutcome.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(SecuredRuleOutcome.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, SecuredRuleOutcome.csvHeader.count)
+        XCTAssertFalse(SecuredRuleOutcomeFormatter().format([record, SecuredRuleOutcome.sample(seed: 8)]).isEmpty)
+        let other = SecuredRuleOutcome.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(SecuredRuleOutcome.aggregate([record, other]).count, 2)
+        for key in SecuredRuleOutcome.SortKey.allCases {
+            XCTAssertEqual(SecuredRuleOutcome.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testCustodialRuleOutcomeRoundTripsAndValidates() throws {
+        let record = CustodialRuleOutcome.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(CustodialRuleOutcome.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, CustodialRuleOutcome.csvHeader.count)
+        XCTAssertFalse(CustodialRuleOutcomeFormatter().format([record, CustodialRuleOutcome.sample(seed: 8)]).isEmpty)
+        let other = CustodialRuleOutcome.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(CustodialRuleOutcome.aggregate([record, other]).count, 2)
+        for key in CustodialRuleOutcome.SortKey.allCases {
+            XCTAssertEqual(CustodialRuleOutcome.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testDomesticWatchlistHitRoundTripsAndValidates() throws {
+        let record = DomesticWatchlistHit.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(DomesticWatchlistHit.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, DomesticWatchlistHit.csvHeader.count)
+        XCTAssertFalse(DomesticWatchlistHitFormatter().format([record, DomesticWatchlistHit.sample(seed: 8)]).isEmpty)
+        let other = DomesticWatchlistHit.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(DomesticWatchlistHit.aggregate([record, other]).count, 2)
+        for key in DomesticWatchlistHit.SortKey.allCases {
+            XCTAssertEqual(DomesticWatchlistHit.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testDeferredWatchlistHitRoundTripsAndValidates() throws {
+        let record = DeferredWatchlistHit.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(DeferredWatchlistHit.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, DeferredWatchlistHit.csvHeader.count)
+        XCTAssertFalse(DeferredWatchlistHitFormatter().format([record, DeferredWatchlistHit.sample(seed: 8)]).isEmpty)
+        let other = DeferredWatchlistHit.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(DeferredWatchlistHit.aggregate([record, other]).count, 2)
+        for key in DeferredWatchlistHit.SortKey.allCases {
+            XCTAssertEqual(DeferredWatchlistHit.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testStudentWatchlistHitRoundTripsAndValidates() throws {
+        let record = StudentWatchlistHit.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(StudentWatchlistHit.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, StudentWatchlistHit.csvHeader.count)
+        XCTAssertFalse(StudentWatchlistHitFormatter().format([record, StudentWatchlistHit.sample(seed: 8)]).isEmpty)
+        let other = StudentWatchlistHit.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(StudentWatchlistHit.aggregate([record, other]).count, 2)
+        for key in StudentWatchlistHit.SortKey.allCases {
+            XCTAssertEqual(StudentWatchlistHit.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testEscrowWatchlistHitRoundTripsAndValidates() throws {
+        let record = EscrowWatchlistHit.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(EscrowWatchlistHit.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, EscrowWatchlistHit.csvHeader.count)
+        XCTAssertFalse(EscrowWatchlistHitFormatter().format([record, EscrowWatchlistHit.sample(seed: 8)]).isEmpty)
+        let other = EscrowWatchlistHit.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(EscrowWatchlistHit.aggregate([record, other]).count, 2)
+        for key in EscrowWatchlistHit.SortKey.allCases {
+            XCTAssertEqual(EscrowWatchlistHit.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testQuarterlyWatchlistHitRoundTripsAndValidates() throws {
+        let record = QuarterlyWatchlistHit.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(QuarterlyWatchlistHit.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, QuarterlyWatchlistHit.csvHeader.count)
+        XCTAssertFalse(QuarterlyWatchlistHitFormatter().format([record, QuarterlyWatchlistHit.sample(seed: 8)]).isEmpty)
+        let other = QuarterlyWatchlistHit.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(QuarterlyWatchlistHit.aggregate([record, other]).count, 2)
+        for key in QuarterlyWatchlistHit.SortKey.allCases {
+            XCTAssertEqual(QuarterlyWatchlistHit.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testPrepaidWatchlistHitRoundTripsAndValidates() throws {
+        let record = PrepaidWatchlistHit.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(PrepaidWatchlistHit.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, PrepaidWatchlistHit.csvHeader.count)
+        XCTAssertFalse(PrepaidWatchlistHitFormatter().format([record, PrepaidWatchlistHit.sample(seed: 8)]).isEmpty)
+        let other = PrepaidWatchlistHit.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(PrepaidWatchlistHit.aggregate([record, other]).count, 2)
+        for key in PrepaidWatchlistHit.SortKey.allCases {
+            XCTAssertEqual(PrepaidWatchlistHit.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testRetailExposureWindowRoundTripsAndValidates() throws {
+        let record = RetailExposureWindow.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(RetailExposureWindow.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, RetailExposureWindow.csvHeader.count)
+        XCTAssertFalse(RetailExposureWindowFormatter().format([record, RetailExposureWindow.sample(seed: 8)]).isEmpty)
+        let other = RetailExposureWindow.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RetailExposureWindow.aggregate([record, other]).count, 2)
+        for key in RetailExposureWindow.SortKey.allCases {
+            XCTAssertEqual(RetailExposureWindow.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testRecurringExposureWindowRoundTripsAndValidates() throws {
+        let record = RecurringExposureWindow.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(RecurringExposureWindow.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, RecurringExposureWindow.csvHeader.count)
+        XCTAssertFalse(RecurringExposureWindowFormatter().format([record, RecurringExposureWindow.sample(seed: 8)]).isEmpty)
+        let other = RecurringExposureWindow.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RecurringExposureWindow.aggregate([record, other]).count, 2)
+        for key in RecurringExposureWindow.SortKey.allCases {
+            XCTAssertEqual(RecurringExposureWindow.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testRegionalExposureWindowRoundTripsAndValidates() throws {
+        let record = RegionalExposureWindow.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(RegionalExposureWindow.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, RegionalExposureWindow.csvHeader.count)
+        XCTAssertFalse(RegionalExposureWindowFormatter().format([record, RegionalExposureWindow.sample(seed: 8)]).isEmpty)
+        let other = RegionalExposureWindow.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(RegionalExposureWindow.aggregate([record, other]).count, 2)
+        for key in RegionalExposureWindow.SortKey.allCases {
+            XCTAssertEqual(RegionalExposureWindow.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testLegacyExposureWindowRoundTripsAndValidates() throws {
+        let record = LegacyExposureWindow.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(LegacyExposureWindow.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, LegacyExposureWindow.csvHeader.count)
+        XCTAssertFalse(LegacyExposureWindowFormatter().format([record, LegacyExposureWindow.sample(seed: 8)]).isEmpty)
+        let other = LegacyExposureWindow.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(LegacyExposureWindow.aggregate([record, other]).count, 2)
+        for key in LegacyExposureWindow.SortKey.allCases {
+            XCTAssertEqual(LegacyExposureWindow.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testMerchantExposureWindowRoundTripsAndValidates() throws {
+        let record = MerchantExposureWindow.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(MerchantExposureWindow.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, MerchantExposureWindow.csvHeader.count)
+        XCTAssertFalse(MerchantExposureWindowFormatter().format([record, MerchantExposureWindow.sample(seed: 8)]).isEmpty)
+        let other = MerchantExposureWindow.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(MerchantExposureWindow.aggregate([record, other]).count, 2)
+        for key in MerchantExposureWindow.SortKey.allCases {
+            XCTAssertEqual(MerchantExposureWindow.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testSeasonalExposureWindowRoundTripsAndValidates() throws {
+        let record = SeasonalExposureWindow.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(SeasonalExposureWindow.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, SeasonalExposureWindow.csvHeader.count)
+        XCTAssertFalse(SeasonalExposureWindowFormatter().format([record, SeasonalExposureWindow.sample(seed: 8)]).isEmpty)
+        let other = SeasonalExposureWindow.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(SeasonalExposureWindow.aggregate([record, other]).count, 2)
+        for key in SeasonalExposureWindow.SortKey.allCases {
+            XCTAssertEqual(SeasonalExposureWindow.sorted([other, record], by: key).count, 2)
+        }
+    }
+
+    func testInstitutionalExposureWindowRoundTripsAndValidates() throws {
+        let record = InstitutionalExposureWindow.sample(seed: 7)
+        XCTAssertTrue(record.isValid, "\(record.validate())")
+        let decoded = try decoder.decode(InstitutionalExposureWindow.self, from: encoder.encode(record))
+        XCTAssertEqual(decoded, record)
+        XCTAssertEqual(record.csvRow.count, InstitutionalExposureWindow.csvHeader.count)
+        XCTAssertFalse(InstitutionalExposureWindowFormatter().format([record, InstitutionalExposureWindow.sample(seed: 8)]).isEmpty)
+        let other = InstitutionalExposureWindow.sample(seed: 8)
+        XCTAssertTrue(record.changes(from: record).isEmpty)
+        XCTAssertFalse(other.changes(from: record).isEmpty)
+        XCTAssertEqual(record.redacted().id, record.id)
+        XCTAssertEqual(InstitutionalExposureWindow.aggregate([record, other]).count, 2)
+        for key in InstitutionalExposureWindow.SortKey.allCases {
+            XCTAssertEqual(InstitutionalExposureWindow.sorted([other, record], by: key).count, 2)
+        }
     }
 }

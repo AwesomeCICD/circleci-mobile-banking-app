@@ -6,138 +6,269 @@ import BankingCore
 public enum PremierEmploymentRecordStatus: String, Codable, CaseIterable, Sendable {
     case failed
     case pending
-    case settled
-    case reversed
+    case archived
     case submitted
+    case cancelled
     case queued
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .settled, .reversed: return true
+        case .failed, .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: PremierEmploymentRecord.
-public struct PremierEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierEmploymentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
-    public var memo: String?
-    public var closedAt: Date?
-    public var postedAt: Date?
-    public var requiresReview: Bool
-    public var reference: String
-    public var sequence: Int64
-    public var currency: CurrencyCode
-    public var tags: [String]
-    public var accountNumber: String
-    public var retryCount: Int64
-    public var approvedBy: String?
+    public var channel: String
     public var isReconciled: Bool
-    public var availableBalance: Money
+    public var approvedBy: String?
+    public var feeAmount: Money
+    public var notes: [String]
+    public var retryCount: Int64
+    public var productCode: String
+    public var riskScore: Double
+    public var postedAt: Date?
     public var status: PremierEmploymentRecordStatus
 
-    public init(id: String, effectiveAt: Date, memo: String?, closedAt: Date?, postedAt: Date?, requiresReview: Bool, reference: String, sequence: Int64, currency: CurrencyCode, tags: [String], accountNumber: String, retryCount: Int64, approvedBy: String?, isReconciled: Bool, availableBalance: Money, status: PremierEmploymentRecordStatus) {
+    public init(id: String, channel: String, isReconciled: Bool, approvedBy: String?, feeAmount: Money, notes: [String], retryCount: Int64, productCode: String, riskScore: Double, postedAt: Date?, status: PremierEmploymentRecordStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
-        self.memo = memo
-        self.closedAt = closedAt
-        self.postedAt = postedAt
-        self.requiresReview = requiresReview
-        self.reference = reference
-        self.sequence = sequence
-        self.currency = currency
-        self.tags = tags
-        self.accountNumber = accountNumber
-        self.retryCount = retryCount
-        self.approvedBy = approvedBy
+        self.channel = channel
         self.isReconciled = isReconciled
-        self.availableBalance = availableBalance
+        self.approvedBy = approvedBy
+        self.feeAmount = feeAmount
+        self.notes = notes
+        self.retryCount = retryCount
+        self.productCode = productCode
+        self.riskScore = riskScore
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
-        case memo = "memo"
-        case closedAt = "closed_at"
-        case postedAt = "posted_at"
-        case requiresReview = "requires_review"
-        case reference = "reference"
-        case sequence = "sequence"
-        case currency = "currency"
-        case tags = "tags"
-        case accountNumber = "account_number"
-        case retryCount = "retry_count"
-        case approvedBy = "approved_by"
+        case channel = "channel"
         case isReconciled = "is_reconciled"
-        case availableBalance = "available_balance"
+        case approvedBy = "approved_by"
+        case feeAmount = "fee_amount"
+        case notes = "notes"
+        case retryCount = "retry_count"
+        case productCode = "product_code"
+        case riskScore = "risk_score"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "memo", "closed_at", "posted_at", "requires_review", "reference", "sequence", "currency", "tags", "account_number", "retry_count", "approved_by", "is_reconciled", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "is_reconciled", "approved_by", "fee_amount", "notes", "retry_count", "product_code", "risk_score", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (memo ?? ""),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (requiresReview ? "Y" : "N"),
-            reference,
-            String(sequence),
-            currency.rawValue,
-            tags.joined(separator: "|"),
-            accountNumber,
-            String(retryCount),
-            (approvedBy ?? ""),
+            channel,
             (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(availableBalance),
+            (approvedBy ?? ""),
+            MoneyFormatter.format(feeAmount),
+            notes.joined(separator: "|"),
+            String(retryCount),
+            productCode,
+            String(riskScore),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierEmploymentRecord \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(reference) · \(String(sequence)) · \(accountNumber)"
+        "PremierEmploymentRecord \(id) [\(status.rawValue)] \(channel) · \(MoneyFormatter.format(feeAmount)) · \(String(retryCount)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierEmploymentRecord {
         PremierEmploymentRecord(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            requiresReview: seed % 3 == 0,
-            reference: "\(prefix)-5-\(seed)",
-            sequence: Int64(seed &* 17),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            tags: ["8", "\(seed)"],
-            accountNumber: "\(prefix)-9-\(seed)",
-            retryCount: Int64(seed &* 21),
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            isReconciled: seed % 2 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-0-\(seed)",
+            isReconciled: seed % 3 == 0,
+            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            notes: ["4", "\(seed)"],
+            retryCount: Int64(seed &* 16),
+            productCode: "\(prefix)-6-\(seed)",
+            riskScore: Double(seed % 107) / 100.0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
             status: PremierEmploymentRecordStatus.allCases[seed % PremierEmploymentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierEmploymentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierEmploymentRecord {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PremierEmploymentRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PremierEmploymentRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PremierEmploymentRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PremierEmploymentRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PremierEmploymentRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PremierEmploymentRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PremierEmploymentRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PremierEmploymentRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PremierEmploymentRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierEmploymentRecordStatus) -> PremierEmploymentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case feeAmount
+        case retryCount
+        case productCode
+        case riskScore
+    }
+
+    public static func sorted(_ records: [PremierEmploymentRecord], by key: SortKey, ascending: Bool = true) -> [PremierEmploymentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PremierEmploymentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

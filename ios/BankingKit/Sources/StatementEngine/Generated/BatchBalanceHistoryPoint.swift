@@ -5,115 +5,284 @@ import BankingCore
 import AccountLedger
 
 public enum BatchBalanceHistoryPointStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case inReview
-    case pending
+    case expired
+    case archived
+    case cancelled
+    case failed
     case draft
-    case submitted
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
+        case .expired, .archived, .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: BatchBalanceHistoryPoint.
-public struct BatchBalanceHistoryPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchBalanceHistoryPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
-    public var isReconciled: Bool
-    public var counterpartyIBAN: String
-    public var region: String
-    public var memo: String?
-    public var availableBalance: Money
+    public var parentID: String?
+    public var limitAmount: Money
     public var externalID: String
+    public var customerID: String
+    public var effectiveAt: Date
+    public var requiresReview: Bool
+    public var createdAt: Date
+    public var feeAmount: Money
     public var currency: CurrencyCode
-    public var accountNumber: String
-    public var amount: Money
+    public var region: String
     public var status: BatchBalanceHistoryPointStatus
 
-    public init(id: String, effectiveAt: Date, isReconciled: Bool, counterpartyIBAN: String, region: String, memo: String?, availableBalance: Money, externalID: String, currency: CurrencyCode, accountNumber: String, amount: Money, status: BatchBalanceHistoryPointStatus) {
+    public init(id: String, parentID: String?, limitAmount: Money, externalID: String, customerID: String, effectiveAt: Date, requiresReview: Bool, createdAt: Date, feeAmount: Money, currency: CurrencyCode, region: String, status: BatchBalanceHistoryPointStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
-        self.isReconciled = isReconciled
-        self.counterpartyIBAN = counterpartyIBAN
-        self.region = region
-        self.memo = memo
-        self.availableBalance = availableBalance
+        self.parentID = parentID
+        self.limitAmount = limitAmount
         self.externalID = externalID
+        self.customerID = customerID
+        self.effectiveAt = effectiveAt
+        self.requiresReview = requiresReview
+        self.createdAt = createdAt
+        self.feeAmount = feeAmount
         self.currency = currency
-        self.accountNumber = accountNumber
-        self.amount = amount
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
-        case isReconciled = "is_reconciled"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case region = "region"
-        case memo = "memo"
-        case availableBalance = "available_balance"
+        case parentID = "parent_i_d"
+        case limitAmount = "limit_amount"
         case externalID = "external_i_d"
+        case customerID = "customer_i_d"
+        case effectiveAt = "effective_at"
+        case requiresReview = "requires_review"
+        case createdAt = "created_at"
+        case feeAmount = "fee_amount"
         case currency = "currency"
-        case accountNumber = "account_number"
-        case amount = "amount"
+        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "is_reconciled", "counterparty_i_b_a_n", "region", "memo", "available_balance", "external_i_d", "currency", "account_number", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "limit_amount", "external_i_d", "customer_i_d", "effective_at", "requires_review", "created_at", "fee_amount", "currency", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
-            counterpartyIBAN,
-            region,
-            (memo ?? ""),
-            MoneyFormatter.format(availableBalance),
+            (parentID ?? ""),
+            MoneyFormatter.format(limitAmount),
             externalID,
+            customerID,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(feeAmount),
             currency.rawValue,
-            accountNumber,
-            MoneyFormatter.format(amount),
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchBalanceHistoryPoint \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(region) · \(MoneyFormatter.format(availableBalance))"
+        "BatchBalanceHistoryPoint \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(externalID) · \(customerID) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchBalanceHistoryPoint {
         BatchBalanceHistoryPoint(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            isReconciled: seed % 3 == 0,
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            region: "\(prefix)-3-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-6-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-2-\(seed)",
+            customerID: "\(prefix)-3-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            requiresReview: seed % 4 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            accountNumber: "\(prefix)-8-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            region: "\(prefix)-9-\(seed)",
             status: BatchBalanceHistoryPointStatus.allCases[seed % BatchBalanceHistoryPointStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchBalanceHistoryPoint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchBalanceHistoryPointStatus) -> BatchBalanceHistoryPoint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case externalID
+        case customerID
+        case effectiveAt
+        case createdAt
+        case feeAmount
+        case region
+    }
+
+    public static func sorted(_ records: [BatchBalanceHistoryPoint], by key: SortKey, ascending: Bool = true) -> [BatchBalanceHistoryPoint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchBalanceHistoryPoint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

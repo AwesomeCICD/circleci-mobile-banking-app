@@ -4,125 +4,306 @@ import Foundation
 import BankingCore
 
 public enum RegionalPreferenceStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case active
+    case draft
+    case rejected
+    case pending
+    case settled
     case approved
-    case archived
-    case onHold
-    case failed
-    case submitted
+    case inReview
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .failed: return true
+        case .rejected, .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: RegionalPreference.
-public struct RegionalPreference: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalPreference: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var counterpartyIBAN: String
-    public var currency: CurrencyCode
-    public var approvedBy: String?
-    public var amount: Money
+    public var parentID: String?
+    public var feeAmount: Money
+    public var memo: String?
+    public var customerID: String
+    public var settlementDate: Date
     public var createdAt: Date
     public var reference: String
-    public var sequence: Int64
-    public var closedAt: Date?
+    public var isReconciled: Bool
+    public var interestRate: Double
+    public var channel: String
     public var branchCode: String
-    public var accountNumber: String
     public var status: RegionalPreferenceStatus
 
-    public init(id: String, region: String, counterpartyIBAN: String, currency: CurrencyCode, approvedBy: String?, amount: Money, createdAt: Date, reference: String, sequence: Int64, closedAt: Date?, branchCode: String, accountNumber: String, status: RegionalPreferenceStatus) {
+    public init(id: String, parentID: String?, feeAmount: Money, memo: String?, customerID: String, settlementDate: Date, createdAt: Date, reference: String, isReconciled: Bool, interestRate: Double, channel: String, branchCode: String, status: RegionalPreferenceStatus) {
         self.id = id
-        self.region = region
-        self.counterpartyIBAN = counterpartyIBAN
-        self.currency = currency
-        self.approvedBy = approvedBy
-        self.amount = amount
+        self.parentID = parentID
+        self.feeAmount = feeAmount
+        self.memo = memo
+        self.customerID = customerID
+        self.settlementDate = settlementDate
         self.createdAt = createdAt
         self.reference = reference
-        self.sequence = sequence
-        self.closedAt = closedAt
+        self.isReconciled = isReconciled
+        self.interestRate = interestRate
+        self.channel = channel
         self.branchCode = branchCode
-        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case currency = "currency"
-        case approvedBy = "approved_by"
-        case amount = "amount"
+        case parentID = "parent_i_d"
+        case feeAmount = "fee_amount"
+        case memo = "memo"
+        case customerID = "customer_i_d"
+        case settlementDate = "settlement_date"
         case createdAt = "created_at"
         case reference = "reference"
-        case sequence = "sequence"
-        case closedAt = "closed_at"
+        case isReconciled = "is_reconciled"
+        case interestRate = "interest_rate"
+        case channel = "channel"
         case branchCode = "branch_code"
-        case accountNumber = "account_number"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "counterparty_i_b_a_n", "currency", "approved_by", "amount", "created_at", "reference", "sequence", "closed_at", "branch_code", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "fee_amount", "memo", "customer_i_d", "settlement_date", "created_at", "reference", "is_reconciled", "interest_rate", "channel", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            counterpartyIBAN,
-            currency.rawValue,
-            (approvedBy ?? ""),
-            MoneyFormatter.format(amount),
+            (parentID ?? ""),
+            MoneyFormatter.format(feeAmount),
+            (memo ?? ""),
+            customerID,
+            String(Int(settlementDate.timeIntervalSince1970)),
             String(Int(createdAt.timeIntervalSince1970)),
             reference,
-            String(sequence),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (isReconciled ? "Y" : "N"),
+            String(interestRate),
+            channel,
             branchCode,
-            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalPreference \(id) [\(status.rawValue)] \(region) · \(counterpartyIBAN) · \(MoneyFormatter.format(amount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "RegionalPreference \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(customerID) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalPreference {
         RegionalPreference(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            customerID: "\(prefix)-3-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
             createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
             reference: "\(prefix)-6-\(seed)",
-            sequence: Int64(seed &* 18),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            branchCode: "\(prefix)-9-\(seed)",
-            accountNumber: "\(prefix)-10-\(seed)",
+            isReconciled: seed % 3 == 0,
+            interestRate: Double(seed % 108) / 100.0,
+            channel: "\(prefix)-9-\(seed)",
+            branchCode: "\(prefix)-10-\(seed)",
             status: RegionalPreferenceStatus.allCases[seed % RegionalPreferenceStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalPreference) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalPreference {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        copy.customerID = Redaction.mask(customerID)
+        copy.reference = Redaction.mask(reference)
+        copy.channel = Redaction.mask(channel)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RegionalPreference {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RegionalPreference {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RegionalPreference {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RegionalPreference {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RegionalPreference {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RegionalPreference {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RegionalPreference {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RegionalPreference {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RegionalPreference {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RegionalPreference {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RegionalPreference {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalPreferenceStatus) -> RegionalPreference {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case customerID
+        case settlementDate
+        case createdAt
+        case reference
+        case interestRate
+        case channel
+        case branchCode
+    }
+
+    public static func sorted(_ records: [RegionalPreference], by key: SortKey, ascending: Bool = true) -> [RegionalPreference] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalPreference]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

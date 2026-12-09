@@ -7,131 +7,314 @@ import AccountLedger
 
 public enum DeferredAuditTrailEntryStatus: String, Codable, CaseIterable, Sendable {
     case inReview
-    case expired
-    case settled
-    case onHold
-    case submitted
-    case reversed
     case draft
-    case active
+    case cancelled
+    case reversed
+    case failed
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .settled, .reversed: return true
+        case .cancelled, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: DeferredAuditTrailEntry.
-public struct DeferredAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var memo: String?
-    public var requiresReview: Bool
-    public var tags: [String]
-    public var limitAmount: Money
-    public var merchantCategoryCode: Int64
-    public var feeAmount: Money
-    public var currency: CurrencyCode
+    public var closedAt: Date?
+    public var createdAt: Date
+    public var region: String
+    public var productCode: String
+    public var effectiveAt: Date
+    public var amount: Money
     public var retryCount: Int64
-    public var parentID: String?
-    public var riskScore: Double
+    public var memo: String?
+    public var merchantCategoryCode: Int64
     public var channel: String
-    public var sequence: Int64
+    public var limitAmount: Money
     public var status: DeferredAuditTrailEntryStatus
 
-    public init(id: String, memo: String?, requiresReview: Bool, tags: [String], limitAmount: Money, merchantCategoryCode: Int64, feeAmount: Money, currency: CurrencyCode, retryCount: Int64, parentID: String?, riskScore: Double, channel: String, sequence: Int64, status: DeferredAuditTrailEntryStatus) {
+    public init(id: String, closedAt: Date?, createdAt: Date, region: String, productCode: String, effectiveAt: Date, amount: Money, retryCount: Int64, memo: String?, merchantCategoryCode: Int64, channel: String, limitAmount: Money, status: DeferredAuditTrailEntryStatus) {
         self.id = id
-        self.memo = memo
-        self.requiresReview = requiresReview
-        self.tags = tags
-        self.limitAmount = limitAmount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.feeAmount = feeAmount
-        self.currency = currency
+        self.closedAt = closedAt
+        self.createdAt = createdAt
+        self.region = region
+        self.productCode = productCode
+        self.effectiveAt = effectiveAt
+        self.amount = amount
         self.retryCount = retryCount
-        self.parentID = parentID
-        self.riskScore = riskScore
+        self.memo = memo
+        self.merchantCategoryCode = merchantCategoryCode
         self.channel = channel
-        self.sequence = sequence
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case memo = "memo"
-        case requiresReview = "requires_review"
-        case tags = "tags"
-        case limitAmount = "limit_amount"
-        case merchantCategoryCode = "merchant_category_code"
-        case feeAmount = "fee_amount"
-        case currency = "currency"
+        case closedAt = "closed_at"
+        case createdAt = "created_at"
+        case region = "region"
+        case productCode = "product_code"
+        case effectiveAt = "effective_at"
+        case amount = "amount"
         case retryCount = "retry_count"
-        case parentID = "parent_i_d"
-        case riskScore = "risk_score"
+        case memo = "memo"
+        case merchantCategoryCode = "merchant_category_code"
         case channel = "channel"
-        case sequence = "sequence"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "memo", "requires_review", "tags", "limit_amount", "merchant_category_code", "fee_amount", "currency", "retry_count", "parent_i_d", "risk_score", "channel", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "created_at", "region", "product_code", "effective_at", "amount", "retry_count", "memo", "merchant_category_code", "channel", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (memo ?? ""),
-            (requiresReview ? "Y" : "N"),
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(limitAmount),
-            String(merchantCategoryCode),
-            MoneyFormatter.format(feeAmount),
-            currency.rawValue,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(createdAt.timeIntervalSince1970)),
+            region,
+            productCode,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            MoneyFormatter.format(amount),
             String(retryCount),
-            (parentID ?? ""),
-            String(riskScore),
+            (memo ?? ""),
+            String(merchantCategoryCode),
             channel,
-            String(sequence),
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredAuditTrailEntry \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(feeAmount)) · \(String(retryCount))"
+        "DeferredAuditTrailEntry \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(region) · \(productCode) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredAuditTrailEntry {
         DeferredAuditTrailEntry(
             id: "\(prefix)-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            requiresReview: seed % 3 == 0,
-            tags: ["2", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 15),
-            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            retryCount: Int64(seed &* 18),
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            riskScore: Double(seed % 109) / 100.0,
-            channel: "\(prefix)-10-\(seed)",
-            sequence: Int64(seed &* 22),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            region: "\(prefix)-2-\(seed)",
+            productCode: "\(prefix)-3-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 17),
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            merchantCategoryCode: Int64(seed &* 19),
+            channel: "\(prefix)-9-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
             status: DeferredAuditTrailEntryStatus.allCases[seed % DeferredAuditTrailEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredAuditTrailEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.productCode = Redaction.mask(productCode)
+        copy.memo = Redaction.mask(memo)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredAuditTrailEntryStatus) -> DeferredAuditTrailEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case region
+        case productCode
+        case effectiveAt
+        case amount
+        case retryCount
+        case merchantCategoryCode
+        case channel
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [DeferredAuditTrailEntry], by key: SortKey, ascending: Bool = true) -> [DeferredAuditTrailEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredAuditTrailEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

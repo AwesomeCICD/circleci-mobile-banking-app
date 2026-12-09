@@ -5,117 +5,376 @@ import BankingCore
 import Fees
 
 public enum RetailPromotionTermStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case pending
+    case submitted
+    case active
+    case archived
     case expired
-    case draft
+    case reversed
+    case approved
+    case queued
     case rejected
-    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .expired, .rejected: return true
+        case .archived, .expired, .reversed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: RetailPromotionTerm.
-public struct RetailPromotionTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RetailPromotionTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var exchangeRate: Double
-    public var tags: [String]
-    public var branchCode: String
-    public var channel: String
-    public var amount: Money
-    public var settlementDate: Date
-    public var memo: String?
     public var effectiveAt: Date
-    public var createdAt: Date
+    public var isReconciled: Bool
+    public var merchantCategoryCode: Int64
+    public var closedAt: Date?
+    public var interestRate: Double
+    public var amount: Money
+    public var requiresReview: Bool
+    public var region: String
+    public var memo: String?
+    public var notes: [String]
+    public var parentID: String?
+    public var reference: String
+    public var approvedBy: String?
+    public var retryCount: Int64
+    public var channel: String
     public var status: RetailPromotionTermStatus
 
-    public init(id: String, limitAmount: Money, exchangeRate: Double, tags: [String], branchCode: String, channel: String, amount: Money, settlementDate: Date, memo: String?, effectiveAt: Date, createdAt: Date, status: RetailPromotionTermStatus) {
+    public init(id: String, effectiveAt: Date, isReconciled: Bool, merchantCategoryCode: Int64, closedAt: Date?, interestRate: Double, amount: Money, requiresReview: Bool, region: String, memo: String?, notes: [String], parentID: String?, reference: String, approvedBy: String?, retryCount: Int64, channel: String, status: RetailPromotionTermStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.exchangeRate = exchangeRate
-        self.tags = tags
-        self.branchCode = branchCode
-        self.channel = channel
-        self.amount = amount
-        self.settlementDate = settlementDate
-        self.memo = memo
         self.effectiveAt = effectiveAt
-        self.createdAt = createdAt
+        self.isReconciled = isReconciled
+        self.merchantCategoryCode = merchantCategoryCode
+        self.closedAt = closedAt
+        self.interestRate = interestRate
+        self.amount = amount
+        self.requiresReview = requiresReview
+        self.region = region
+        self.memo = memo
+        self.notes = notes
+        self.parentID = parentID
+        self.reference = reference
+        self.approvedBy = approvedBy
+        self.retryCount = retryCount
+        self.channel = channel
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case exchangeRate = "exchange_rate"
-        case tags = "tags"
-        case branchCode = "branch_code"
-        case channel = "channel"
-        case amount = "amount"
-        case settlementDate = "settlement_date"
-        case memo = "memo"
         case effectiveAt = "effective_at"
-        case createdAt = "created_at"
+        case isReconciled = "is_reconciled"
+        case merchantCategoryCode = "merchant_category_code"
+        case closedAt = "closed_at"
+        case interestRate = "interest_rate"
+        case amount = "amount"
+        case requiresReview = "requires_review"
+        case region = "region"
+        case memo = "memo"
+        case notes = "notes"
+        case parentID = "parent_i_d"
+        case reference = "reference"
+        case approvedBy = "approved_by"
+        case retryCount = "retry_count"
+        case channel = "channel"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "exchange_rate", "tags", "branch_code", "channel", "amount", "settlement_date", "memo", "effective_at", "created_at", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "is_reconciled", "merchant_category_code", "closed_at", "interest_rate", "amount", "requires_review", "region", "memo", "notes", "parent_i_d", "reference", "approved_by", "retry_count", "channel", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            String(exchangeRate),
-            tags.joined(separator: "|"),
-            branchCode,
-            channel,
-            MoneyFormatter.format(amount),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (memo ?? ""),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            String(Int(createdAt.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
+            String(merchantCategoryCode),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(interestRate),
+            MoneyFormatter.format(amount),
+            (requiresReview ? "Y" : "N"),
+            region,
+            (memo ?? ""),
+            notes.joined(separator: "|"),
+            (parentID ?? ""),
+            reference,
+            (approvedBy ?? ""),
+            String(retryCount),
+            channel,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RetailPromotionTerm \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(branchCode) · \(channel) · \(MoneyFormatter.format(amount))"
+        "RetailPromotionTerm \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(amount)) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "RET") -> RetailPromotionTerm {
         RetailPromotionTerm(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 101) / 100.0,
-            tags: ["2", "\(seed)"],
-            branchCode: "\(prefix)-3-\(seed)",
-            channel: "\(prefix)-4-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            isReconciled: seed % 3 == 0,
+            merchantCategoryCode: Int64(seed &* 13),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            interestRate: Double(seed % 104) / 100.0,
             amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            requiresReview: seed % 2 == 0,
+            region: "\(prefix)-7-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            notes: ["9", "\(seed)"],
+            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            reference: "\(prefix)-11-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            retryCount: Int64(seed &* 24),
+            channel: "\(prefix)-14-\(seed)",
             status: RetailPromotionTermStatus.allCases[seed % RetailPromotionTermStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RetailPromotionTerm) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RetailPromotionTerm {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        copy.parentID = Redaction.mask(parentID)
+        copy.reference = Redaction.mask(reference)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RetailPromotionTerm {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RetailPromotionTerm {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RetailPromotionTerm {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RetailPromotionTerm {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RetailPromotionTerm {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RetailPromotionTerm {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RetailPromotionTerm {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RetailPromotionTerm {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RetailPromotionTerm {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RetailPromotionTerm {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RetailPromotionTerm {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RetailPromotionTerm {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RetailPromotionTerm {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RetailPromotionTerm {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RetailPromotionTerm {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withStatus(_ value: RetailPromotionTermStatus) -> RetailPromotionTerm {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case merchantCategoryCode
+        case interestRate
+        case amount
+        case region
+        case reference
+        case retryCount
+        case channel
+    }
+
+    public static func sorted(_ records: [RetailPromotionTerm], by key: SortKey, ascending: Bool = true) -> [RetailPromotionTerm] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RetailPromotionTerm]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

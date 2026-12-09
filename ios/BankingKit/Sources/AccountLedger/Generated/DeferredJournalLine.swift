@@ -4,146 +4,339 @@ import Foundation
 import BankingCore
 
 public enum DeferredJournalLineStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
     case archived
+    case pending
+    case reversed
     case draft
-    case settled
-    case inReview
-    case approved
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled: return true
+        case .archived, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: DeferredJournalLine.
-public struct DeferredJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredJournalLine: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var accountNumber: String
-    public var interestRate: Double
-    public var effectiveAt: Date
-    public var region: String
-    public var isPrimary: Bool
-    public var requiresReview: Bool
-    public var currency: CurrencyCode
-    public var sequence: Int64
-    public var customerID: String
-    public var approvedBy: String?
-    public var externalID: String
-    public var parentID: String?
-    public var retryCount: Int64
     public var memo: String?
+    public var externalID: String
+    public var effectiveAt: Date
+    public var closedAt: Date?
+    public var branchCode: String
+    public var settlementDate: Date
+    public var currency: CurrencyCode
+    public var tags: [String]
+    public var counterpartyIBAN: String
+    public var parentID: String?
+    public var channel: String
+    public var postedAt: Date?
+    public var isPrimary: Bool
+    public var region: String
     public var status: DeferredJournalLineStatus
 
-    public init(id: String, limitAmount: Money, accountNumber: String, interestRate: Double, effectiveAt: Date, region: String, isPrimary: Bool, requiresReview: Bool, currency: CurrencyCode, sequence: Int64, customerID: String, approvedBy: String?, externalID: String, parentID: String?, retryCount: Int64, memo: String?, status: DeferredJournalLineStatus) {
+    public init(id: String, memo: String?, externalID: String, effectiveAt: Date, closedAt: Date?, branchCode: String, settlementDate: Date, currency: CurrencyCode, tags: [String], counterpartyIBAN: String, parentID: String?, channel: String, postedAt: Date?, isPrimary: Bool, region: String, status: DeferredJournalLineStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.accountNumber = accountNumber
-        self.interestRate = interestRate
-        self.effectiveAt = effectiveAt
-        self.region = region
-        self.isPrimary = isPrimary
-        self.requiresReview = requiresReview
-        self.currency = currency
-        self.sequence = sequence
-        self.customerID = customerID
-        self.approvedBy = approvedBy
-        self.externalID = externalID
-        self.parentID = parentID
-        self.retryCount = retryCount
         self.memo = memo
+        self.externalID = externalID
+        self.effectiveAt = effectiveAt
+        self.closedAt = closedAt
+        self.branchCode = branchCode
+        self.settlementDate = settlementDate
+        self.currency = currency
+        self.tags = tags
+        self.counterpartyIBAN = counterpartyIBAN
+        self.parentID = parentID
+        self.channel = channel
+        self.postedAt = postedAt
+        self.isPrimary = isPrimary
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case accountNumber = "account_number"
-        case interestRate = "interest_rate"
-        case effectiveAt = "effective_at"
-        case region = "region"
-        case isPrimary = "is_primary"
-        case requiresReview = "requires_review"
-        case currency = "currency"
-        case sequence = "sequence"
-        case customerID = "customer_i_d"
-        case approvedBy = "approved_by"
-        case externalID = "external_i_d"
-        case parentID = "parent_i_d"
-        case retryCount = "retry_count"
         case memo = "memo"
+        case externalID = "external_i_d"
+        case effectiveAt = "effective_at"
+        case closedAt = "closed_at"
+        case branchCode = "branch_code"
+        case settlementDate = "settlement_date"
+        case currency = "currency"
+        case tags = "tags"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case parentID = "parent_i_d"
+        case channel = "channel"
+        case postedAt = "posted_at"
+        case isPrimary = "is_primary"
+        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "account_number", "interest_rate", "effective_at", "region", "is_primary", "requires_review", "currency", "sequence", "customer_i_d", "approved_by", "external_i_d", "parent_i_d", "retry_count", "memo", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "external_i_d", "effective_at", "closed_at", "branch_code", "settlement_date", "currency", "tags", "counterparty_i_b_a_n", "parent_i_d", "channel", "posted_at", "is_primary", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            accountNumber,
-            String(interestRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            region,
-            (isPrimary ? "Y" : "N"),
-            (requiresReview ? "Y" : "N"),
-            currency.rawValue,
-            String(sequence),
-            customerID,
-            (approvedBy ?? ""),
-            externalID,
-            (parentID ?? ""),
-            String(retryCount),
             (memo ?? ""),
+            externalID,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            branchCode,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            currency.rawValue,
+            tags.joined(separator: "|"),
+            counterpartyIBAN,
+            (parentID ?? ""),
+            channel,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (isPrimary ? "Y" : "N"),
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredJournalLine \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(accountNumber) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region)"
+        "DeferredJournalLine \(id) [\(status.rawValue)] \(externalID) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(branchCode) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredJournalLine {
         DeferredJournalLine(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            accountNumber: "\(prefix)-1-\(seed)",
-            interestRate: Double(seed % 102) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            region: "\(prefix)-4-\(seed)",
-            isPrimary: seed % 4 == 0,
-            requiresReview: seed % 2 == 0,
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            externalID: "\(prefix)-1-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            branchCode: "\(prefix)-4-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            sequence: Int64(seed &* 19),
-            customerID: "\(prefix)-9-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            externalID: "\(prefix)-11-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-12-\(seed)",
-            retryCount: Int64(seed &* 24),
-            memo: seed % 3 == 0 ? nil : "note-14-\(seed)",
+            tags: ["7", "\(seed)"],
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            channel: "\(prefix)-10-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
+            isPrimary: seed % 2 == 0,
+            region: "\(prefix)-13-\(seed)",
             status: DeferredJournalLineStatus.allCases[seed % DeferredJournalLineStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredJournalLine) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredJournalLine {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.externalID = Redaction.mask(externalID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.tags = Redaction.mask(tags)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.parentID = Redaction.mask(parentID)
+        copy.channel = Redaction.mask(channel)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DeferredJournalLine {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DeferredJournalLine {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredJournalLine {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DeferredJournalLine {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DeferredJournalLine {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DeferredJournalLine {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DeferredJournalLine {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DeferredJournalLine {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DeferredJournalLine {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DeferredJournalLine {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DeferredJournalLine {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DeferredJournalLine {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DeferredJournalLine {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DeferredJournalLine {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredJournalLineStatus) -> DeferredJournalLine {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case effectiveAt
+        case branchCode
+        case settlementDate
+        case counterpartyIBAN
+        case channel
+        case region
+    }
+
+    public static func sorted(_ records: [DeferredJournalLine], by key: SortKey, ascending: Bool = true) -> [DeferredJournalLine] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+    }
+
+    public static func aggregate(_ records: [DeferredJournalLine]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+        }
     }
 }
 

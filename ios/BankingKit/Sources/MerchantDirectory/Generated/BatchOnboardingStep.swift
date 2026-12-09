@@ -5,123 +5,321 @@ import BankingCore
 import Cards
 
 public enum BatchOnboardingStepStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case settled
-    case inReview
+    case cancelled
+    case pending
+    case expired
     case archived
+    case onHold
+    case failed
+    case reversed
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived: return true
+        case .cancelled, .expired, .archived, .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: BatchOnboardingStep.
-public struct BatchOnboardingStep: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchOnboardingStep: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var region: String
+    public var merchantCategoryCode: Int64
     public var amount: Money
-    public var memo: String?
-    public var effectiveAt: Date
-    public var reference: String
-    public var channel: String
+    public var feeAmount: Money
+    public var interestRate: Double
+    public var createdAt: Date
     public var accountNumber: String
-    public var branchCode: String
-    public var closedAt: Date?
-    public var exchangeRate: Double
+    public var channel: String
+    public var memo: String?
+    public var counterpartyIBAN: String
+    public var isPrimary: Bool
+    public var riskScore: Double
     public var status: BatchOnboardingStepStatus
 
-    public init(id: String, limitAmount: Money, region: String, amount: Money, memo: String?, effectiveAt: Date, reference: String, channel: String, accountNumber: String, branchCode: String, closedAt: Date?, exchangeRate: Double, status: BatchOnboardingStepStatus) {
+    public init(id: String, merchantCategoryCode: Int64, amount: Money, feeAmount: Money, interestRate: Double, createdAt: Date, accountNumber: String, channel: String, memo: String?, counterpartyIBAN: String, isPrimary: Bool, riskScore: Double, status: BatchOnboardingStepStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.region = region
+        self.merchantCategoryCode = merchantCategoryCode
         self.amount = amount
-        self.memo = memo
-        self.effectiveAt = effectiveAt
-        self.reference = reference
-        self.channel = channel
+        self.feeAmount = feeAmount
+        self.interestRate = interestRate
+        self.createdAt = createdAt
         self.accountNumber = accountNumber
-        self.branchCode = branchCode
-        self.closedAt = closedAt
-        self.exchangeRate = exchangeRate
+        self.channel = channel
+        self.memo = memo
+        self.counterpartyIBAN = counterpartyIBAN
+        self.isPrimary = isPrimary
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case region = "region"
+        case merchantCategoryCode = "merchant_category_code"
         case amount = "amount"
-        case memo = "memo"
-        case effectiveAt = "effective_at"
-        case reference = "reference"
-        case channel = "channel"
+        case feeAmount = "fee_amount"
+        case interestRate = "interest_rate"
+        case createdAt = "created_at"
         case accountNumber = "account_number"
-        case branchCode = "branch_code"
-        case closedAt = "closed_at"
-        case exchangeRate = "exchange_rate"
+        case channel = "channel"
+        case memo = "memo"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isPrimary = "is_primary"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "region", "amount", "memo", "effective_at", "reference", "channel", "account_number", "branch_code", "closed_at", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "merchant_category_code", "amount", "fee_amount", "interest_rate", "created_at", "account_number", "channel", "memo", "counterparty_i_b_a_n", "is_primary", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            region,
+            String(merchantCategoryCode),
             MoneyFormatter.format(amount),
-            (memo ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            reference,
-            channel,
+            MoneyFormatter.format(feeAmount),
+            String(interestRate),
+            String(Int(createdAt.timeIntervalSince1970)),
             accountNumber,
-            branchCode,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(exchangeRate),
+            channel,
+            (memo ?? ""),
+            counterpartyIBAN,
+            (isPrimary ? "Y" : "N"),
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchOnboardingStep \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(region) · \(MoneyFormatter.format(amount)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "BatchOnboardingStep \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchOnboardingStep {
         BatchOnboardingStep(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            region: "\(prefix)-1-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            reference: "\(prefix)-5-\(seed)",
+            merchantCategoryCode: Int64(seed &* 11),
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            interestRate: Double(seed % 103) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            accountNumber: "\(prefix)-5-\(seed)",
             channel: "\(prefix)-6-\(seed)",
-            accountNumber: "\(prefix)-7-\(seed)",
-            branchCode: "\(prefix)-8-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            exchangeRate: Double(seed % 110) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
+            isPrimary: seed % 2 == 0,
+            riskScore: Double(seed % 110) / 100.0,
             status: BatchOnboardingStepStatus.allCases[seed % BatchOnboardingStepStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchOnboardingStep) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchOnboardingStep {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.channel = Redaction.mask(channel)
+        copy.memo = Redaction.mask(memo)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchOnboardingStep {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BatchOnboardingStep {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BatchOnboardingStep {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> BatchOnboardingStep {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BatchOnboardingStep {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BatchOnboardingStep {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BatchOnboardingStep {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BatchOnboardingStep {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BatchOnboardingStep {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BatchOnboardingStep {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BatchOnboardingStep {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchOnboardingStepStatus) -> BatchOnboardingStep {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case amount
+        case feeAmount
+        case interestRate
+        case createdAt
+        case accountNumber
+        case channel
+        case counterpartyIBAN
+        case riskScore
+    }
+
+    public static func sorted(_ records: [BatchOnboardingStep], by key: SortKey, ascending: Bool = true) -> [BatchOnboardingStep] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [BatchOnboardingStep]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

@@ -4,141 +4,312 @@ import Foundation
 import BankingCore
 
 public enum InstantPostingBatchStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case rejected
-    case expired
-    case inReview
+    case cancelled
     case settled
     case failed
+    case active
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .rejected, .expired, .settled, .failed: return true
+        case .cancelled, .settled, .failed, .reversed: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: InstantPostingBatch.
-public struct InstantPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var accountNumber: String
+    public var approvedBy: String?
+    public var riskScore: Double
+    public var channel: String
     public var isReconciled: Bool
-    public var notes: [String]
-    public var productCode: String
+    public var limitAmount: Money
+    public var externalID: String
+    public var settlementDate: Date
+    public var branchCode: String
     public var feeAmount: Money
     public var counterpartyIBAN: String
-    public var parentID: String?
-    public var externalID: String
-    public var isPrimary: Bool
-    public var retryCount: Int64
-    public var createdAt: Date
-    public var channel: String
-    public var exchangeRate: Double
-    public var tags: [String]
-    public var branchCode: String
     public var status: InstantPostingBatchStatus
 
-    public init(id: String, isReconciled: Bool, notes: [String], productCode: String, feeAmount: Money, counterpartyIBAN: String, parentID: String?, externalID: String, isPrimary: Bool, retryCount: Int64, createdAt: Date, channel: String, exchangeRate: Double, tags: [String], branchCode: String, status: InstantPostingBatchStatus) {
+    public init(id: String, accountNumber: String, approvedBy: String?, riskScore: Double, channel: String, isReconciled: Bool, limitAmount: Money, externalID: String, settlementDate: Date, branchCode: String, feeAmount: Money, counterpartyIBAN: String, status: InstantPostingBatchStatus) {
         self.id = id
+        self.accountNumber = accountNumber
+        self.approvedBy = approvedBy
+        self.riskScore = riskScore
+        self.channel = channel
         self.isReconciled = isReconciled
-        self.notes = notes
-        self.productCode = productCode
+        self.limitAmount = limitAmount
+        self.externalID = externalID
+        self.settlementDate = settlementDate
+        self.branchCode = branchCode
         self.feeAmount = feeAmount
         self.counterpartyIBAN = counterpartyIBAN
-        self.parentID = parentID
-        self.externalID = externalID
-        self.isPrimary = isPrimary
-        self.retryCount = retryCount
-        self.createdAt = createdAt
-        self.channel = channel
-        self.exchangeRate = exchangeRate
-        self.tags = tags
-        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case accountNumber = "account_number"
+        case approvedBy = "approved_by"
+        case riskScore = "risk_score"
+        case channel = "channel"
         case isReconciled = "is_reconciled"
-        case notes = "notes"
-        case productCode = "product_code"
+        case limitAmount = "limit_amount"
+        case externalID = "external_i_d"
+        case settlementDate = "settlement_date"
+        case branchCode = "branch_code"
         case feeAmount = "fee_amount"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case parentID = "parent_i_d"
-        case externalID = "external_i_d"
-        case isPrimary = "is_primary"
-        case retryCount = "retry_count"
-        case createdAt = "created_at"
-        case channel = "channel"
-        case exchangeRate = "exchange_rate"
-        case tags = "tags"
-        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_reconciled", "notes", "product_code", "fee_amount", "counterparty_i_b_a_n", "parent_i_d", "external_i_d", "is_primary", "retry_count", "created_at", "channel", "exchange_rate", "tags", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "approved_by", "risk_score", "channel", "is_reconciled", "limit_amount", "external_i_d", "settlement_date", "branch_code", "fee_amount", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            accountNumber,
+            (approvedBy ?? ""),
+            String(riskScore),
+            channel,
             (isReconciled ? "Y" : "N"),
-            notes.joined(separator: "|"),
-            productCode,
+            MoneyFormatter.format(limitAmount),
+            externalID,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            branchCode,
             MoneyFormatter.format(feeAmount),
             counterpartyIBAN,
-            (parentID ?? ""),
-            externalID,
-            (isPrimary ? "Y" : "N"),
-            String(retryCount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            channel,
-            String(exchangeRate),
-            tags.joined(separator: "|"),
-            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantPostingBatch \(id) [\(status.rawValue)] \(productCode) · \(MoneyFormatter.format(feeAmount)) · \(counterpartyIBAN) · \(externalID)"
+        "InstantPostingBatch \(id) [\(status.rawValue)] \(accountNumber) · \(channel) · \(MoneyFormatter.format(limitAmount)) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantPostingBatch {
         InstantPostingBatch(
             id: "\(prefix)-\(seed)",
-            isReconciled: seed % 2 == 0,
-            notes: ["1", "\(seed)"],
-            productCode: "\(prefix)-2-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            accountNumber: "\(prefix)-0-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            riskScore: Double(seed % 102) / 100.0,
+            channel: "\(prefix)-3-\(seed)",
+            isReconciled: seed % 3 == 0,
+            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
             externalID: "\(prefix)-6-\(seed)",
-            isPrimary: seed % 3 == 0,
-            retryCount: Int64(seed &* 19),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            channel: "\(prefix)-10-\(seed)",
-            exchangeRate: Double(seed % 111) / 100.0,
-            tags: ["12", "\(seed)"],
-            branchCode: "\(prefix)-13-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            branchCode: "\(prefix)-8-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-10-\(seed)",
             status: InstantPostingBatchStatus.allCases[seed % InstantPostingBatchStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantPostingBatch) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantPostingBatch {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InstantPostingBatch {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> InstantPostingBatch {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> InstantPostingBatch {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> InstantPostingBatch {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InstantPostingBatch {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> InstantPostingBatch {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InstantPostingBatch {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InstantPostingBatch {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> InstantPostingBatch {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> InstantPostingBatch {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> InstantPostingBatch {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantPostingBatchStatus) -> InstantPostingBatch {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case riskScore
+        case channel
+        case limitAmount
+        case externalID
+        case settlementDate
+        case branchCode
+        case feeAmount
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [InstantPostingBatch], by key: SortKey, ascending: Bool = true) -> [InstantPostingBatch] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantPostingBatch]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

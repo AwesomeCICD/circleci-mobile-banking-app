@@ -5,124 +5,316 @@ import BankingCore
 import Cards
 
 public enum BatchCategoryOverrideStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case cancelled
     case reversed
-    case failed
-    case draft
+    case rejected
     case settled
-    case expired
+    case inReview
+    case onHold
+    case cancelled
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed, .failed, .settled, .expired: return true
+        case .reversed, .rejected, .settled, .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: BatchCategoryOverride.
-public struct BatchCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var memo: String?
+    public var closedAt: Date?
     public var isPrimary: Bool
-    public var region: String
-    public var riskScore: Double
-    public var createdAt: Date
-    public var counterpartyIBAN: String
-    public var merchantCategoryCode: Int64
-    public var retryCount: Int64
-    public var limitAmount: Money
-    public var requiresReview: Bool
-    public var approvedBy: String?
+    public var branchCode: String
     public var postedAt: Date?
+    public var feeAmount: Money
+    public var notes: [String]
+    public var productCode: String
+    public var counterpartyIBAN: String
+    public var externalID: String
+    public var requiresReview: Bool
+    public var retryCount: Int64
     public var status: BatchCategoryOverrideStatus
 
-    public init(id: String, isPrimary: Bool, region: String, riskScore: Double, createdAt: Date, counterpartyIBAN: String, merchantCategoryCode: Int64, retryCount: Int64, limitAmount: Money, requiresReview: Bool, approvedBy: String?, postedAt: Date?, status: BatchCategoryOverrideStatus) {
+    public init(id: String, memo: String?, closedAt: Date?, isPrimary: Bool, branchCode: String, postedAt: Date?, feeAmount: Money, notes: [String], productCode: String, counterpartyIBAN: String, externalID: String, requiresReview: Bool, retryCount: Int64, status: BatchCategoryOverrideStatus) {
         self.id = id
+        self.memo = memo
+        self.closedAt = closedAt
         self.isPrimary = isPrimary
-        self.region = region
-        self.riskScore = riskScore
-        self.createdAt = createdAt
-        self.counterpartyIBAN = counterpartyIBAN
-        self.merchantCategoryCode = merchantCategoryCode
-        self.retryCount = retryCount
-        self.limitAmount = limitAmount
-        self.requiresReview = requiresReview
-        self.approvedBy = approvedBy
+        self.branchCode = branchCode
         self.postedAt = postedAt
+        self.feeAmount = feeAmount
+        self.notes = notes
+        self.productCode = productCode
+        self.counterpartyIBAN = counterpartyIBAN
+        self.externalID = externalID
+        self.requiresReview = requiresReview
+        self.retryCount = retryCount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case memo = "memo"
+        case closedAt = "closed_at"
         case isPrimary = "is_primary"
-        case region = "region"
-        case riskScore = "risk_score"
-        case createdAt = "created_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case merchantCategoryCode = "merchant_category_code"
-        case retryCount = "retry_count"
-        case limitAmount = "limit_amount"
-        case requiresReview = "requires_review"
-        case approvedBy = "approved_by"
+        case branchCode = "branch_code"
         case postedAt = "posted_at"
+        case feeAmount = "fee_amount"
+        case notes = "notes"
+        case productCode = "product_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case externalID = "external_i_d"
+        case requiresReview = "requires_review"
+        case retryCount = "retry_count"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "region", "risk_score", "created_at", "counterparty_i_b_a_n", "merchant_category_code", "retry_count", "limit_amount", "requires_review", "approved_by", "posted_at", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "closed_at", "is_primary", "branch_code", "posted_at", "fee_amount", "notes", "product_code", "counterparty_i_b_a_n", "external_i_d", "requires_review", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            (memo ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             (isPrimary ? "Y" : "N"),
-            region,
-            String(riskScore),
-            String(Int(createdAt.timeIntervalSince1970)),
-            counterpartyIBAN,
-            String(merchantCategoryCode),
-            String(retryCount),
-            MoneyFormatter.format(limitAmount),
-            (requiresReview ? "Y" : "N"),
-            (approvedBy ?? ""),
+            branchCode,
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(feeAmount),
+            notes.joined(separator: "|"),
+            productCode,
+            counterpartyIBAN,
+            externalID,
+            (requiresReview ? "Y" : "N"),
+            String(retryCount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchCategoryOverride \(id) [\(status.rawValue)] \(region) · \(String(Int(createdAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(String(merchantCategoryCode))"
+        "BatchCategoryOverride \(id) [\(status.rawValue)] \(branchCode) · \(MoneyFormatter.format(feeAmount)) · \(productCode) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchCategoryOverride {
         BatchCategoryOverride(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            region: "\(prefix)-1-\(seed)",
-            riskScore: Double(seed % 102) / 100.0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            merchantCategoryCode: Int64(seed &* 16),
-            retryCount: Int64(seed &* 17),
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            requiresReview: seed % 4 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            isPrimary: seed % 4 == 0,
+            branchCode: "\(prefix)-3-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            notes: ["6", "\(seed)"],
+            productCode: "\(prefix)-7-\(seed)",
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
+            externalID: "\(prefix)-9-\(seed)",
+            requiresReview: seed % 3 == 0,
+            retryCount: Int64(seed &* 22),
             status: BatchCategoryOverrideStatus.allCases[seed % BatchCategoryOverrideStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchCategoryOverride) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchCategoryOverride {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BatchCategoryOverride {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> BatchCategoryOverride {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BatchCategoryOverride {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> BatchCategoryOverride {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BatchCategoryOverride {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BatchCategoryOverride {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BatchCategoryOverride {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BatchCategoryOverride {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BatchCategoryOverride {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BatchCategoryOverride {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchCategoryOverride {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BatchCategoryOverride {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchCategoryOverrideStatus) -> BatchCategoryOverride {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case branchCode
+        case feeAmount
+        case productCode
+        case counterpartyIBAN
+        case externalID
+        case retryCount
+    }
+
+    public static func sorted(_ records: [BatchCategoryOverride], by key: SortKey, ascending: Bool = true) -> [BatchCategoryOverride] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchCategoryOverride]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

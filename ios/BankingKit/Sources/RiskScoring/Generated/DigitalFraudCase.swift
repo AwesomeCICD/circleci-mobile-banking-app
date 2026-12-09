@@ -6,120 +6,365 @@ import Cards
 import Limits
 
 public enum DigitalFraudCaseStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case approved
-    case settled
-    case reversed
-    case failed
-    case pending
+    case onHold
+    case queued
+    case draft
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: DigitalFraudCase.
-public struct DigitalFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
-    public var postedAt: Date?
-    public var riskScore: Double
-    public var externalID: String
-    public var interestRate: Double
-    public var counterpartyIBAN: String
-    public var availableBalance: Money
-    public var productCode: String
+    public var requiresReview: Bool
+    public var amount: Money
+    public var customerID: String
+    public var currency: CurrencyCode
+    public var limitAmount: Money
+    public var accountNumber: String
+    public var reference: String
+    public var approvedBy: String?
+    public var isReconciled: Bool
     public var retryCount: Int64
-    public var closedAt: Date?
+    public var riskScore: Double
+    public var region: String
+    public var availableBalance: Money
+    public var branchCode: String
     public var status: DigitalFraudCaseStatus
 
-    public init(id: String, channel: String, postedAt: Date?, riskScore: Double, externalID: String, interestRate: Double, counterpartyIBAN: String, availableBalance: Money, productCode: String, retryCount: Int64, closedAt: Date?, status: DigitalFraudCaseStatus) {
+    public init(id: String, requiresReview: Bool, amount: Money, customerID: String, currency: CurrencyCode, limitAmount: Money, accountNumber: String, reference: String, approvedBy: String?, isReconciled: Bool, retryCount: Int64, riskScore: Double, region: String, availableBalance: Money, branchCode: String, status: DigitalFraudCaseStatus) {
         self.id = id
-        self.channel = channel
-        self.postedAt = postedAt
-        self.riskScore = riskScore
-        self.externalID = externalID
-        self.interestRate = interestRate
-        self.counterpartyIBAN = counterpartyIBAN
-        self.availableBalance = availableBalance
-        self.productCode = productCode
+        self.requiresReview = requiresReview
+        self.amount = amount
+        self.customerID = customerID
+        self.currency = currency
+        self.limitAmount = limitAmount
+        self.accountNumber = accountNumber
+        self.reference = reference
+        self.approvedBy = approvedBy
+        self.isReconciled = isReconciled
         self.retryCount = retryCount
-        self.closedAt = closedAt
+        self.riskScore = riskScore
+        self.region = region
+        self.availableBalance = availableBalance
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
-        case postedAt = "posted_at"
-        case riskScore = "risk_score"
-        case externalID = "external_i_d"
-        case interestRate = "interest_rate"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case availableBalance = "available_balance"
-        case productCode = "product_code"
+        case requiresReview = "requires_review"
+        case amount = "amount"
+        case customerID = "customer_i_d"
+        case currency = "currency"
+        case limitAmount = "limit_amount"
+        case accountNumber = "account_number"
+        case reference = "reference"
+        case approvedBy = "approved_by"
+        case isReconciled = "is_reconciled"
         case retryCount = "retry_count"
-        case closedAt = "closed_at"
+        case riskScore = "risk_score"
+        case region = "region"
+        case availableBalance = "available_balance"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "posted_at", "risk_score", "external_i_d", "interest_rate", "counterparty_i_b_a_n", "available_balance", "product_code", "retry_count", "closed_at", "status"]
+    public static let csvHeader: [String] = ["id", "requires_review", "amount", "customer_i_d", "currency", "limit_amount", "account_number", "reference", "approved_by", "is_reconciled", "retry_count", "risk_score", "region", "available_balance", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(riskScore),
-            externalID,
-            String(interestRate),
-            counterpartyIBAN,
-            MoneyFormatter.format(availableBalance),
-            productCode,
+            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(amount),
+            customerID,
+            currency.rawValue,
+            MoneyFormatter.format(limitAmount),
+            accountNumber,
+            reference,
+            (approvedBy ?? ""),
+            (isReconciled ? "Y" : "N"),
             String(retryCount),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(riskScore),
+            region,
+            MoneyFormatter.format(availableBalance),
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalFraudCase \(id) [\(status.rawValue)] \(channel) · \(externalID) · \(counterpartyIBAN) · \(MoneyFormatter.format(availableBalance))"
+        "DigitalFraudCase \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(customerID) · \(MoneyFormatter.format(limitAmount)) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalFraudCase {
         DigitalFraudCase(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            riskScore: Double(seed % 102) / 100.0,
-            externalID: "\(prefix)-3-\(seed)",
-            interestRate: Double(seed % 104) / 100.0,
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-7-\(seed)",
-            retryCount: Int64(seed &* 19),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
+            requiresReview: seed % 2 == 0,
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-2-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-5-\(seed)",
+            reference: "\(prefix)-6-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            isReconciled: seed % 4 == 0,
+            retryCount: Int64(seed &* 20),
+            riskScore: Double(seed % 110) / 100.0,
+            region: "\(prefix)-11-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-13-\(seed)",
             status: DigitalFraudCaseStatus.allCases[seed % DigitalFraudCaseStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalFraudCase) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalFraudCase {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.region = Redaction.mask(region)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DigitalFraudCase {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DigitalFraudCase {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DigitalFraudCase {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DigitalFraudCase {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DigitalFraudCase {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DigitalFraudCase {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DigitalFraudCase {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DigitalFraudCase {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DigitalFraudCase {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DigitalFraudCase {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DigitalFraudCase {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DigitalFraudCase {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DigitalFraudCase {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DigitalFraudCase {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalFraudCaseStatus) -> DigitalFraudCase {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case customerID
+        case limitAmount
+        case accountNumber
+        case reference
+        case retryCount
+        case riskScore
+        case region
+        case availableBalance
+        case branchCode
+    }
+
+    public static func sorted(_ records: [DigitalFraudCase], by key: SortKey, ascending: Bool = true) -> [DigitalFraudCase] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalFraudCase]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

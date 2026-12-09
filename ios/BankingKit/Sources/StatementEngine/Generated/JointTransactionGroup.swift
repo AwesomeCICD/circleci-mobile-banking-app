@@ -5,144 +5,322 @@ import BankingCore
 import AccountLedger
 
 public enum JointTransactionGroupStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case draft
-    case onHold
     case cancelled
+    case onHold
+    case failed
+    case settled
+    case submitted
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled: return true
+        case .cancelled, .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: JointTransactionGroup.
-public struct JointTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointTransactionGroup: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var accountNumber: String
-    public var closedAt: Date?
-    public var amount: Money
-    public var createdAt: Date
-    public var riskScore: Double
-    public var currency: CurrencyCode
-    public var externalID: String
-    public var isPrimary: Bool
     public var postedAt: Date?
-    public var productCode: String
-    public var feeAmount: Money
-    public var interestRate: Double
+    public var isPrimary: Bool
+    public var merchantCategoryCode: Int64
+    public var sequence: Int64
     public var isReconciled: Bool
-    public var memo: String?
+    public var branchCode: String
+    public var tags: [String]
+    public var externalID: String
+    public var exchangeRate: Double
+    public var productCode: String
+    public var channel: String
+    public var approvedBy: String?
     public var status: JointTransactionGroupStatus
 
-    public init(id: String, tags: [String], accountNumber: String, closedAt: Date?, amount: Money, createdAt: Date, riskScore: Double, currency: CurrencyCode, externalID: String, isPrimary: Bool, postedAt: Date?, productCode: String, feeAmount: Money, interestRate: Double, isReconciled: Bool, memo: String?, status: JointTransactionGroupStatus) {
+    public init(id: String, postedAt: Date?, isPrimary: Bool, merchantCategoryCode: Int64, sequence: Int64, isReconciled: Bool, branchCode: String, tags: [String], externalID: String, exchangeRate: Double, productCode: String, channel: String, approvedBy: String?, status: JointTransactionGroupStatus) {
         self.id = id
-        self.tags = tags
-        self.accountNumber = accountNumber
-        self.closedAt = closedAt
-        self.amount = amount
-        self.createdAt = createdAt
-        self.riskScore = riskScore
-        self.currency = currency
-        self.externalID = externalID
-        self.isPrimary = isPrimary
         self.postedAt = postedAt
-        self.productCode = productCode
-        self.feeAmount = feeAmount
-        self.interestRate = interestRate
+        self.isPrimary = isPrimary
+        self.merchantCategoryCode = merchantCategoryCode
+        self.sequence = sequence
         self.isReconciled = isReconciled
-        self.memo = memo
+        self.branchCode = branchCode
+        self.tags = tags
+        self.externalID = externalID
+        self.exchangeRate = exchangeRate
+        self.productCode = productCode
+        self.channel = channel
+        self.approvedBy = approvedBy
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case accountNumber = "account_number"
-        case closedAt = "closed_at"
-        case amount = "amount"
-        case createdAt = "created_at"
-        case riskScore = "risk_score"
-        case currency = "currency"
-        case externalID = "external_i_d"
-        case isPrimary = "is_primary"
         case postedAt = "posted_at"
-        case productCode = "product_code"
-        case feeAmount = "fee_amount"
-        case interestRate = "interest_rate"
+        case isPrimary = "is_primary"
+        case merchantCategoryCode = "merchant_category_code"
+        case sequence = "sequence"
         case isReconciled = "is_reconciled"
-        case memo = "memo"
+        case branchCode = "branch_code"
+        case tags = "tags"
+        case externalID = "external_i_d"
+        case exchangeRate = "exchange_rate"
+        case productCode = "product_code"
+        case channel = "channel"
+        case approvedBy = "approved_by"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "account_number", "closed_at", "amount", "created_at", "risk_score", "currency", "external_i_d", "is_primary", "posted_at", "product_code", "fee_amount", "interest_rate", "is_reconciled", "memo", "status"]
+    public static let csvHeader: [String] = ["id", "posted_at", "is_primary", "merchant_category_code", "sequence", "is_reconciled", "branch_code", "tags", "external_i_d", "exchange_rate", "product_code", "channel", "approved_by", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            accountNumber,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(amount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(riskScore),
-            currency.rawValue,
-            externalID,
-            (isPrimary ? "Y" : "N"),
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            productCode,
-            MoneyFormatter.format(feeAmount),
-            String(interestRate),
+            (isPrimary ? "Y" : "N"),
+            String(merchantCategoryCode),
+            String(sequence),
             (isReconciled ? "Y" : "N"),
-            (memo ?? ""),
+            branchCode,
+            tags.joined(separator: "|"),
+            externalID,
+            String(exchangeRate),
+            productCode,
+            channel,
+            (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointTransactionGroup \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(amount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(externalID)"
+        "JointTransactionGroup \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(String(sequence)) · \(branchCode) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointTransactionGroup {
         JointTransactionGroup(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            accountNumber: "\(prefix)-1-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            riskScore: Double(seed % 105) / 100.0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            externalID: "\(prefix)-7-\(seed)",
-            isPrimary: seed % 4 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            productCode: "\(prefix)-10-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 112) / 100.0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            isPrimary: seed % 3 == 0,
+            merchantCategoryCode: Int64(seed &* 13),
+            sequence: Int64(seed &* 14),
             isReconciled: seed % 3 == 0,
-            memo: seed % 3 == 0 ? nil : "note-14-\(seed)",
+            branchCode: "\(prefix)-5-\(seed)",
+            tags: ["6", "\(seed)"],
+            externalID: "\(prefix)-7-\(seed)",
+            exchangeRate: Double(seed % 108) / 100.0,
+            productCode: "\(prefix)-9-\(seed)",
+            channel: "\(prefix)-10-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
             status: JointTransactionGroupStatus.allCases[seed % JointTransactionGroupStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointTransactionGroup) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointTransactionGroup {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.channel = Redaction.mask(channel)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> JointTransactionGroup {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> JointTransactionGroup {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> JointTransactionGroup {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> JointTransactionGroup {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> JointTransactionGroup {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> JointTransactionGroup {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> JointTransactionGroup {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> JointTransactionGroup {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> JointTransactionGroup {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> JointTransactionGroup {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> JointTransactionGroup {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> JointTransactionGroup {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointTransactionGroupStatus) -> JointTransactionGroup {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case sequence
+        case branchCode
+        case externalID
+        case exchangeRate
+        case productCode
+        case channel
+    }
+
+    public static func sorted(_ records: [JointTransactionGroup], by key: SortKey, ascending: Bool = true) -> [JointTransactionGroup] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [JointTransactionGroup]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

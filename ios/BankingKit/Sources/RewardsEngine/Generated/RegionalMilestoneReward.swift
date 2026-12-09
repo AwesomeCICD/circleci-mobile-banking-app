@@ -5,118 +5,266 @@ import BankingCore
 import Payments
 
 public enum RegionalMilestoneRewardStatus: String, Codable, CaseIterable, Sendable {
+    case active
     case settled
-    case reversed
-    case archived
-    case approved
+    case inReview
+    case onHold
+    case cancelled
+    case submitted
     case pending
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed, .archived: return true
+        case .settled, .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: RegionalMilestoneReward.
-public struct RegionalMilestoneReward: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalMilestoneReward: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var parentID: String?
+    public var retryCount: Int64
+    public var availableBalance: Money
     public var isReconciled: Bool
-    public var memo: String?
+    public var approvedBy: String?
+    public var externalID: String
+    public var currency: CurrencyCode
+    public var effectiveAt: Date
     public var customerID: String
-    public var productCode: String
-    public var tags: [String]
-    public var limitAmount: Money
-    public var counterpartyIBAN: String
-    public var merchantCategoryCode: Int64
-    public var notes: [String]
-    public var riskScore: Double
     public var status: RegionalMilestoneRewardStatus
 
-    public init(id: String, isReconciled: Bool, memo: String?, customerID: String, productCode: String, tags: [String], limitAmount: Money, counterpartyIBAN: String, merchantCategoryCode: Int64, notes: [String], riskScore: Double, status: RegionalMilestoneRewardStatus) {
+    public init(id: String, parentID: String?, retryCount: Int64, availableBalance: Money, isReconciled: Bool, approvedBy: String?, externalID: String, currency: CurrencyCode, effectiveAt: Date, customerID: String, status: RegionalMilestoneRewardStatus) {
         self.id = id
+        self.parentID = parentID
+        self.retryCount = retryCount
+        self.availableBalance = availableBalance
         self.isReconciled = isReconciled
-        self.memo = memo
+        self.approvedBy = approvedBy
+        self.externalID = externalID
+        self.currency = currency
+        self.effectiveAt = effectiveAt
         self.customerID = customerID
-        self.productCode = productCode
-        self.tags = tags
-        self.limitAmount = limitAmount
-        self.counterpartyIBAN = counterpartyIBAN
-        self.merchantCategoryCode = merchantCategoryCode
-        self.notes = notes
-        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case parentID = "parent_i_d"
+        case retryCount = "retry_count"
+        case availableBalance = "available_balance"
         case isReconciled = "is_reconciled"
-        case memo = "memo"
+        case approvedBy = "approved_by"
+        case externalID = "external_i_d"
+        case currency = "currency"
+        case effectiveAt = "effective_at"
         case customerID = "customer_i_d"
-        case productCode = "product_code"
-        case tags = "tags"
-        case limitAmount = "limit_amount"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case merchantCategoryCode = "merchant_category_code"
-        case notes = "notes"
-        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_reconciled", "memo", "customer_i_d", "product_code", "tags", "limit_amount", "counterparty_i_b_a_n", "merchant_category_code", "notes", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "retry_count", "available_balance", "is_reconciled", "approved_by", "external_i_d", "currency", "effective_at", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            (parentID ?? ""),
+            String(retryCount),
+            MoneyFormatter.format(availableBalance),
             (isReconciled ? "Y" : "N"),
-            (memo ?? ""),
+            (approvedBy ?? ""),
+            externalID,
+            currency.rawValue,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             customerID,
-            productCode,
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(limitAmount),
-            counterpartyIBAN,
-            String(merchantCategoryCode),
-            notes.joined(separator: "|"),
-            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalMilestoneReward \(id) [\(status.rawValue)] \(customerID) · \(productCode) · \(MoneyFormatter.format(limitAmount)) · \(counterpartyIBAN)"
+        "RegionalMilestoneReward \(id) [\(status.rawValue)] \(String(retryCount)) · \(MoneyFormatter.format(availableBalance)) · \(externalID) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalMilestoneReward {
         RegionalMilestoneReward(
             id: "\(prefix)-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            retryCount: Int64(seed &* 12),
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
             isReconciled: seed % 2 == 0,
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            customerID: "\(prefix)-2-\(seed)",
-            productCode: "\(prefix)-3-\(seed)",
-            tags: ["4", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-6-\(seed)",
-            merchantCategoryCode: Int64(seed &* 18),
-            notes: ["8", "\(seed)"],
-            riskScore: Double(seed % 109) / 100.0,
+            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            externalID: "\(prefix)-5-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            customerID: "\(prefix)-8-\(seed)",
             status: RegionalMilestoneRewardStatus.allCases[seed % RegionalMilestoneRewardStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalMilestoneReward) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalMilestoneReward {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.externalID = Redaction.mask(externalID)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RegionalMilestoneReward {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RegionalMilestoneReward {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RegionalMilestoneReward {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RegionalMilestoneReward {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RegionalMilestoneReward {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RegionalMilestoneReward {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RegionalMilestoneReward {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RegionalMilestoneReward {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RegionalMilestoneReward {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalMilestoneRewardStatus) -> RegionalMilestoneReward {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case availableBalance
+        case externalID
+        case effectiveAt
+        case customerID
+    }
+
+    public static func sorted(_ records: [RegionalMilestoneReward], by key: SortKey, ascending: Bool = true) -> [RegionalMilestoneReward] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalMilestoneReward]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

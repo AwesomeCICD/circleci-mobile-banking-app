@@ -6,110 +6,356 @@ import Cards
 import Limits
 
 public enum TreasuryVelocityCheckStatus: String, Codable, CaseIterable, Sendable {
-    case failed
-    case queued
+    case reversed
     case rejected
+    case archived
     case active
-    case settled
+    case queued
+    case inReview
+    case failed
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .rejected, .settled: return true
+        case .reversed, .rejected, .archived, .failed, .expired: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: TreasuryVelocityCheck.
-public struct TreasuryVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct TreasuryVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var settlementDate: Date
-    public var effectiveAt: Date
-    public var tags: [String]
-    public var reference: String
-    public var parentID: String?
-    public var channel: String
-    public var region: String
     public var externalID: String
+    public var channel: String
+    public var parentID: String?
+    public var customerID: String
+    public var postedAt: Date?
+    public var branchCode: String
+    public var counterpartyIBAN: String
+    public var approvedBy: String?
+    public var currency: CurrencyCode
+    public var notes: [String]
+    public var isReconciled: Bool
+    public var tags: [String]
     public var requiresReview: Bool
+    public var createdAt: Date
+    public var memo: String?
     public var status: TreasuryVelocityCheckStatus
 
-    public init(id: String, settlementDate: Date, effectiveAt: Date, tags: [String], reference: String, parentID: String?, channel: String, region: String, externalID: String, requiresReview: Bool, status: TreasuryVelocityCheckStatus) {
+    public init(id: String, externalID: String, channel: String, parentID: String?, customerID: String, postedAt: Date?, branchCode: String, counterpartyIBAN: String, approvedBy: String?, currency: CurrencyCode, notes: [String], isReconciled: Bool, tags: [String], requiresReview: Bool, createdAt: Date, memo: String?, status: TreasuryVelocityCheckStatus) {
         self.id = id
-        self.settlementDate = settlementDate
-        self.effectiveAt = effectiveAt
-        self.tags = tags
-        self.reference = reference
-        self.parentID = parentID
-        self.channel = channel
-        self.region = region
         self.externalID = externalID
+        self.channel = channel
+        self.parentID = parentID
+        self.customerID = customerID
+        self.postedAt = postedAt
+        self.branchCode = branchCode
+        self.counterpartyIBAN = counterpartyIBAN
+        self.approvedBy = approvedBy
+        self.currency = currency
+        self.notes = notes
+        self.isReconciled = isReconciled
+        self.tags = tags
         self.requiresReview = requiresReview
+        self.createdAt = createdAt
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case settlementDate = "settlement_date"
-        case effectiveAt = "effective_at"
-        case tags = "tags"
-        case reference = "reference"
-        case parentID = "parent_i_d"
-        case channel = "channel"
-        case region = "region"
         case externalID = "external_i_d"
+        case channel = "channel"
+        case parentID = "parent_i_d"
+        case customerID = "customer_i_d"
+        case postedAt = "posted_at"
+        case branchCode = "branch_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case approvedBy = "approved_by"
+        case currency = "currency"
+        case notes = "notes"
+        case isReconciled = "is_reconciled"
+        case tags = "tags"
         case requiresReview = "requires_review"
+        case createdAt = "created_at"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "effective_at", "tags", "reference", "parent_i_d", "channel", "region", "external_i_d", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "channel", "parent_i_d", "customer_i_d", "posted_at", "branch_code", "counterparty_i_b_a_n", "approved_by", "currency", "notes", "is_reconciled", "tags", "requires_review", "created_at", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
-            reference,
-            (parentID ?? ""),
-            channel,
-            region,
             externalID,
+            channel,
+            (parentID ?? ""),
+            customerID,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            branchCode,
+            counterpartyIBAN,
+            (approvedBy ?? ""),
+            currency.rawValue,
+            notes.joined(separator: "|"),
+            (isReconciled ? "Y" : "N"),
+            tags.joined(separator: "|"),
             (requiresReview ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "TreasuryVelocityCheck \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(reference) · \(channel)"
+        "TreasuryVelocityCheck \(id) [\(status.rawValue)] \(externalID) · \(channel) · \(customerID) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "TRE") -> TreasuryVelocityCheck {
         TreasuryVelocityCheck(
             id: "\(prefix)-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            tags: ["2", "\(seed)"],
-            reference: "\(prefix)-3-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            channel: "\(prefix)-5-\(seed)",
-            region: "\(prefix)-6-\(seed)",
-            externalID: "\(prefix)-7-\(seed)",
-            requiresReview: seed % 4 == 0,
+            externalID: "\(prefix)-0-\(seed)",
+            channel: "\(prefix)-1-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            customerID: "\(prefix)-3-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            branchCode: "\(prefix)-5-\(seed)",
+            counterpartyIBAN: "\(prefix)-6-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            notes: ["9", "\(seed)"],
+            isReconciled: seed % 3 == 0,
+            tags: ["11", "\(seed)"],
+            requiresReview: seed % 2 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
+            memo: seed % 3 == 0 ? nil : "note-14-\(seed)",
             status: TreasuryVelocityCheckStatus.allCases[seed % TreasuryVelocityCheckStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: TreasuryVelocityCheck) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> TreasuryVelocityCheck {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.notes = Redaction.mask(notes)
+        copy.tags = Redaction.mask(tags)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: TreasuryVelocityCheckStatus) -> TreasuryVelocityCheck {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case channel
+        case customerID
+        case branchCode
+        case counterpartyIBAN
+        case createdAt
+    }
+
+    public static func sorted(_ records: [TreasuryVelocityCheck], by key: SortKey, ascending: Bool = true) -> [TreasuryVelocityCheck] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+    }
+
+    public static func aggregate(_ records: [TreasuryVelocityCheck]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+        }
     }
 }
 

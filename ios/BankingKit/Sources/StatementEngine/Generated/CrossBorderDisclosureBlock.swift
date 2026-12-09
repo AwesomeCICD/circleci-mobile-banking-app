@@ -5,145 +5,382 @@ import BankingCore
 import AccountLedger
 
 public enum CrossBorderDisclosureBlockStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
+    case approved
+    case archived
     case failed
-    case pending
+    case queued
+    case reversed
     case submitted
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed: return true
+        case .archived, .failed, .reversed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: CrossBorderDisclosureBlock.
-public struct CrossBorderDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var postedAt: Date?
-    public var customerID: String
-    public var branchCode: String
-    public var feeAmount: Money
-    public var approvedBy: String?
-    public var externalID: String
-    public var isReconciled: Bool
-    public var merchantCategoryCode: Int64
-    public var tags: [String]
-    public var createdAt: Date
-    public var riskScore: Double
     public var region: String
+    public var riskScore: Double
     public var notes: [String]
+    public var memo: String?
+    public var customerID: String
+    public var accountNumber: String
+    public var tags: [String]
     public var effectiveAt: Date
-    public var limitAmount: Money
+    public var merchantCategoryCode: Int64
+    public var sequence: Int64
+    public var availableBalance: Money
+    public var createdAt: Date
+    public var approvedBy: String?
+    public var isReconciled: Bool
+    public var externalID: String
     public var status: CrossBorderDisclosureBlockStatus
 
-    public init(id: String, postedAt: Date?, customerID: String, branchCode: String, feeAmount: Money, approvedBy: String?, externalID: String, isReconciled: Bool, merchantCategoryCode: Int64, tags: [String], createdAt: Date, riskScore: Double, region: String, notes: [String], effectiveAt: Date, limitAmount: Money, status: CrossBorderDisclosureBlockStatus) {
+    public init(id: String, region: String, riskScore: Double, notes: [String], memo: String?, customerID: String, accountNumber: String, tags: [String], effectiveAt: Date, merchantCategoryCode: Int64, sequence: Int64, availableBalance: Money, createdAt: Date, approvedBy: String?, isReconciled: Bool, externalID: String, status: CrossBorderDisclosureBlockStatus) {
         self.id = id
-        self.postedAt = postedAt
-        self.customerID = customerID
-        self.branchCode = branchCode
-        self.feeAmount = feeAmount
-        self.approvedBy = approvedBy
-        self.externalID = externalID
-        self.isReconciled = isReconciled
-        self.merchantCategoryCode = merchantCategoryCode
-        self.tags = tags
-        self.createdAt = createdAt
-        self.riskScore = riskScore
         self.region = region
+        self.riskScore = riskScore
         self.notes = notes
+        self.memo = memo
+        self.customerID = customerID
+        self.accountNumber = accountNumber
+        self.tags = tags
         self.effectiveAt = effectiveAt
-        self.limitAmount = limitAmount
+        self.merchantCategoryCode = merchantCategoryCode
+        self.sequence = sequence
+        self.availableBalance = availableBalance
+        self.createdAt = createdAt
+        self.approvedBy = approvedBy
+        self.isReconciled = isReconciled
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case postedAt = "posted_at"
-        case customerID = "customer_i_d"
-        case branchCode = "branch_code"
-        case feeAmount = "fee_amount"
-        case approvedBy = "approved_by"
-        case externalID = "external_i_d"
-        case isReconciled = "is_reconciled"
-        case merchantCategoryCode = "merchant_category_code"
-        case tags = "tags"
-        case createdAt = "created_at"
-        case riskScore = "risk_score"
         case region = "region"
+        case riskScore = "risk_score"
         case notes = "notes"
+        case memo = "memo"
+        case customerID = "customer_i_d"
+        case accountNumber = "account_number"
+        case tags = "tags"
         case effectiveAt = "effective_at"
-        case limitAmount = "limit_amount"
+        case merchantCategoryCode = "merchant_category_code"
+        case sequence = "sequence"
+        case availableBalance = "available_balance"
+        case createdAt = "created_at"
+        case approvedBy = "approved_by"
+        case isReconciled = "is_reconciled"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "posted_at", "customer_i_d", "branch_code", "fee_amount", "approved_by", "external_i_d", "is_reconciled", "merchant_category_code", "tags", "created_at", "risk_score", "region", "notes", "effective_at", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "region", "risk_score", "notes", "memo", "customer_i_d", "account_number", "tags", "effective_at", "merchant_category_code", "sequence", "available_balance", "created_at", "approved_by", "is_reconciled", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            customerID,
-            branchCode,
-            MoneyFormatter.format(feeAmount),
-            (approvedBy ?? ""),
-            externalID,
-            (isReconciled ? "Y" : "N"),
-            String(merchantCategoryCode),
-            tags.joined(separator: "|"),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(riskScore),
             region,
+            String(riskScore),
             notes.joined(separator: "|"),
+            (memo ?? ""),
+            customerID,
+            accountNumber,
+            tags.joined(separator: "|"),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(limitAmount),
+            String(merchantCategoryCode),
+            String(sequence),
+            MoneyFormatter.format(availableBalance),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            (isReconciled ? "Y" : "N"),
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderDisclosureBlock \(id) [\(status.rawValue)] \(customerID) · \(branchCode) · \(MoneyFormatter.format(feeAmount)) · \(externalID)"
+        "CrossBorderDisclosureBlock \(id) [\(status.rawValue)] \(region) · \(customerID) · \(accountNumber) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderDisclosureBlock {
         CrossBorderDisclosureBlock(
             id: "\(prefix)-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            customerID: "\(prefix)-1-\(seed)",
-            branchCode: "\(prefix)-2-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            externalID: "\(prefix)-5-\(seed)",
-            isReconciled: seed % 2 == 0,
-            merchantCategoryCode: Int64(seed &* 18),
-            tags: ["8", "\(seed)"],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            riskScore: Double(seed % 110) / 100.0,
-            region: "\(prefix)-11-\(seed)",
-            notes: ["12", "\(seed)"],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
-            limitAmount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
+            region: "\(prefix)-0-\(seed)",
+            riskScore: Double(seed % 101) / 100.0,
+            notes: ["2", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            customerID: "\(prefix)-4-\(seed)",
+            accountNumber: "\(prefix)-5-\(seed)",
+            tags: ["6", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            merchantCategoryCode: Int64(seed &* 19),
+            sequence: Int64(seed &* 20),
+            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            approvedBy: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            isReconciled: seed % 3 == 0,
+            externalID: "\(prefix)-14-\(seed)",
             status: CrossBorderDisclosureBlockStatus.allCases[seed % CrossBorderDisclosureBlockStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderDisclosureBlock) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderDisclosureBlockStatus) -> CrossBorderDisclosureBlock {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case riskScore
+        case customerID
+        case accountNumber
+        case effectiveAt
+        case merchantCategoryCode
+        case sequence
+        case availableBalance
+        case createdAt
+        case externalID
+    }
+
+    public static func sorted(_ records: [CrossBorderDisclosureBlock], by key: SortKey, ascending: Bool = true) -> [CrossBorderDisclosureBlock] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderDisclosureBlock]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

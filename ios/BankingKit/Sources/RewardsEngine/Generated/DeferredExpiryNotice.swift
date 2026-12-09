@@ -5,121 +5,318 @@ import BankingCore
 import Payments
 
 public enum DeferredExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case failed
-    case cancelled
+    case submitted
+    case queued
+    case onHold
+    case inReview
     case settled
+    case active
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .failed, .cancelled, .settled: return true
+        case .settled: return true
+        default: return false
         }
     }
 }
 
 /// RewardsEngine record: DeferredExpiryNotice.
-public struct DeferredExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
-    public var effectiveAt: Date
-    public var tags: [String]
-    public var requiresReview: Bool
-    public var amount: Money
     public var externalID: String
+    public var feeAmount: Money
+    public var counterpartyIBAN: String
     public var availableBalance: Money
+    public var effectiveAt: Date
+    public var currency: CurrencyCode
+    public var amount: Money
+    public var branchCode: String
+    public var requiresReview: Bool
+    public var exchangeRate: Double
     public var retryCount: Int64
-    public var region: String
-    public var notes: [String]
-    public var sequence: Int64
     public var status: DeferredExpiryNoticeStatus
 
-    public init(id: String, limitAmount: Money, effectiveAt: Date, tags: [String], requiresReview: Bool, amount: Money, externalID: String, availableBalance: Money, retryCount: Int64, region: String, notes: [String], sequence: Int64, status: DeferredExpiryNoticeStatus) {
+    public init(id: String, externalID: String, feeAmount: Money, counterpartyIBAN: String, availableBalance: Money, effectiveAt: Date, currency: CurrencyCode, amount: Money, branchCode: String, requiresReview: Bool, exchangeRate: Double, retryCount: Int64, status: DeferredExpiryNoticeStatus) {
         self.id = id
-        self.limitAmount = limitAmount
-        self.effectiveAt = effectiveAt
-        self.tags = tags
-        self.requiresReview = requiresReview
-        self.amount = amount
         self.externalID = externalID
+        self.feeAmount = feeAmount
+        self.counterpartyIBAN = counterpartyIBAN
         self.availableBalance = availableBalance
+        self.effectiveAt = effectiveAt
+        self.currency = currency
+        self.amount = amount
+        self.branchCode = branchCode
+        self.requiresReview = requiresReview
+        self.exchangeRate = exchangeRate
         self.retryCount = retryCount
-        self.region = region
-        self.notes = notes
-        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
-        case effectiveAt = "effective_at"
-        case tags = "tags"
-        case requiresReview = "requires_review"
-        case amount = "amount"
         case externalID = "external_i_d"
+        case feeAmount = "fee_amount"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case availableBalance = "available_balance"
+        case effectiveAt = "effective_at"
+        case currency = "currency"
+        case amount = "amount"
+        case branchCode = "branch_code"
+        case requiresReview = "requires_review"
+        case exchangeRate = "exchange_rate"
         case retryCount = "retry_count"
-        case region = "region"
-        case notes = "notes"
-        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "effective_at", "tags", "requires_review", "amount", "external_i_d", "available_balance", "retry_count", "region", "notes", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "fee_amount", "counterparty_i_b_a_n", "available_balance", "effective_at", "currency", "amount", "branch_code", "requires_review", "exchange_rate", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
-            (requiresReview ? "Y" : "N"),
-            MoneyFormatter.format(amount),
             externalID,
+            MoneyFormatter.format(feeAmount),
+            counterpartyIBAN,
             MoneyFormatter.format(availableBalance),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            currency.rawValue,
+            MoneyFormatter.format(amount),
+            branchCode,
+            (requiresReview ? "Y" : "N"),
+            String(exchangeRate),
             String(retryCount),
-            region,
-            notes.joined(separator: "|"),
-            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredExpiryNotice \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(externalID)"
+        "DeferredExpiryNotice \(id) [\(status.rawValue)] \(externalID) · \(MoneyFormatter.format(feeAmount)) · \(counterpartyIBAN) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredExpiryNotice {
         DeferredExpiryNotice(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            tags: ["2", "\(seed)"],
-            requiresReview: seed % 2 == 0,
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-5-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 18),
-            region: "\(prefix)-8-\(seed)",
-            notes: ["9", "\(seed)"],
-            sequence: Int64(seed &* 21),
+            externalID: "\(prefix)-0-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-7-\(seed)",
+            requiresReview: seed % 4 == 0,
+            exchangeRate: Double(seed % 109) / 100.0,
+            retryCount: Int64(seed &* 21),
             status: DeferredExpiryNoticeStatus.allCases[seed % DeferredExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredExpiryNotice {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DeferredExpiryNotice {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DeferredExpiryNotice {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DeferredExpiryNotice {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DeferredExpiryNotice {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredExpiryNotice {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DeferredExpiryNotice {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DeferredExpiryNotice {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DeferredExpiryNotice {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DeferredExpiryNotice {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DeferredExpiryNotice {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DeferredExpiryNotice {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredExpiryNoticeStatus) -> DeferredExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case feeAmount
+        case counterpartyIBAN
+        case availableBalance
+        case effectiveAt
+        case amount
+        case branchCode
+        case exchangeRate
+        case retryCount
+    }
+
+    public static func sorted(_ records: [DeferredExpiryNotice], by key: SortKey, ascending: Bool = true) -> [DeferredExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

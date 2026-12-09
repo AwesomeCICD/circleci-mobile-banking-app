@@ -5,142 +5,291 @@ import BankingCore
 import AccountLedger
 
 public enum RetailBalanceHistoryPointStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case inReview
     case reversed
-    case approved
-    case onHold
-    case archived
     case rejected
+    case approved
+    case active
+    case draft
+    case archived
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .archived, .rejected: return true
+        case .reversed, .rejected, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: RetailBalanceHistoryPoint.
-public struct RetailBalanceHistoryPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RetailBalanceHistoryPoint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var branchCode: String
-    public var merchantCategoryCode: Int64
-    public var retryCount: Int64
-    public var isPrimary: Bool
-    public var customerID: String
-    public var feeAmount: Money
-    public var region: String
-    public var approvedBy: String?
-    public var reference: String
-    public var isReconciled: Bool
+    public var notes: [String]
+    public var channel: String
+    public var closedAt: Date?
+    public var effectiveAt: Date
     public var availableBalance: Money
-    public var currency: CurrencyCode
-    public var postedAt: Date?
+    public var externalID: String
+    public var createdAt: Date
+    public var branchCode: String
+    public var productCode: String
+    public var limitAmount: Money
     public var status: RetailBalanceHistoryPointStatus
 
-    public init(id: String, interestRate: Double, branchCode: String, merchantCategoryCode: Int64, retryCount: Int64, isPrimary: Bool, customerID: String, feeAmount: Money, region: String, approvedBy: String?, reference: String, isReconciled: Bool, availableBalance: Money, currency: CurrencyCode, postedAt: Date?, status: RetailBalanceHistoryPointStatus) {
+    public init(id: String, notes: [String], channel: String, closedAt: Date?, effectiveAt: Date, availableBalance: Money, externalID: String, createdAt: Date, branchCode: String, productCode: String, limitAmount: Money, status: RetailBalanceHistoryPointStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.branchCode = branchCode
-        self.merchantCategoryCode = merchantCategoryCode
-        self.retryCount = retryCount
-        self.isPrimary = isPrimary
-        self.customerID = customerID
-        self.feeAmount = feeAmount
-        self.region = region
-        self.approvedBy = approvedBy
-        self.reference = reference
-        self.isReconciled = isReconciled
+        self.notes = notes
+        self.channel = channel
+        self.closedAt = closedAt
+        self.effectiveAt = effectiveAt
         self.availableBalance = availableBalance
-        self.currency = currency
-        self.postedAt = postedAt
+        self.externalID = externalID
+        self.createdAt = createdAt
+        self.branchCode = branchCode
+        self.productCode = productCode
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case branchCode = "branch_code"
-        case merchantCategoryCode = "merchant_category_code"
-        case retryCount = "retry_count"
-        case isPrimary = "is_primary"
-        case customerID = "customer_i_d"
-        case feeAmount = "fee_amount"
-        case region = "region"
-        case approvedBy = "approved_by"
-        case reference = "reference"
-        case isReconciled = "is_reconciled"
+        case notes = "notes"
+        case channel = "channel"
+        case closedAt = "closed_at"
+        case effectiveAt = "effective_at"
         case availableBalance = "available_balance"
-        case currency = "currency"
-        case postedAt = "posted_at"
+        case externalID = "external_i_d"
+        case createdAt = "created_at"
+        case branchCode = "branch_code"
+        case productCode = "product_code"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "branch_code", "merchant_category_code", "retry_count", "is_primary", "customer_i_d", "fee_amount", "region", "approved_by", "reference", "is_reconciled", "available_balance", "currency", "posted_at", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "channel", "closed_at", "effective_at", "available_balance", "external_i_d", "created_at", "branch_code", "product_code", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            branchCode,
-            String(merchantCategoryCode),
-            String(retryCount),
-            (isPrimary ? "Y" : "N"),
-            customerID,
-            MoneyFormatter.format(feeAmount),
-            region,
-            (approvedBy ?? ""),
-            reference,
-            (isReconciled ? "Y" : "N"),
+            notes.joined(separator: "|"),
+            channel,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(effectiveAt.timeIntervalSince1970)),
             MoneyFormatter.format(availableBalance),
-            currency.rawValue,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            externalID,
+            String(Int(createdAt.timeIntervalSince1970)),
+            branchCode,
+            productCode,
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RetailBalanceHistoryPoint \(id) [\(status.rawValue)] \(branchCode) · \(String(merchantCategoryCode)) · \(String(retryCount)) · \(customerID)"
+        "RetailBalanceHistoryPoint \(id) [\(status.rawValue)] \(channel) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance)) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "RET") -> RetailBalanceHistoryPoint {
         RetailBalanceHistoryPoint(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            branchCode: "\(prefix)-1-\(seed)",
-            merchantCategoryCode: Int64(seed &* 13),
-            retryCount: Int64(seed &* 14),
-            isPrimary: seed % 3 == 0,
-            customerID: "\(prefix)-5-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            region: "\(prefix)-7-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            reference: "\(prefix)-9-\(seed)",
-            isReconciled: seed % 3 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 103)) : nil,
+            notes: ["0", "\(seed)"],
+            channel: "\(prefix)-1-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-5-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            branchCode: "\(prefix)-7-\(seed)",
+            productCode: "\(prefix)-8-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
             status: RetailBalanceHistoryPointStatus.allCases[seed % RetailBalanceHistoryPointStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RetailBalanceHistoryPoint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: RetailBalanceHistoryPointStatus) -> RetailBalanceHistoryPoint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case effectiveAt
+        case availableBalance
+        case externalID
+        case createdAt
+        case branchCode
+        case productCode
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [RetailBalanceHistoryPoint], by key: SortKey, ascending: Bool = true) -> [RetailBalanceHistoryPoint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RetailBalanceHistoryPoint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

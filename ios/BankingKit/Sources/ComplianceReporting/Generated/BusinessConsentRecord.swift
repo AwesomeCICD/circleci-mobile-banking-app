@@ -6,118 +6,267 @@ import IBAN
 import AccountLedger
 
 public enum BusinessConsentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case active
+    case failed
+    case submitted
+    case draft
     case archived
-    case expired
-    case reversed
-    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .expired, .reversed: return true
+        case .failed, .archived: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: BusinessConsentRecord.
-public struct BusinessConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BusinessConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var currency: CurrencyCode
+    public var riskScore: Double
     public var amount: Money
+    public var memo: String?
+    public var channel: String
     public var region: String
     public var accountNumber: String
-    public var productCode: String
-    public var branchCode: String
-    public var postedAt: Date?
-    public var currency: CurrencyCode
-    public var effectiveAt: Date
-    public var feeAmount: Money
-    public var exchangeRate: Double
+    public var createdAt: Date
+    public var notes: [String]
     public var status: BusinessConsentRecordStatus
 
-    public init(id: String, amount: Money, region: String, accountNumber: String, productCode: String, branchCode: String, postedAt: Date?, currency: CurrencyCode, effectiveAt: Date, feeAmount: Money, exchangeRate: Double, status: BusinessConsentRecordStatus) {
+    public init(id: String, currency: CurrencyCode, riskScore: Double, amount: Money, memo: String?, channel: String, region: String, accountNumber: String, createdAt: Date, notes: [String], status: BusinessConsentRecordStatus) {
         self.id = id
+        self.currency = currency
+        self.riskScore = riskScore
         self.amount = amount
+        self.memo = memo
+        self.channel = channel
         self.region = region
         self.accountNumber = accountNumber
-        self.productCode = productCode
-        self.branchCode = branchCode
-        self.postedAt = postedAt
-        self.currency = currency
-        self.effectiveAt = effectiveAt
-        self.feeAmount = feeAmount
-        self.exchangeRate = exchangeRate
+        self.createdAt = createdAt
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case currency = "currency"
+        case riskScore = "risk_score"
         case amount = "amount"
+        case memo = "memo"
+        case channel = "channel"
         case region = "region"
         case accountNumber = "account_number"
-        case productCode = "product_code"
-        case branchCode = "branch_code"
-        case postedAt = "posted_at"
-        case currency = "currency"
-        case effectiveAt = "effective_at"
-        case feeAmount = "fee_amount"
-        case exchangeRate = "exchange_rate"
+        case createdAt = "created_at"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "region", "account_number", "product_code", "branch_code", "posted_at", "currency", "effective_at", "fee_amount", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "risk_score", "amount", "memo", "channel", "region", "account_number", "created_at", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            currency.rawValue,
+            String(riskScore),
             MoneyFormatter.format(amount),
+            (memo ?? ""),
+            channel,
             region,
             accountNumber,
-            productCode,
-            branchCode,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            currency.rawValue,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(feeAmount),
-            String(exchangeRate),
+            String(Int(createdAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BusinessConsentRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(region) · \(accountNumber) · \(productCode)"
+        "BusinessConsentRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(channel) · \(region) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "BUS") -> BusinessConsentRecord {
         BusinessConsentRecord(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            region: "\(prefix)-1-\(seed)",
-            accountNumber: "\(prefix)-2-\(seed)",
-            productCode: "\(prefix)-3-\(seed)",
-            branchCode: "\(prefix)-4-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 109) / 100.0,
+            riskScore: Double(seed % 101) / 100.0,
+            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            channel: "\(prefix)-4-\(seed)",
+            region: "\(prefix)-5-\(seed)",
+            accountNumber: "\(prefix)-6-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            notes: ["8", "\(seed)"],
             status: BusinessConsentRecordStatus.allCases[seed % BusinessConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BusinessConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BusinessConsentRecord {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.channel = Redaction.mask(channel)
+        copy.region = Redaction.mask(region)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> BusinessConsentRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BusinessConsentRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BusinessConsentRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BusinessConsentRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BusinessConsentRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BusinessConsentRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BusinessConsentRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BusinessConsentRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BusinessConsentRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: BusinessConsentRecordStatus) -> BusinessConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case amount
+        case channel
+        case region
+        case accountNumber
+        case createdAt
+    }
+
+    public static func sorted(_ records: [BusinessConsentRecord], by key: SortKey, ascending: Bool = true) -> [BusinessConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BusinessConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

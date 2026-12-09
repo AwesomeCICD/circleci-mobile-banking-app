@@ -4,141 +4,294 @@ import Foundation
 import BankingCore
 
 public enum BranchBalanceSnapshotStatus: String, Codable, CaseIterable, Sendable {
-    case pending
+    case failed
     case archived
-    case draft
-    case rejected
-    case settled
+    case queued
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .settled: return true
+        case .failed, .archived: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: BranchBalanceSnapshot.
-public struct BranchBalanceSnapshot: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BranchBalanceSnapshot: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var settlementDate: Date
-    public var createdAt: Date
-    public var notes: [String]
-    public var channel: String
+    public var limitAmount: Money
+    public var postedAt: Date?
+    public var effectiveAt: Date
     public var retryCount: Int64
-    public var closedAt: Date?
+    public var productCode: String
+    public var riskScore: Double
+    public var isPrimary: Bool
+    public var externalID: String
     public var accountNumber: String
-    public var interestRate: Double
-    public var tags: [String]
-    public var counterpartyIBAN: String
-    public var amount: Money
-    public var memo: String?
-    public var reference: String
-    public var customerID: String
+    public var sequence: Int64
     public var status: BranchBalanceSnapshotStatus
 
-    public init(id: String, settlementDate: Date, createdAt: Date, notes: [String], channel: String, retryCount: Int64, closedAt: Date?, accountNumber: String, interestRate: Double, tags: [String], counterpartyIBAN: String, amount: Money, memo: String?, reference: String, customerID: String, status: BranchBalanceSnapshotStatus) {
+    public init(id: String, limitAmount: Money, postedAt: Date?, effectiveAt: Date, retryCount: Int64, productCode: String, riskScore: Double, isPrimary: Bool, externalID: String, accountNumber: String, sequence: Int64, status: BranchBalanceSnapshotStatus) {
         self.id = id
-        self.settlementDate = settlementDate
-        self.createdAt = createdAt
-        self.notes = notes
-        self.channel = channel
+        self.limitAmount = limitAmount
+        self.postedAt = postedAt
+        self.effectiveAt = effectiveAt
         self.retryCount = retryCount
-        self.closedAt = closedAt
+        self.productCode = productCode
+        self.riskScore = riskScore
+        self.isPrimary = isPrimary
+        self.externalID = externalID
         self.accountNumber = accountNumber
-        self.interestRate = interestRate
-        self.tags = tags
-        self.counterpartyIBAN = counterpartyIBAN
-        self.amount = amount
-        self.memo = memo
-        self.reference = reference
-        self.customerID = customerID
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case settlementDate = "settlement_date"
-        case createdAt = "created_at"
-        case notes = "notes"
-        case channel = "channel"
+        case limitAmount = "limit_amount"
+        case postedAt = "posted_at"
+        case effectiveAt = "effective_at"
         case retryCount = "retry_count"
-        case closedAt = "closed_at"
+        case productCode = "product_code"
+        case riskScore = "risk_score"
+        case isPrimary = "is_primary"
+        case externalID = "external_i_d"
         case accountNumber = "account_number"
-        case interestRate = "interest_rate"
-        case tags = "tags"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case amount = "amount"
-        case memo = "memo"
-        case reference = "reference"
-        case customerID = "customer_i_d"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "created_at", "notes", "channel", "retry_count", "closed_at", "account_number", "interest_rate", "tags", "counterparty_i_b_a_n", "amount", "memo", "reference", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "limit_amount", "posted_at", "effective_at", "retry_count", "product_code", "risk_score", "is_primary", "external_i_d", "account_number", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(Int(createdAt.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
-            channel,
+            MoneyFormatter.format(limitAmount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(effectiveAt.timeIntervalSince1970)),
             String(retryCount),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            productCode,
+            String(riskScore),
+            (isPrimary ? "Y" : "N"),
+            externalID,
             accountNumber,
-            String(interestRate),
-            tags.joined(separator: "|"),
-            counterpartyIBAN,
-            MoneyFormatter.format(amount),
-            (memo ?? ""),
-            reference,
-            customerID,
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BranchBalanceSnapshot \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(channel) · \(String(retryCount))"
+        "BranchBalanceSnapshot \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(retryCount)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "BRA") -> BranchBalanceSnapshot {
         BranchBalanceSnapshot(
             id: "\(prefix)-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            notes: ["2", "\(seed)"],
-            channel: "\(prefix)-3-\(seed)",
-            retryCount: Int64(seed &* 15),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            accountNumber: "\(prefix)-6-\(seed)",
-            interestRate: Double(seed % 107) / 100.0,
-            tags: ["8", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-9-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            reference: "\(prefix)-12-\(seed)",
-            customerID: "\(prefix)-13-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            retryCount: Int64(seed &* 14),
+            productCode: "\(prefix)-4-\(seed)",
+            riskScore: Double(seed % 105) / 100.0,
+            isPrimary: seed % 2 == 0,
+            externalID: "\(prefix)-7-\(seed)",
+            accountNumber: "\(prefix)-8-\(seed)",
+            sequence: Int64(seed &* 20),
             status: BranchBalanceSnapshotStatus.allCases[seed % BranchBalanceSnapshotStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BranchBalanceSnapshot) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BranchBalanceSnapshot {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BranchBalanceSnapshot {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BranchBalanceSnapshot {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BranchBalanceSnapshot {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BranchBalanceSnapshot {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BranchBalanceSnapshot {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BranchBalanceSnapshot {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BranchBalanceSnapshot {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BranchBalanceSnapshot {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BranchBalanceSnapshot {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BranchBalanceSnapshot {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: BranchBalanceSnapshotStatus) -> BranchBalanceSnapshot {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case effectiveAt
+        case retryCount
+        case productCode
+        case riskScore
+        case externalID
+        case accountNumber
+        case sequence
+    }
+
+    public static func sorted(_ records: [BranchBalanceSnapshot], by key: SortKey, ascending: Bool = true) -> [BranchBalanceSnapshot] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BranchBalanceSnapshot]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

@@ -6,140 +6,334 @@ import Cards
 import Limits
 
 public enum DeferredChargebackRecordStatus: String, Codable, CaseIterable, Sendable {
+    case settled
+    case inReview
+    case reversed
+    case archived
     case cancelled
-    case rejected
-    case pending
-    case failed
-    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .rejected, .failed: return true
+        case .settled, .reversed, .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: DeferredChargebackRecord.
-public struct DeferredChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var effectiveAt: Date
     public var isPrimary: Bool
-    public var closedAt: Date?
+    public var merchantCategoryCode: Int64
+    public var parentID: String?
+    public var amount: Money
+    public var availableBalance: Money
+    public var accountNumber: String
+    public var feeAmount: Money
+    public var limitAmount: Money
+    public var interestRate: Double
+    public var createdAt: Date
     public var postedAt: Date?
-    public var sequence: Int64
-    public var channel: String
-    public var settlementDate: Date
-    public var externalID: String
-    public var region: String
-    public var requiresReview: Bool
-    public var riskScore: Double
-    public var memo: String?
-    public var tags: [String]
-    public var reference: String
-    public var customerID: String
     public var status: DeferredChargebackRecordStatus
 
-    public init(id: String, isPrimary: Bool, closedAt: Date?, postedAt: Date?, sequence: Int64, channel: String, settlementDate: Date, externalID: String, region: String, requiresReview: Bool, riskScore: Double, memo: String?, tags: [String], reference: String, customerID: String, status: DeferredChargebackRecordStatus) {
+    public init(id: String, effectiveAt: Date, isPrimary: Bool, merchantCategoryCode: Int64, parentID: String?, amount: Money, availableBalance: Money, accountNumber: String, feeAmount: Money, limitAmount: Money, interestRate: Double, createdAt: Date, postedAt: Date?, status: DeferredChargebackRecordStatus) {
         self.id = id
+        self.effectiveAt = effectiveAt
         self.isPrimary = isPrimary
-        self.closedAt = closedAt
+        self.merchantCategoryCode = merchantCategoryCode
+        self.parentID = parentID
+        self.amount = amount
+        self.availableBalance = availableBalance
+        self.accountNumber = accountNumber
+        self.feeAmount = feeAmount
+        self.limitAmount = limitAmount
+        self.interestRate = interestRate
+        self.createdAt = createdAt
         self.postedAt = postedAt
-        self.sequence = sequence
-        self.channel = channel
-        self.settlementDate = settlementDate
-        self.externalID = externalID
-        self.region = region
-        self.requiresReview = requiresReview
-        self.riskScore = riskScore
-        self.memo = memo
-        self.tags = tags
-        self.reference = reference
-        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case effectiveAt = "effective_at"
         case isPrimary = "is_primary"
-        case closedAt = "closed_at"
+        case merchantCategoryCode = "merchant_category_code"
+        case parentID = "parent_i_d"
+        case amount = "amount"
+        case availableBalance = "available_balance"
+        case accountNumber = "account_number"
+        case feeAmount = "fee_amount"
+        case limitAmount = "limit_amount"
+        case interestRate = "interest_rate"
+        case createdAt = "created_at"
         case postedAt = "posted_at"
-        case sequence = "sequence"
-        case channel = "channel"
-        case settlementDate = "settlement_date"
-        case externalID = "external_i_d"
-        case region = "region"
-        case requiresReview = "requires_review"
-        case riskScore = "risk_score"
-        case memo = "memo"
-        case tags = "tags"
-        case reference = "reference"
-        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "closed_at", "posted_at", "sequence", "channel", "settlement_date", "external_i_d", "region", "requires_review", "risk_score", "memo", "tags", "reference", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "is_primary", "merchant_category_code", "parent_i_d", "amount", "available_balance", "account_number", "fee_amount", "limit_amount", "interest_rate", "created_at", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             (isPrimary ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(merchantCategoryCode),
+            (parentID ?? ""),
+            MoneyFormatter.format(amount),
+            MoneyFormatter.format(availableBalance),
+            accountNumber,
+            MoneyFormatter.format(feeAmount),
+            MoneyFormatter.format(limitAmount),
+            String(interestRate),
+            String(Int(createdAt.timeIntervalSince1970)),
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(sequence),
-            channel,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            externalID,
-            region,
-            (requiresReview ? "Y" : "N"),
-            String(riskScore),
-            (memo ?? ""),
-            tags.joined(separator: "|"),
-            reference,
-            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredChargebackRecord \(id) [\(status.rawValue)] \(String(sequence)) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(externalID)"
+        "DeferredChargebackRecord \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredChargebackRecord {
         DeferredChargebackRecord(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            sequence: Int64(seed &* 14),
-            channel: "\(prefix)-4-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            externalID: "\(prefix)-6-\(seed)",
-            region: "\(prefix)-7-\(seed)",
-            requiresReview: seed % 4 == 0,
-            riskScore: Double(seed % 109) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            tags: ["11", "\(seed)"],
-            reference: "\(prefix)-12-\(seed)",
-            customerID: "\(prefix)-13-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            isPrimary: seed % 3 == 0,
+            merchantCategoryCode: Int64(seed &* 13),
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-6-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            interestRate: Double(seed % 109) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
             status: DeferredChargebackRecordStatus.allCases[seed % DeferredChargebackRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredChargebackRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredChargebackRecord {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredChargebackRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DeferredChargebackRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DeferredChargebackRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DeferredChargebackRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DeferredChargebackRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DeferredChargebackRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DeferredChargebackRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DeferredChargebackRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DeferredChargebackRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DeferredChargebackRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DeferredChargebackRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DeferredChargebackRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredChargebackRecordStatus) -> DeferredChargebackRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case merchantCategoryCode
+        case amount
+        case availableBalance
+        case accountNumber
+        case feeAmount
+        case limitAmount
+        case interestRate
+        case createdAt
+    }
+
+    public static func sorted(_ records: [DeferredChargebackRecord], by key: SortKey, ascending: Bool = true) -> [DeferredChargebackRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredChargebackRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

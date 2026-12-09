@@ -6,140 +6,317 @@ import IBAN
 import AccountLedger
 
 public enum ScheduledKycReviewStatus: String, Codable, CaseIterable, Sendable {
+    case pending
+    case cancelled
+    case approved
     case queued
+    case failed
+    case onHold
     case rejected
-    case reversed
-    case active
-    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .reversed, .settled: return true
+        case .cancelled, .failed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: ScheduledKycReview.
-public struct ScheduledKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var feeAmount: Money
-    public var externalID: String
-    public var accountNumber: String
-    public var branchCode: String
-    public var tags: [String]
-    public var amount: Money
     public var effectiveAt: Date
-    public var interestRate: Double
-    public var region: String
+    public var amount: Money
+    public var retryCount: Int64
+    public var postedAt: Date?
+    public var externalID: String
+    public var memo: String?
+    public var closedAt: Date?
+    public var notes: [String]
+    public var parentID: String?
     public var createdAt: Date
-    public var settlementDate: Date
-    public var channel: String
-    public var customerID: String
-    public var limitAmount: Money
+    public var merchantCategoryCode: Int64
+    public var isReconciled: Bool
     public var status: ScheduledKycReviewStatus
 
-    public init(id: String, feeAmount: Money, externalID: String, accountNumber: String, branchCode: String, tags: [String], amount: Money, effectiveAt: Date, interestRate: Double, region: String, createdAt: Date, settlementDate: Date, channel: String, customerID: String, limitAmount: Money, status: ScheduledKycReviewStatus) {
+    public init(id: String, effectiveAt: Date, amount: Money, retryCount: Int64, postedAt: Date?, externalID: String, memo: String?, closedAt: Date?, notes: [String], parentID: String?, createdAt: Date, merchantCategoryCode: Int64, isReconciled: Bool, status: ScheduledKycReviewStatus) {
         self.id = id
-        self.feeAmount = feeAmount
-        self.externalID = externalID
-        self.accountNumber = accountNumber
-        self.branchCode = branchCode
-        self.tags = tags
-        self.amount = amount
         self.effectiveAt = effectiveAt
-        self.interestRate = interestRate
-        self.region = region
+        self.amount = amount
+        self.retryCount = retryCount
+        self.postedAt = postedAt
+        self.externalID = externalID
+        self.memo = memo
+        self.closedAt = closedAt
+        self.notes = notes
+        self.parentID = parentID
         self.createdAt = createdAt
-        self.settlementDate = settlementDate
-        self.channel = channel
-        self.customerID = customerID
-        self.limitAmount = limitAmount
+        self.merchantCategoryCode = merchantCategoryCode
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case feeAmount = "fee_amount"
-        case externalID = "external_i_d"
-        case accountNumber = "account_number"
-        case branchCode = "branch_code"
-        case tags = "tags"
-        case amount = "amount"
         case effectiveAt = "effective_at"
-        case interestRate = "interest_rate"
-        case region = "region"
+        case amount = "amount"
+        case retryCount = "retry_count"
+        case postedAt = "posted_at"
+        case externalID = "external_i_d"
+        case memo = "memo"
+        case closedAt = "closed_at"
+        case notes = "notes"
+        case parentID = "parent_i_d"
         case createdAt = "created_at"
-        case settlementDate = "settlement_date"
-        case channel = "channel"
-        case customerID = "customer_i_d"
-        case limitAmount = "limit_amount"
+        case merchantCategoryCode = "merchant_category_code"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "fee_amount", "external_i_d", "account_number", "branch_code", "tags", "amount", "effective_at", "interest_rate", "region", "created_at", "settlement_date", "channel", "customer_i_d", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "amount", "retry_count", "posted_at", "external_i_d", "memo", "closed_at", "notes", "parent_i_d", "created_at", "merchant_category_code", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(feeAmount),
-            externalID,
-            accountNumber,
-            branchCode,
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(amount),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            String(interestRate),
-            region,
+            MoneyFormatter.format(amount),
+            String(retryCount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            externalID,
+            (memo ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            notes.joined(separator: "|"),
+            (parentID ?? ""),
             String(Int(createdAt.timeIntervalSince1970)),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            channel,
-            customerID,
-            MoneyFormatter.format(limitAmount),
+            String(merchantCategoryCode),
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledKycReview \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(externalID) · \(accountNumber) · \(branchCode)"
+        "ScheduledKycReview \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(String(retryCount)) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledKycReview {
         ScheduledKycReview(
             id: "\(prefix)-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-1-\(seed)",
-            accountNumber: "\(prefix)-2-\(seed)",
-            branchCode: "\(prefix)-3-\(seed)",
-            tags: ["4", "\(seed)"],
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            interestRate: Double(seed % 107) / 100.0,
-            region: "\(prefix)-8-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 13),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            externalID: "\(prefix)-4-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            notes: ["7", "\(seed)"],
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
             createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            channel: "\(prefix)-11-\(seed)",
-            customerID: "\(prefix)-12-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 21),
+            isReconciled: seed % 4 == 0,
             status: ScheduledKycReviewStatus.allCases[seed % ScheduledKycReviewStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledKycReview) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledKycReview {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> ScheduledKycReview {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> ScheduledKycReview {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> ScheduledKycReview {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> ScheduledKycReview {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ScheduledKycReview {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ScheduledKycReview {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ScheduledKycReview {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ScheduledKycReview {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ScheduledKycReview {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ScheduledKycReview {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> ScheduledKycReview {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ScheduledKycReview {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledKycReviewStatus) -> ScheduledKycReview {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case amount
+        case retryCount
+        case externalID
+        case createdAt
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [ScheduledKycReview], by key: SortKey, ascending: Bool = true) -> [ScheduledKycReview] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledKycReview]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

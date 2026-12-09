@@ -5,110 +5,340 @@ import BankingCore
 
 public enum AnnualAccrualRecordStatus: String, Codable, CaseIterable, Sendable {
     case rejected
-    case reversed
+    case submitted
+    case inReview
+    case onHold
+    case draft
     case cancelled
-    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .reversed, .cancelled: return true
+        case .rejected, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: AnnualAccrualRecord.
-public struct AnnualAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var merchantCategoryCode: Int64
-    public var closedAt: Date?
-    public var channel: String
-    public var approvedBy: String?
-    public var parentID: String?
-    public var interestRate: Double
+    public var counterpartyIBAN: String
+    public var region: String
+    public var memo: String?
+    public var effectiveAt: Date
+    public var retryCount: Int64
     public var createdAt: Date
-    public var accountNumber: String
+    public var isPrimary: Bool
+    public var parentID: String?
+    public var availableBalance: Money
+    public var isReconciled: Bool
+    public var channel: String
+    public var customerID: String
+    public var sequence: Int64
     public var status: AnnualAccrualRecordStatus
 
-    public init(id: String, exchangeRate: Double, merchantCategoryCode: Int64, closedAt: Date?, channel: String, approvedBy: String?, parentID: String?, interestRate: Double, createdAt: Date, accountNumber: String, status: AnnualAccrualRecordStatus) {
+    public init(id: String, counterpartyIBAN: String, region: String, memo: String?, effectiveAt: Date, retryCount: Int64, createdAt: Date, isPrimary: Bool, parentID: String?, availableBalance: Money, isReconciled: Bool, channel: String, customerID: String, sequence: Int64, status: AnnualAccrualRecordStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.closedAt = closedAt
-        self.channel = channel
-        self.approvedBy = approvedBy
-        self.parentID = parentID
-        self.interestRate = interestRate
+        self.counterpartyIBAN = counterpartyIBAN
+        self.region = region
+        self.memo = memo
+        self.effectiveAt = effectiveAt
+        self.retryCount = retryCount
         self.createdAt = createdAt
-        self.accountNumber = accountNumber
+        self.isPrimary = isPrimary
+        self.parentID = parentID
+        self.availableBalance = availableBalance
+        self.isReconciled = isReconciled
+        self.channel = channel
+        self.customerID = customerID
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case merchantCategoryCode = "merchant_category_code"
-        case closedAt = "closed_at"
-        case channel = "channel"
-        case approvedBy = "approved_by"
-        case parentID = "parent_i_d"
-        case interestRate = "interest_rate"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case region = "region"
+        case memo = "memo"
+        case effectiveAt = "effective_at"
+        case retryCount = "retry_count"
         case createdAt = "created_at"
-        case accountNumber = "account_number"
+        case isPrimary = "is_primary"
+        case parentID = "parent_i_d"
+        case availableBalance = "available_balance"
+        case isReconciled = "is_reconciled"
+        case channel = "channel"
+        case customerID = "customer_i_d"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "merchant_category_code", "closed_at", "channel", "approved_by", "parent_i_d", "interest_rate", "created_at", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "region", "memo", "effective_at", "retry_count", "created_at", "is_primary", "parent_i_d", "available_balance", "is_reconciled", "channel", "customer_i_d", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            String(merchantCategoryCode),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            channel,
-            (approvedBy ?? ""),
-            (parentID ?? ""),
-            String(interestRate),
+            counterpartyIBAN,
+            region,
+            (memo ?? ""),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(retryCount),
             String(Int(createdAt.timeIntervalSince1970)),
-            accountNumber,
+            (isPrimary ? "Y" : "N"),
+            (parentID ?? ""),
+            MoneyFormatter.format(availableBalance),
+            (isReconciled ? "Y" : "N"),
+            channel,
+            customerID,
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualAccrualRecord \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(channel) · \(String(Int(createdAt.timeIntervalSince1970))) · \(accountNumber)"
+        "AnnualAccrualRecord \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(region) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualAccrualRecord {
         AnnualAccrualRecord(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            merchantCategoryCode: Int64(seed &* 12),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            channel: "\(prefix)-3-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            interestRate: Double(seed % 106) / 100.0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            accountNumber: "\(prefix)-8-\(seed)",
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            region: "\(prefix)-1-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            retryCount: Int64(seed &* 15),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            isPrimary: seed % 2 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            isReconciled: seed % 2 == 0,
+            channel: "\(prefix)-10-\(seed)",
+            customerID: "\(prefix)-11-\(seed)",
+            sequence: Int64(seed &* 23),
             status: AnnualAccrualRecordStatus.allCases[seed % AnnualAccrualRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualAccrualRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualAccrualRecord {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> AnnualAccrualRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> AnnualAccrualRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> AnnualAccrualRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> AnnualAccrualRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> AnnualAccrualRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> AnnualAccrualRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> AnnualAccrualRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> AnnualAccrualRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> AnnualAccrualRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> AnnualAccrualRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> AnnualAccrualRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> AnnualAccrualRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> AnnualAccrualRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualAccrualRecordStatus) -> AnnualAccrualRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case region
+        case effectiveAt
+        case retryCount
+        case createdAt
+        case availableBalance
+        case channel
+        case customerID
+        case sequence
+    }
+
+    public static func sorted(_ records: [AnnualAccrualRecord], by key: SortKey, ascending: Bool = true) -> [AnnualAccrualRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualAccrualRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

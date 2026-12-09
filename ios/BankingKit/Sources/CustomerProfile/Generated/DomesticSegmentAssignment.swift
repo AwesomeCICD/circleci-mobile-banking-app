@@ -4,139 +4,270 @@ import Foundation
 import BankingCore
 
 public enum DomesticSegmentAssignmentStatus: String, Codable, CaseIterable, Sendable {
-    case failed
-    case pending
-    case queued
-    case submitted
-    case inReview
     case reversed
+    case onHold
+    case active
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .reversed: return true
+        case .reversed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: DomesticSegmentAssignment.
-public struct DomesticSegmentAssignment: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticSegmentAssignment: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var region: String
-    public var memo: String?
+    public var createdAt: Date
+    public var reference: String
+    public var customerID: String
     public var settlementDate: Date
-    public var interestRate: Double
-    public var requiresReview: Bool
-    public var currency: CurrencyCode
-    public var postedAt: Date?
-    public var externalID: String
-    public var tags: [String]
-    public var effectiveAt: Date
-    public var approvedBy: String?
-    public var isReconciled: Bool
-    public var limitAmount: Money
+    public var channel: String
+    public var parentID: String?
+    public var feeAmount: Money
+    public var sequence: Int64
+    public var memo: String?
     public var status: DomesticSegmentAssignmentStatus
 
-    public init(id: String, amount: Money, region: String, memo: String?, settlementDate: Date, interestRate: Double, requiresReview: Bool, currency: CurrencyCode, postedAt: Date?, externalID: String, tags: [String], effectiveAt: Date, approvedBy: String?, isReconciled: Bool, limitAmount: Money, status: DomesticSegmentAssignmentStatus) {
+    public init(id: String, createdAt: Date, reference: String, customerID: String, settlementDate: Date, channel: String, parentID: String?, feeAmount: Money, sequence: Int64, memo: String?, status: DomesticSegmentAssignmentStatus) {
         self.id = id
-        self.amount = amount
-        self.region = region
-        self.memo = memo
+        self.createdAt = createdAt
+        self.reference = reference
+        self.customerID = customerID
         self.settlementDate = settlementDate
-        self.interestRate = interestRate
-        self.requiresReview = requiresReview
-        self.currency = currency
-        self.postedAt = postedAt
-        self.externalID = externalID
-        self.tags = tags
-        self.effectiveAt = effectiveAt
-        self.approvedBy = approvedBy
-        self.isReconciled = isReconciled
-        self.limitAmount = limitAmount
+        self.channel = channel
+        self.parentID = parentID
+        self.feeAmount = feeAmount
+        self.sequence = sequence
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case region = "region"
-        case memo = "memo"
+        case createdAt = "created_at"
+        case reference = "reference"
+        case customerID = "customer_i_d"
         case settlementDate = "settlement_date"
-        case interestRate = "interest_rate"
-        case requiresReview = "requires_review"
-        case currency = "currency"
-        case postedAt = "posted_at"
-        case externalID = "external_i_d"
-        case tags = "tags"
-        case effectiveAt = "effective_at"
-        case approvedBy = "approved_by"
-        case isReconciled = "is_reconciled"
-        case limitAmount = "limit_amount"
+        case channel = "channel"
+        case parentID = "parent_i_d"
+        case feeAmount = "fee_amount"
+        case sequence = "sequence"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "region", "memo", "settlement_date", "interest_rate", "requires_review", "currency", "posted_at", "external_i_d", "tags", "effective_at", "approved_by", "is_reconciled", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "reference", "customer_i_d", "settlement_date", "channel", "parent_i_d", "fee_amount", "sequence", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            region,
-            (memo ?? ""),
+            String(Int(createdAt.timeIntervalSince1970)),
+            reference,
+            customerID,
             String(Int(settlementDate.timeIntervalSince1970)),
-            String(interestRate),
-            (requiresReview ? "Y" : "N"),
-            currency.rawValue,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            externalID,
-            tags.joined(separator: "|"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(limitAmount),
+            channel,
+            (parentID ?? ""),
+            MoneyFormatter.format(feeAmount),
+            String(sequence),
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticSegmentAssignment \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(region) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(externalID)"
+        "DomesticSegmentAssignment \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(reference) · \(customerID) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticSegmentAssignment {
         DomesticSegmentAssignment(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            region: "\(prefix)-1-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            reference: "\(prefix)-1-\(seed)",
+            customerID: "\(prefix)-2-\(seed)",
             settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            interestRate: Double(seed % 104) / 100.0,
-            requiresReview: seed % 4 == 0,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            externalID: "\(prefix)-8-\(seed)",
-            tags: ["9", "\(seed)"],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            isReconciled: seed % 2 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-4-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 18),
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: DomesticSegmentAssignmentStatus.allCases[seed % DomesticSegmentAssignmentStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticSegmentAssignment) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticSegmentAssignment {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DomesticSegmentAssignment {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DomesticSegmentAssignment {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DomesticSegmentAssignment {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DomesticSegmentAssignment {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DomesticSegmentAssignment {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DomesticSegmentAssignment {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DomesticSegmentAssignment {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DomesticSegmentAssignment {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DomesticSegmentAssignment {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticSegmentAssignmentStatus) -> DomesticSegmentAssignment {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case reference
+        case customerID
+        case settlementDate
+        case channel
+        case feeAmount
+        case sequence
+    }
+
+    public static func sorted(_ records: [DomesticSegmentAssignment], by key: SortKey, ascending: Bool = true) -> [DomesticSegmentAssignment] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticSegmentAssignment]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

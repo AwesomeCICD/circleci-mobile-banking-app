@@ -6,148 +6,304 @@ import Cards
 import Limits
 
 public enum PrivateDeviceFingerprintStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case rejected
-    case archived
-    case active
-    case queued
-    case inReview
+    case pending
     case failed
-    case expired
+    case queued
+    case active
+    case inReview
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .rejected, .archived, .failed, .expired: return true
+        case .failed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: PrivateDeviceFingerprint.
-public struct PrivateDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var channel: String
-    public var parentID: String?
-    public var customerID: String
-    public var postedAt: Date?
-    public var branchCode: String
-    public var counterpartyIBAN: String
-    public var approvedBy: String?
-    public var currency: CurrencyCode
-    public var notes: [String]
+    public var accountNumber: String
+    public var isPrimary: Bool
     public var isReconciled: Bool
-    public var tags: [String]
-    public var requiresReview: Bool
-    public var createdAt: Date
+    public var postedAt: Date?
     public var memo: String?
+    public var customerID: String
+    public var amount: Money
+    public var limitAmount: Money
+    public var settlementDate: Date
+    public var channel: String
+    public var retryCount: Int64
     public var status: PrivateDeviceFingerprintStatus
 
-    public init(id: String, externalID: String, channel: String, parentID: String?, customerID: String, postedAt: Date?, branchCode: String, counterpartyIBAN: String, approvedBy: String?, currency: CurrencyCode, notes: [String], isReconciled: Bool, tags: [String], requiresReview: Bool, createdAt: Date, memo: String?, status: PrivateDeviceFingerprintStatus) {
+    public init(id: String, accountNumber: String, isPrimary: Bool, isReconciled: Bool, postedAt: Date?, memo: String?, customerID: String, amount: Money, limitAmount: Money, settlementDate: Date, channel: String, retryCount: Int64, status: PrivateDeviceFingerprintStatus) {
         self.id = id
-        self.externalID = externalID
-        self.channel = channel
-        self.parentID = parentID
-        self.customerID = customerID
-        self.postedAt = postedAt
-        self.branchCode = branchCode
-        self.counterpartyIBAN = counterpartyIBAN
-        self.approvedBy = approvedBy
-        self.currency = currency
-        self.notes = notes
+        self.accountNumber = accountNumber
+        self.isPrimary = isPrimary
         self.isReconciled = isReconciled
-        self.tags = tags
-        self.requiresReview = requiresReview
-        self.createdAt = createdAt
+        self.postedAt = postedAt
         self.memo = memo
+        self.customerID = customerID
+        self.amount = amount
+        self.limitAmount = limitAmount
+        self.settlementDate = settlementDate
+        self.channel = channel
+        self.retryCount = retryCount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case channel = "channel"
-        case parentID = "parent_i_d"
-        case customerID = "customer_i_d"
-        case postedAt = "posted_at"
-        case branchCode = "branch_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case approvedBy = "approved_by"
-        case currency = "currency"
-        case notes = "notes"
+        case accountNumber = "account_number"
+        case isPrimary = "is_primary"
         case isReconciled = "is_reconciled"
-        case tags = "tags"
-        case requiresReview = "requires_review"
-        case createdAt = "created_at"
+        case postedAt = "posted_at"
         case memo = "memo"
+        case customerID = "customer_i_d"
+        case amount = "amount"
+        case limitAmount = "limit_amount"
+        case settlementDate = "settlement_date"
+        case channel = "channel"
+        case retryCount = "retry_count"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "channel", "parent_i_d", "customer_i_d", "posted_at", "branch_code", "counterparty_i_b_a_n", "approved_by", "currency", "notes", "is_reconciled", "tags", "requires_review", "created_at", "memo", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "is_primary", "is_reconciled", "posted_at", "memo", "customer_i_d", "amount", "limit_amount", "settlement_date", "channel", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            channel,
-            (parentID ?? ""),
-            customerID,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            branchCode,
-            counterpartyIBAN,
-            (approvedBy ?? ""),
-            currency.rawValue,
-            notes.joined(separator: "|"),
+            accountNumber,
+            (isPrimary ? "Y" : "N"),
             (isReconciled ? "Y" : "N"),
-            tags.joined(separator: "|"),
-            (requiresReview ? "Y" : "N"),
-            String(Int(createdAt.timeIntervalSince1970)),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             (memo ?? ""),
+            customerID,
+            MoneyFormatter.format(amount),
+            MoneyFormatter.format(limitAmount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            channel,
+            String(retryCount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateDeviceFingerprint \(id) [\(status.rawValue)] \(externalID) · \(channel) · \(customerID) · \(branchCode)"
+        "PrivateDeviceFingerprint \(id) [\(status.rawValue)] \(accountNumber) · \(customerID) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateDeviceFingerprint {
         PrivateDeviceFingerprint(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            channel: "\(prefix)-1-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            customerID: "\(prefix)-3-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            branchCode: "\(prefix)-5-\(seed)",
-            counterpartyIBAN: "\(prefix)-6-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            notes: ["9", "\(seed)"],
-            isReconciled: seed % 3 == 0,
-            tags: ["11", "\(seed)"],
-            requiresReview: seed % 2 == 0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
-            memo: seed % 3 == 0 ? nil : "note-14-\(seed)",
+            accountNumber: "\(prefix)-0-\(seed)",
+            isPrimary: seed % 3 == 0,
+            isReconciled: seed % 4 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            customerID: "\(prefix)-5-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            channel: "\(prefix)-9-\(seed)",
+            retryCount: Int64(seed &* 21),
             status: PrivateDeviceFingerprintStatus.allCases[seed % PrivateDeviceFingerprintStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateDeviceFingerprint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.memo = Redaction.mask(memo)
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateDeviceFingerprintStatus) -> PrivateDeviceFingerprint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case customerID
+        case amount
+        case limitAmount
+        case settlementDate
+        case channel
+        case retryCount
+    }
+
+    public static func sorted(_ records: [PrivateDeviceFingerprint], by key: SortKey, ascending: Bool = true) -> [PrivateDeviceFingerprint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateDeviceFingerprint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

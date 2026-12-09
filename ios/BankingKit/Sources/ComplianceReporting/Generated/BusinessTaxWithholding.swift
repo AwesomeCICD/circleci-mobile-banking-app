@@ -6,138 +6,329 @@ import IBAN
 import AccountLedger
 
 public enum BusinessTaxWithholdingStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case archived
-    case pending
+    case reversed
     case expired
     case failed
+    case archived
+    case queued
+    case onHold
+    case cancelled
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .archived, .expired, .failed: return true
+        case .reversed, .expired, .failed, .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: BusinessTaxWithholding.
-public struct BusinessTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BusinessTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var counterpartyIBAN: String
+    public var externalID: String
+    public var channel: String
+    public var approvedBy: String?
     public var reference: String
-    public var notes: [String]
-    public var productCode: String
-    public var requiresReview: Bool
-    public var createdAt: Date
-    public var effectiveAt: Date
-    public var customerID: String
-    public var currency: CurrencyCode
-    public var isPrimary: Bool
-    public var parentID: String?
-    public var tags: [String]
-    public var interestRate: Double
-    public var accountNumber: String
     public var branchCode: String
+    public var amount: Money
+    public var postedAt: Date?
+    public var settlementDate: Date
+    public var sequence: Int64
+    public var accountNumber: String
+    public var parentID: String?
     public var status: BusinessTaxWithholdingStatus
 
-    public init(id: String, reference: String, notes: [String], productCode: String, requiresReview: Bool, createdAt: Date, effectiveAt: Date, customerID: String, currency: CurrencyCode, isPrimary: Bool, parentID: String?, tags: [String], interestRate: Double, accountNumber: String, branchCode: String, status: BusinessTaxWithholdingStatus) {
+    public init(id: String, counterpartyIBAN: String, externalID: String, channel: String, approvedBy: String?, reference: String, branchCode: String, amount: Money, postedAt: Date?, settlementDate: Date, sequence: Int64, accountNumber: String, parentID: String?, status: BusinessTaxWithholdingStatus) {
         self.id = id
+        self.counterpartyIBAN = counterpartyIBAN
+        self.externalID = externalID
+        self.channel = channel
+        self.approvedBy = approvedBy
         self.reference = reference
-        self.notes = notes
-        self.productCode = productCode
-        self.requiresReview = requiresReview
-        self.createdAt = createdAt
-        self.effectiveAt = effectiveAt
-        self.customerID = customerID
-        self.currency = currency
-        self.isPrimary = isPrimary
-        self.parentID = parentID
-        self.tags = tags
-        self.interestRate = interestRate
-        self.accountNumber = accountNumber
         self.branchCode = branchCode
+        self.amount = amount
+        self.postedAt = postedAt
+        self.settlementDate = settlementDate
+        self.sequence = sequence
+        self.accountNumber = accountNumber
+        self.parentID = parentID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case externalID = "external_i_d"
+        case channel = "channel"
+        case approvedBy = "approved_by"
         case reference = "reference"
-        case notes = "notes"
-        case productCode = "product_code"
-        case requiresReview = "requires_review"
-        case createdAt = "created_at"
-        case effectiveAt = "effective_at"
-        case customerID = "customer_i_d"
-        case currency = "currency"
-        case isPrimary = "is_primary"
-        case parentID = "parent_i_d"
-        case tags = "tags"
-        case interestRate = "interest_rate"
-        case accountNumber = "account_number"
         case branchCode = "branch_code"
+        case amount = "amount"
+        case postedAt = "posted_at"
+        case settlementDate = "settlement_date"
+        case sequence = "sequence"
+        case accountNumber = "account_number"
+        case parentID = "parent_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "notes", "product_code", "requires_review", "created_at", "effective_at", "customer_i_d", "currency", "is_primary", "parent_i_d", "tags", "interest_rate", "account_number", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "external_i_d", "channel", "approved_by", "reference", "branch_code", "amount", "posted_at", "settlement_date", "sequence", "account_number", "parent_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            counterpartyIBAN,
+            externalID,
+            channel,
+            (approvedBy ?? ""),
             reference,
-            notes.joined(separator: "|"),
-            productCode,
-            (requiresReview ? "Y" : "N"),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            customerID,
-            currency.rawValue,
-            (isPrimary ? "Y" : "N"),
-            (parentID ?? ""),
-            tags.joined(separator: "|"),
-            String(interestRate),
-            accountNumber,
             branchCode,
+            MoneyFormatter.format(amount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(sequence),
+            accountNumber,
+            (parentID ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BusinessTaxWithholding \(id) [\(status.rawValue)] \(reference) · \(productCode) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "BusinessTaxWithholding \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(externalID) · \(channel) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "BUS") -> BusinessTaxWithholding {
         BusinessTaxWithholding(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            notes: ["1", "\(seed)"],
-            productCode: "\(prefix)-2-\(seed)",
-            requiresReview: seed % 2 == 0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            customerID: "\(prefix)-6-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            isPrimary: seed % 4 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            tags: ["10", "\(seed)"],
-            interestRate: Double(seed % 111) / 100.0,
-            accountNumber: "\(prefix)-12-\(seed)",
-            branchCode: "\(prefix)-13-\(seed)",
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            externalID: "\(prefix)-1-\(seed)",
+            channel: "\(prefix)-2-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            reference: "\(prefix)-4-\(seed)",
+            branchCode: "\(prefix)-5-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            sequence: Int64(seed &* 20),
+            accountNumber: "\(prefix)-10-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-11-\(seed)",
             status: BusinessTaxWithholdingStatus.allCases[seed % BusinessTaxWithholdingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BusinessTaxWithholding) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BusinessTaxWithholding {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.externalID = Redaction.mask(externalID)
+        copy.channel = Redaction.mask(channel)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.reference = Redaction.mask(reference)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BusinessTaxWithholding {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BusinessTaxWithholding {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BusinessTaxWithholding {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> BusinessTaxWithholding {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> BusinessTaxWithholding {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> BusinessTaxWithholding {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BusinessTaxWithholding {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BusinessTaxWithholding {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BusinessTaxWithholding {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BusinessTaxWithholding {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BusinessTaxWithholding {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BusinessTaxWithholding {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: BusinessTaxWithholdingStatus) -> BusinessTaxWithholding {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case externalID
+        case channel
+        case reference
+        case branchCode
+        case amount
+        case settlementDate
+        case sequence
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [BusinessTaxWithholding], by key: SortKey, ascending: Bool = true) -> [BusinessTaxWithholding] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BusinessTaxWithholding]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

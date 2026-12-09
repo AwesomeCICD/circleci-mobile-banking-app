@@ -5,146 +5,280 @@ import BankingCore
 import Payments
 
 public enum PartnerCashbackRuleStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case draft
-    case archived
+    case settled
+    case failed
+    case expired
     case submitted
-    case inReview
-    case pending
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .archived: return true
+        case .settled, .failed, .expired, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: PartnerCashbackRule.
-public struct PartnerCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PartnerCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var reference: String
-    public var memo: String?
-    public var customerID: String
-    public var postedAt: Date?
-    public var isPrimary: Bool
-    public var limitAmount: Money
-    public var productCode: String
-    public var approvedBy: String?
-    public var effectiveAt: Date
-    public var isReconciled: Bool
-    public var availableBalance: Money
+    public var region: String
+    public var amount: Money
     public var parentID: String?
-    public var riskScore: Double
-    public var sequence: Int64
+    public var requiresReview: Bool
+    public var currency: CurrencyCode
+    public var exchangeRate: Double
     public var createdAt: Date
+    public var customerID: String
+    public var settlementDate: Date
+    public var approvedBy: String?
     public var status: PartnerCashbackRuleStatus
 
-    public init(id: String, reference: String, memo: String?, customerID: String, postedAt: Date?, isPrimary: Bool, limitAmount: Money, productCode: String, approvedBy: String?, effectiveAt: Date, isReconciled: Bool, availableBalance: Money, parentID: String?, riskScore: Double, sequence: Int64, createdAt: Date, status: PartnerCashbackRuleStatus) {
+    public init(id: String, region: String, amount: Money, parentID: String?, requiresReview: Bool, currency: CurrencyCode, exchangeRate: Double, createdAt: Date, customerID: String, settlementDate: Date, approvedBy: String?, status: PartnerCashbackRuleStatus) {
         self.id = id
-        self.reference = reference
-        self.memo = memo
-        self.customerID = customerID
-        self.postedAt = postedAt
-        self.isPrimary = isPrimary
-        self.limitAmount = limitAmount
-        self.productCode = productCode
-        self.approvedBy = approvedBy
-        self.effectiveAt = effectiveAt
-        self.isReconciled = isReconciled
-        self.availableBalance = availableBalance
+        self.region = region
+        self.amount = amount
         self.parentID = parentID
-        self.riskScore = riskScore
-        self.sequence = sequence
+        self.requiresReview = requiresReview
+        self.currency = currency
+        self.exchangeRate = exchangeRate
         self.createdAt = createdAt
+        self.customerID = customerID
+        self.settlementDate = settlementDate
+        self.approvedBy = approvedBy
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case reference = "reference"
-        case memo = "memo"
-        case customerID = "customer_i_d"
-        case postedAt = "posted_at"
-        case isPrimary = "is_primary"
-        case limitAmount = "limit_amount"
-        case productCode = "product_code"
-        case approvedBy = "approved_by"
-        case effectiveAt = "effective_at"
-        case isReconciled = "is_reconciled"
-        case availableBalance = "available_balance"
+        case region = "region"
+        case amount = "amount"
         case parentID = "parent_i_d"
-        case riskScore = "risk_score"
-        case sequence = "sequence"
+        case requiresReview = "requires_review"
+        case currency = "currency"
+        case exchangeRate = "exchange_rate"
         case createdAt = "created_at"
+        case customerID = "customer_i_d"
+        case settlementDate = "settlement_date"
+        case approvedBy = "approved_by"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "memo", "customer_i_d", "posted_at", "is_primary", "limit_amount", "product_code", "approved_by", "effective_at", "is_reconciled", "available_balance", "parent_i_d", "risk_score", "sequence", "created_at", "status"]
+    public static let csvHeader: [String] = ["id", "region", "amount", "parent_i_d", "requires_review", "currency", "exchange_rate", "created_at", "customer_i_d", "settlement_date", "approved_by", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            reference,
-            (memo ?? ""),
-            customerID,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(limitAmount),
-            productCode,
-            (approvedBy ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(availableBalance),
+            region,
+            MoneyFormatter.format(amount),
             (parentID ?? ""),
-            String(riskScore),
-            String(sequence),
+            (requiresReview ? "Y" : "N"),
+            currency.rawValue,
+            String(exchangeRate),
             String(Int(createdAt.timeIntervalSince1970)),
+            customerID,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PartnerCashbackRule \(id) [\(status.rawValue)] \(reference) · \(customerID) · \(MoneyFormatter.format(limitAmount)) · \(productCode)"
+        "PartnerCashbackRule \(id) [\(status.rawValue)] \(region) · \(MoneyFormatter.format(amount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "PAR") -> PartnerCashbackRule {
         PartnerCashbackRule(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            customerID: "\(prefix)-2-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            isPrimary: seed % 3 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-6-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            isReconciled: seed % 2 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            riskScore: Double(seed % 112) / 100.0,
-            sequence: Int64(seed &* 24),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 74)),
+            region: "\(prefix)-0-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            requiresReview: seed % 2 == 0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            exchangeRate: Double(seed % 105) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            customerID: "\(prefix)-7-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
             status: PartnerCashbackRuleStatus.allCases[seed % PartnerCashbackRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PartnerCashbackRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PartnerCashbackRule {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PartnerCashbackRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> PartnerCashbackRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PartnerCashbackRule {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PartnerCashbackRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PartnerCashbackRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> PartnerCashbackRule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PartnerCashbackRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PartnerCashbackRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PartnerCashbackRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PartnerCashbackRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: PartnerCashbackRuleStatus) -> PartnerCashbackRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case amount
+        case exchangeRate
+        case createdAt
+        case customerID
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [PartnerCashbackRule], by key: SortKey, ascending: Bool = true) -> [PartnerCashbackRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PartnerCashbackRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

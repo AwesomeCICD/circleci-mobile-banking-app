@@ -5,138 +5,331 @@ import BankingCore
 import AccountLedger
 
 public enum OvernightDisclosureBlockStatus: String, Codable, CaseIterable, Sendable {
+    case draft
+    case queued
+    case rejected
     case submitted
-    case expired
-    case inReview
-    case failed
-    case archived
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .failed, .archived: return true
+        case .rejected, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: OvernightDisclosureBlock.
-public struct OvernightDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var settlementDate: Date
-    public var createdAt: Date
-    public var counterpartyIBAN: String
-    public var customerID: String
+    public var isPrimary: Bool
+    public var amount: Money
+    public var closedAt: Date?
+    public var accountNumber: String
+    public var externalID: String
     public var effectiveAt: Date
+    public var isReconciled: Bool
+    public var counterpartyIBAN: String
+    public var createdAt: Date
+    public var currency: CurrencyCode
     public var channel: String
-    public var merchantCategoryCode: Int64
-    public var requiresReview: Bool
-    public var postedAt: Date?
     public var availableBalance: Money
     public var tags: [String]
-    public var productCode: String
-    public var isReconciled: Bool
-    public var parentID: String?
     public var status: OvernightDisclosureBlockStatus
 
-    public init(id: String, settlementDate: Date, createdAt: Date, counterpartyIBAN: String, customerID: String, effectiveAt: Date, channel: String, merchantCategoryCode: Int64, requiresReview: Bool, postedAt: Date?, availableBalance: Money, tags: [String], productCode: String, isReconciled: Bool, parentID: String?, status: OvernightDisclosureBlockStatus) {
+    public init(id: String, isPrimary: Bool, amount: Money, closedAt: Date?, accountNumber: String, externalID: String, effectiveAt: Date, isReconciled: Bool, counterpartyIBAN: String, createdAt: Date, currency: CurrencyCode, channel: String, availableBalance: Money, tags: [String], status: OvernightDisclosureBlockStatus) {
         self.id = id
-        self.settlementDate = settlementDate
-        self.createdAt = createdAt
-        self.counterpartyIBAN = counterpartyIBAN
-        self.customerID = customerID
+        self.isPrimary = isPrimary
+        self.amount = amount
+        self.closedAt = closedAt
+        self.accountNumber = accountNumber
+        self.externalID = externalID
         self.effectiveAt = effectiveAt
+        self.isReconciled = isReconciled
+        self.counterpartyIBAN = counterpartyIBAN
+        self.createdAt = createdAt
+        self.currency = currency
         self.channel = channel
-        self.merchantCategoryCode = merchantCategoryCode
-        self.requiresReview = requiresReview
-        self.postedAt = postedAt
         self.availableBalance = availableBalance
         self.tags = tags
-        self.productCode = productCode
-        self.isReconciled = isReconciled
-        self.parentID = parentID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case settlementDate = "settlement_date"
-        case createdAt = "created_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case customerID = "customer_i_d"
+        case isPrimary = "is_primary"
+        case amount = "amount"
+        case closedAt = "closed_at"
+        case accountNumber = "account_number"
+        case externalID = "external_i_d"
         case effectiveAt = "effective_at"
+        case isReconciled = "is_reconciled"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case createdAt = "created_at"
+        case currency = "currency"
         case channel = "channel"
-        case merchantCategoryCode = "merchant_category_code"
-        case requiresReview = "requires_review"
-        case postedAt = "posted_at"
         case availableBalance = "available_balance"
         case tags = "tags"
-        case productCode = "product_code"
-        case isReconciled = "is_reconciled"
-        case parentID = "parent_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "created_at", "counterparty_i_b_a_n", "customer_i_d", "effective_at", "channel", "merchant_category_code", "requires_review", "posted_at", "available_balance", "tags", "product_code", "is_reconciled", "parent_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "amount", "closed_at", "account_number", "external_i_d", "effective_at", "is_reconciled", "counterparty_i_b_a_n", "created_at", "currency", "channel", "available_balance", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(Int(createdAt.timeIntervalSince1970)),
-            counterpartyIBAN,
-            customerID,
+            (isPrimary ? "Y" : "N"),
+            MoneyFormatter.format(amount),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            accountNumber,
+            externalID,
             String(Int(effectiveAt.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
+            counterpartyIBAN,
+            String(Int(createdAt.timeIntervalSince1970)),
+            currency.rawValue,
             channel,
-            String(merchantCategoryCode),
-            (requiresReview ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             MoneyFormatter.format(availableBalance),
             tags.joined(separator: "|"),
-            productCode,
-            (isReconciled ? "Y" : "N"),
-            (parentID ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightDisclosureBlock \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(customerID)"
+        "OvernightDisclosureBlock \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(accountNumber) · \(externalID) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightDisclosureBlock {
         OvernightDisclosureBlock(
             id: "\(prefix)-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            customerID: "\(prefix)-3-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            channel: "\(prefix)-5-\(seed)",
-            merchantCategoryCode: Int64(seed &* 17),
-            requiresReview: seed % 3 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            tags: ["10", "\(seed)"],
-            productCode: "\(prefix)-11-\(seed)",
+            isPrimary: seed % 2 == 0,
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            accountNumber: "\(prefix)-3-\(seed)",
+            externalID: "\(prefix)-4-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
             isReconciled: seed % 2 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-13-\(seed)",
+            counterpartyIBAN: "\(prefix)-7-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            channel: "\(prefix)-10-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            tags: ["12", "\(seed)"],
             status: OvernightDisclosureBlockStatus.allCases[seed % OvernightDisclosureBlockStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightDisclosureBlock) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightDisclosureBlock {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.externalID = Redaction.mask(externalID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightDisclosureBlockStatus) -> OvernightDisclosureBlock {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case accountNumber
+        case externalID
+        case effectiveAt
+        case counterpartyIBAN
+        case createdAt
+        case channel
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [OvernightDisclosureBlock], by key: SortKey, ascending: Bool = true) -> [OvernightDisclosureBlock] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightDisclosureBlock]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

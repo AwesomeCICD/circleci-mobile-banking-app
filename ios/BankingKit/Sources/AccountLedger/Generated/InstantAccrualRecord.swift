@@ -4,126 +4,320 @@ import Foundation
 import BankingCore
 
 public enum InstantAccrualRecordStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case queued
-    case submitted
+    case approved
+    case active
     case pending
-    case inReview
+    case expired
+    case onHold
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .archived: return true
+        case .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: InstantAccrualRecord.
-public struct InstantAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var settlementDate: Date
     public var currency: CurrencyCode
-    public var createdAt: Date
-    public var notes: [String]
-    public var requiresReview: Bool
-    public var memo: String?
+    public var merchantCategoryCode: Int64
+    public var availableBalance: Money
+    public var region: String
+    public var feeAmount: Money
+    public var riskScore: Double
+    public var tags: [String]
+    public var interestRate: Double
+    public var exchangeRate: Double
     public var effectiveAt: Date
-    public var productCode: String
-    public var branchCode: String
-    public var accountNumber: String
-    public var externalID: String
-    public var retryCount: Int64
+    public var settlementDate: Date
     public var status: InstantAccrualRecordStatus
 
-    public init(id: String, settlementDate: Date, currency: CurrencyCode, createdAt: Date, notes: [String], requiresReview: Bool, memo: String?, effectiveAt: Date, productCode: String, branchCode: String, accountNumber: String, externalID: String, retryCount: Int64, status: InstantAccrualRecordStatus) {
+    public init(id: String, currency: CurrencyCode, merchantCategoryCode: Int64, availableBalance: Money, region: String, feeAmount: Money, riskScore: Double, tags: [String], interestRate: Double, exchangeRate: Double, effectiveAt: Date, settlementDate: Date, status: InstantAccrualRecordStatus) {
         self.id = id
-        self.settlementDate = settlementDate
         self.currency = currency
-        self.createdAt = createdAt
-        self.notes = notes
-        self.requiresReview = requiresReview
-        self.memo = memo
+        self.merchantCategoryCode = merchantCategoryCode
+        self.availableBalance = availableBalance
+        self.region = region
+        self.feeAmount = feeAmount
+        self.riskScore = riskScore
+        self.tags = tags
+        self.interestRate = interestRate
+        self.exchangeRate = exchangeRate
         self.effectiveAt = effectiveAt
-        self.productCode = productCode
-        self.branchCode = branchCode
-        self.accountNumber = accountNumber
-        self.externalID = externalID
-        self.retryCount = retryCount
+        self.settlementDate = settlementDate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case settlementDate = "settlement_date"
         case currency = "currency"
-        case createdAt = "created_at"
-        case notes = "notes"
-        case requiresReview = "requires_review"
-        case memo = "memo"
+        case merchantCategoryCode = "merchant_category_code"
+        case availableBalance = "available_balance"
+        case region = "region"
+        case feeAmount = "fee_amount"
+        case riskScore = "risk_score"
+        case tags = "tags"
+        case interestRate = "interest_rate"
+        case exchangeRate = "exchange_rate"
         case effectiveAt = "effective_at"
-        case productCode = "product_code"
-        case branchCode = "branch_code"
-        case accountNumber = "account_number"
-        case externalID = "external_i_d"
-        case retryCount = "retry_count"
+        case settlementDate = "settlement_date"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "currency", "created_at", "notes", "requires_review", "memo", "effective_at", "product_code", "branch_code", "account_number", "external_i_d", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "merchant_category_code", "available_balance", "region", "fee_amount", "risk_score", "tags", "interest_rate", "exchange_rate", "effective_at", "settlement_date", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(settlementDate.timeIntervalSince1970)),
             currency.rawValue,
-            String(Int(createdAt.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
-            (requiresReview ? "Y" : "N"),
-            (memo ?? ""),
+            String(merchantCategoryCode),
+            MoneyFormatter.format(availableBalance),
+            region,
+            MoneyFormatter.format(feeAmount),
+            String(riskScore),
+            tags.joined(separator: "|"),
+            String(interestRate),
+            String(exchangeRate),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            productCode,
-            branchCode,
-            accountNumber,
-            externalID,
-            String(retryCount),
+            String(Int(settlementDate.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantAccrualRecord \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(productCode)"
+        "InstantAccrualRecord \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(MoneyFormatter.format(availableBalance)) · \(region) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantAccrualRecord {
         InstantAccrualRecord(
             id: "\(prefix)-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            notes: ["3", "\(seed)"],
-            requiresReview: seed % 3 == 0,
-            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            productCode: "\(prefix)-7-\(seed)",
-            branchCode: "\(prefix)-8-\(seed)",
-            accountNumber: "\(prefix)-9-\(seed)",
-            externalID: "\(prefix)-10-\(seed)",
-            retryCount: Int64(seed &* 22),
+            merchantCategoryCode: Int64(seed &* 12),
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            region: "\(prefix)-3-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 105) / 100.0,
+            tags: ["6", "\(seed)"],
+            interestRate: Double(seed % 107) / 100.0,
+            exchangeRate: Double(seed % 108) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
             status: InstantAccrualRecordStatus.allCases[seed % InstantAccrualRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantAccrualRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantAccrualRecord {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantAccrualRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InstantAccrualRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> InstantAccrualRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> InstantAccrualRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> InstantAccrualRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> InstantAccrualRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> InstantAccrualRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InstantAccrualRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InstantAccrualRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InstantAccrualRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InstantAccrualRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantAccrualRecordStatus) -> InstantAccrualRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case availableBalance
+        case region
+        case feeAmount
+        case riskScore
+        case interestRate
+        case exchangeRate
+        case effectiveAt
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [InstantAccrualRecord], by key: SortKey, ascending: Bool = true) -> [InstantAccrualRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [InstantAccrualRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

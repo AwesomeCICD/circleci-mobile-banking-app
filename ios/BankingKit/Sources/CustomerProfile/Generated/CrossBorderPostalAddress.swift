@@ -4,122 +4,272 @@ import Foundation
 import BankingCore
 
 public enum CrossBorderPostalAddressStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
     case failed
+    case expired
+    case settled
     case draft
     case rejected
-    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .rejected: return true
+        case .failed, .expired, .settled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: CrossBorderPostalAddress.
-public struct CrossBorderPostalAddress: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderPostalAddress: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var parentID: String?
     public var isPrimary: Bool
+    public var retryCount: Int64
+    public var notes: [String]
+    public var postedAt: Date?
     public var memo: String?
-    public var isReconciled: Bool
-    public var riskScore: Double
-    public var tags: [String]
-    public var amount: Money
-    public var requiresReview: Bool
-    public var approvedBy: String?
-    public var externalID: String
-    public var feeAmount: Money
+    public var accountNumber: String
+    public var merchantCategoryCode: Int64
+    public var sequence: Int64
+    public var limitAmount: Money
     public var status: CrossBorderPostalAddressStatus
 
-    public init(id: String, parentID: String?, isPrimary: Bool, memo: String?, isReconciled: Bool, riskScore: Double, tags: [String], amount: Money, requiresReview: Bool, approvedBy: String?, externalID: String, feeAmount: Money, status: CrossBorderPostalAddressStatus) {
+    public init(id: String, isPrimary: Bool, retryCount: Int64, notes: [String], postedAt: Date?, memo: String?, accountNumber: String, merchantCategoryCode: Int64, sequence: Int64, limitAmount: Money, status: CrossBorderPostalAddressStatus) {
         self.id = id
-        self.parentID = parentID
         self.isPrimary = isPrimary
+        self.retryCount = retryCount
+        self.notes = notes
+        self.postedAt = postedAt
         self.memo = memo
-        self.isReconciled = isReconciled
-        self.riskScore = riskScore
-        self.tags = tags
-        self.amount = amount
-        self.requiresReview = requiresReview
-        self.approvedBy = approvedBy
-        self.externalID = externalID
-        self.feeAmount = feeAmount
+        self.accountNumber = accountNumber
+        self.merchantCategoryCode = merchantCategoryCode
+        self.sequence = sequence
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case parentID = "parent_i_d"
         case isPrimary = "is_primary"
+        case retryCount = "retry_count"
+        case notes = "notes"
+        case postedAt = "posted_at"
         case memo = "memo"
-        case isReconciled = "is_reconciled"
-        case riskScore = "risk_score"
-        case tags = "tags"
-        case amount = "amount"
-        case requiresReview = "requires_review"
-        case approvedBy = "approved_by"
-        case externalID = "external_i_d"
-        case feeAmount = "fee_amount"
+        case accountNumber = "account_number"
+        case merchantCategoryCode = "merchant_category_code"
+        case sequence = "sequence"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "is_primary", "memo", "is_reconciled", "risk_score", "tags", "amount", "requires_review", "approved_by", "external_i_d", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "retry_count", "notes", "posted_at", "memo", "account_number", "merchant_category_code", "sequence", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (parentID ?? ""),
             (isPrimary ? "Y" : "N"),
+            String(retryCount),
+            notes.joined(separator: "|"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             (memo ?? ""),
-            (isReconciled ? "Y" : "N"),
-            String(riskScore),
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(amount),
-            (requiresReview ? "Y" : "N"),
-            (approvedBy ?? ""),
-            externalID,
-            MoneyFormatter.format(feeAmount),
+            accountNumber,
+            String(merchantCategoryCode),
+            String(sequence),
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderPostalAddress \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(externalID) · \(MoneyFormatter.format(feeAmount))"
+        "CrossBorderPostalAddress \(id) [\(status.rawValue)] \(String(retryCount)) · \(accountNumber) · \(String(merchantCategoryCode)) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderPostalAddress {
         CrossBorderPostalAddress(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            isPrimary: seed % 3 == 0,
-            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            isReconciled: seed % 2 == 0,
-            riskScore: Double(seed % 104) / 100.0,
-            tags: ["5", "\(seed)"],
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            requiresReview: seed % 3 == 0,
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            isPrimary: seed % 2 == 0,
+            retryCount: Int64(seed &* 12),
+            notes: ["2", "\(seed)"],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            accountNumber: "\(prefix)-5-\(seed)",
+            merchantCategoryCode: Int64(seed &* 17),
+            sequence: Int64(seed &* 18),
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
             status: CrossBorderPostalAddressStatus.allCases[seed % CrossBorderPostalAddressStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderPostalAddress) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderPostalAddress {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CrossBorderPostalAddress {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CrossBorderPostalAddress {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderPostalAddress {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CrossBorderPostalAddress {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CrossBorderPostalAddress {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CrossBorderPostalAddress {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> CrossBorderPostalAddress {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CrossBorderPostalAddress {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CrossBorderPostalAddress {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderPostalAddressStatus) -> CrossBorderPostalAddress {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case accountNumber
+        case merchantCategoryCode
+        case sequence
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [CrossBorderPostalAddress], by key: SortKey, ascending: Bool = true) -> [CrossBorderPostalAddress] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderPostalAddress]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

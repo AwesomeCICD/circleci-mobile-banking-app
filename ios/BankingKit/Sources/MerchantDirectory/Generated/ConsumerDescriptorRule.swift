@@ -5,123 +5,319 @@ import BankingCore
 import Cards
 
 public enum ConsumerDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
+    case cancelled
+    case queued
+    case draft
+    case submitted
     case approved
-    case settled
-    case onHold
-    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed: return true
+        case .cancelled: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: ConsumerDescriptorRule.
-public struct ConsumerDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var parentID: String?
     public var customerID: String
+    public var sequence: Int64
+    public var region: String
     public var tags: [String]
-    public var approvedBy: String?
-    public var merchantCategoryCode: Int64
-    public var productCode: String
-    public var reference: String
-    public var notes: [String]
+    public var exchangeRate: Double
+    public var isReconciled: Bool
+    public var closedAt: Date?
     public var limitAmount: Money
-    public var settlementDate: Date
+    public var requiresReview: Bool
+    public var externalID: String
+    public var createdAt: Date
+    public var approvedBy: String?
     public var status: ConsumerDescriptorRuleStatus
 
-    public init(id: String, externalID: String, parentID: String?, customerID: String, tags: [String], approvedBy: String?, merchantCategoryCode: Int64, productCode: String, reference: String, notes: [String], limitAmount: Money, settlementDate: Date, status: ConsumerDescriptorRuleStatus) {
+    public init(id: String, customerID: String, sequence: Int64, region: String, tags: [String], exchangeRate: Double, isReconciled: Bool, closedAt: Date?, limitAmount: Money, requiresReview: Bool, externalID: String, createdAt: Date, approvedBy: String?, status: ConsumerDescriptorRuleStatus) {
         self.id = id
-        self.externalID = externalID
-        self.parentID = parentID
         self.customerID = customerID
+        self.sequence = sequence
+        self.region = region
         self.tags = tags
-        self.approvedBy = approvedBy
-        self.merchantCategoryCode = merchantCategoryCode
-        self.productCode = productCode
-        self.reference = reference
-        self.notes = notes
+        self.exchangeRate = exchangeRate
+        self.isReconciled = isReconciled
+        self.closedAt = closedAt
         self.limitAmount = limitAmount
-        self.settlementDate = settlementDate
+        self.requiresReview = requiresReview
+        self.externalID = externalID
+        self.createdAt = createdAt
+        self.approvedBy = approvedBy
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case parentID = "parent_i_d"
         case customerID = "customer_i_d"
+        case sequence = "sequence"
+        case region = "region"
         case tags = "tags"
-        case approvedBy = "approved_by"
-        case merchantCategoryCode = "merchant_category_code"
-        case productCode = "product_code"
-        case reference = "reference"
-        case notes = "notes"
+        case exchangeRate = "exchange_rate"
+        case isReconciled = "is_reconciled"
+        case closedAt = "closed_at"
         case limitAmount = "limit_amount"
-        case settlementDate = "settlement_date"
+        case requiresReview = "requires_review"
+        case externalID = "external_i_d"
+        case createdAt = "created_at"
+        case approvedBy = "approved_by"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "parent_i_d", "customer_i_d", "tags", "approved_by", "merchant_category_code", "product_code", "reference", "notes", "limit_amount", "settlement_date", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "sequence", "region", "tags", "exchange_rate", "is_reconciled", "closed_at", "limit_amount", "requires_review", "external_i_d", "created_at", "approved_by", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            (parentID ?? ""),
             customerID,
+            String(sequence),
+            region,
             tags.joined(separator: "|"),
-            (approvedBy ?? ""),
-            String(merchantCategoryCode),
-            productCode,
-            reference,
-            notes.joined(separator: "|"),
+            String(exchangeRate),
+            (isReconciled ? "Y" : "N"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             MoneyFormatter.format(limitAmount),
-            String(Int(settlementDate.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
+            externalID,
+            String(Int(createdAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerDescriptorRule \(id) [\(status.rawValue)] \(externalID) · \(customerID) · \(String(merchantCategoryCode)) · \(productCode)"
+        "ConsumerDescriptorRule \(id) [\(status.rawValue)] \(customerID) · \(String(sequence)) · \(region) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerDescriptorRule {
         ConsumerDescriptorRule(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            customerID: "\(prefix)-2-\(seed)",
+            customerID: "\(prefix)-0-\(seed)",
+            sequence: Int64(seed &* 12),
+            region: "\(prefix)-2-\(seed)",
             tags: ["3", "\(seed)"],
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            merchantCategoryCode: Int64(seed &* 16),
-            productCode: "\(prefix)-6-\(seed)",
-            reference: "\(prefix)-7-\(seed)",
-            notes: ["8", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            exchangeRate: Double(seed % 104) / 100.0,
+            isReconciled: seed % 4 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            requiresReview: seed % 4 == 0,
+            externalID: "\(prefix)-9-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
             status: ConsumerDescriptorRuleStatus.allCases[seed % ConsumerDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerDescriptorRule {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerDescriptorRuleStatus) -> ConsumerDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case sequence
+        case region
+        case exchangeRate
+        case limitAmount
+        case externalID
+        case createdAt
+    }
+
+    public static func sorted(_ records: [ConsumerDescriptorRule], by key: SortKey, ascending: Bool = true) -> [ConsumerDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

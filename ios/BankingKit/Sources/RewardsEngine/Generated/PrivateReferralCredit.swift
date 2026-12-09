@@ -5,143 +5,310 @@ import BankingCore
 import Payments
 
 public enum PrivateReferralCreditStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case pending
-    case inReview
+    case submitted
     case queued
-    case archived
-    case active
-    case reversed
-    case approved
+    case cancelled
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .archived, .reversed: return true
+        case .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: PrivateReferralCredit.
-public struct PrivateReferralCredit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateReferralCredit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var amount: Money
-    public var settlementDate: Date
-    public var parentID: String?
-    public var counterpartyIBAN: String
-    public var accountNumber: String
-    public var tags: [String]
-    public var memo: String?
-    public var approvedBy: String?
-    public var externalID: String
-    public var retryCount: Int64
-    public var isPrimary: Bool
     public var createdAt: Date
+    public var amount: Money
+    public var isPrimary: Bool
+    public var closedAt: Date?
     public var productCode: String
+    public var interestRate: Double
+    public var feeAmount: Money
+    public var exchangeRate: Double
+    public var region: String
+    public var channel: String
+    public var memo: String?
     public var status: PrivateReferralCreditStatus
 
-    public init(id: String, interestRate: Double, amount: Money, settlementDate: Date, parentID: String?, counterpartyIBAN: String, accountNumber: String, tags: [String], memo: String?, approvedBy: String?, externalID: String, retryCount: Int64, isPrimary: Bool, createdAt: Date, productCode: String, status: PrivateReferralCreditStatus) {
+    public init(id: String, createdAt: Date, amount: Money, isPrimary: Bool, closedAt: Date?, productCode: String, interestRate: Double, feeAmount: Money, exchangeRate: Double, region: String, channel: String, memo: String?, status: PrivateReferralCreditStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.amount = amount
-        self.settlementDate = settlementDate
-        self.parentID = parentID
-        self.counterpartyIBAN = counterpartyIBAN
-        self.accountNumber = accountNumber
-        self.tags = tags
-        self.memo = memo
-        self.approvedBy = approvedBy
-        self.externalID = externalID
-        self.retryCount = retryCount
-        self.isPrimary = isPrimary
         self.createdAt = createdAt
+        self.amount = amount
+        self.isPrimary = isPrimary
+        self.closedAt = closedAt
         self.productCode = productCode
+        self.interestRate = interestRate
+        self.feeAmount = feeAmount
+        self.exchangeRate = exchangeRate
+        self.region = region
+        self.channel = channel
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case amount = "amount"
-        case settlementDate = "settlement_date"
-        case parentID = "parent_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case accountNumber = "account_number"
-        case tags = "tags"
-        case memo = "memo"
-        case approvedBy = "approved_by"
-        case externalID = "external_i_d"
-        case retryCount = "retry_count"
-        case isPrimary = "is_primary"
         case createdAt = "created_at"
+        case amount = "amount"
+        case isPrimary = "is_primary"
+        case closedAt = "closed_at"
         case productCode = "product_code"
+        case interestRate = "interest_rate"
+        case feeAmount = "fee_amount"
+        case exchangeRate = "exchange_rate"
+        case region = "region"
+        case channel = "channel"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "amount", "settlement_date", "parent_i_d", "counterparty_i_b_a_n", "account_number", "tags", "memo", "approved_by", "external_i_d", "retry_count", "is_primary", "created_at", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "amount", "is_primary", "closed_at", "product_code", "interest_rate", "fee_amount", "exchange_rate", "region", "channel", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            MoneyFormatter.format(amount),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (parentID ?? ""),
-            counterpartyIBAN,
-            accountNumber,
-            tags.joined(separator: "|"),
-            (memo ?? ""),
-            (approvedBy ?? ""),
-            externalID,
-            String(retryCount),
-            (isPrimary ? "Y" : "N"),
             String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(amount),
+            (isPrimary ? "Y" : "N"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             productCode,
+            String(interestRate),
+            MoneyFormatter.format(feeAmount),
+            String(exchangeRate),
+            region,
+            channel,
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateReferralCredit \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(counterpartyIBAN) · \(accountNumber)"
+        "PrivateReferralCredit \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(productCode) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateReferralCredit {
         PrivateReferralCredit(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
             amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            accountNumber: "\(prefix)-5-\(seed)",
-            tags: ["6", "\(seed)"],
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            externalID: "\(prefix)-9-\(seed)",
-            retryCount: Int64(seed &* 21),
             isPrimary: seed % 4 == 0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            productCode: "\(prefix)-13-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            productCode: "\(prefix)-4-\(seed)",
+            interestRate: Double(seed % 105) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 107) / 100.0,
+            region: "\(prefix)-8-\(seed)",
+            channel: "\(prefix)-9-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
             status: PrivateReferralCreditStatus.allCases[seed % PrivateReferralCreditStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateReferralCredit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateReferralCredit {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PrivateReferralCredit {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> PrivateReferralCredit {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivateReferralCredit {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PrivateReferralCredit {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PrivateReferralCredit {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PrivateReferralCredit {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PrivateReferralCredit {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> PrivateReferralCredit {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PrivateReferralCredit {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> PrivateReferralCredit {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PrivateReferralCredit {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateReferralCreditStatus) -> PrivateReferralCredit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case amount
+        case productCode
+        case interestRate
+        case feeAmount
+        case exchangeRate
+        case region
+        case channel
+    }
+
+    public static func sorted(_ records: [PrivateReferralCredit], by key: SortKey, ascending: Bool = true) -> [PrivateReferralCredit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateReferralCredit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

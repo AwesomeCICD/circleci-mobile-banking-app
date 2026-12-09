@@ -6,146 +6,286 @@ import IBAN
 import AccountLedger
 
 public enum DomesticTaxWithholdingStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case failed
-    case active
+    case cancelled
     case onHold
+    case pending
+    case rejected
     case archived
-    case reversed
+    case submitted
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .archived, .reversed: return true
+        case .cancelled, .rejected, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: DomesticTaxWithholding.
-public struct DomesticTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var createdAt: Date
-    public var amount: Money
-    public var feeAmount: Money
-    public var retryCount: Int64
-    public var closedAt: Date?
-    public var currency: CurrencyCode
-    public var effectiveAt: Date
-    public var branchCode: String
-    public var riskScore: Double
-    public var channel: String
-    public var parentID: String?
-    public var sequence: Int64
     public var isReconciled: Bool
-    public var notes: [String]
-    public var region: String
+    public var approvedBy: String?
+    public var limitAmount: Money
+    public var parentID: String?
+    public var memo: String?
+    public var channel: String
+    public var accountNumber: String
+    public var createdAt: Date
+    public var retryCount: Int64
+    public var externalID: String
     public var status: DomesticTaxWithholdingStatus
 
-    public init(id: String, createdAt: Date, amount: Money, feeAmount: Money, retryCount: Int64, closedAt: Date?, currency: CurrencyCode, effectiveAt: Date, branchCode: String, riskScore: Double, channel: String, parentID: String?, sequence: Int64, isReconciled: Bool, notes: [String], region: String, status: DomesticTaxWithholdingStatus) {
+    public init(id: String, isReconciled: Bool, approvedBy: String?, limitAmount: Money, parentID: String?, memo: String?, channel: String, accountNumber: String, createdAt: Date, retryCount: Int64, externalID: String, status: DomesticTaxWithholdingStatus) {
         self.id = id
-        self.createdAt = createdAt
-        self.amount = amount
-        self.feeAmount = feeAmount
-        self.retryCount = retryCount
-        self.closedAt = closedAt
-        self.currency = currency
-        self.effectiveAt = effectiveAt
-        self.branchCode = branchCode
-        self.riskScore = riskScore
-        self.channel = channel
-        self.parentID = parentID
-        self.sequence = sequence
         self.isReconciled = isReconciled
-        self.notes = notes
-        self.region = region
+        self.approvedBy = approvedBy
+        self.limitAmount = limitAmount
+        self.parentID = parentID
+        self.memo = memo
+        self.channel = channel
+        self.accountNumber = accountNumber
+        self.createdAt = createdAt
+        self.retryCount = retryCount
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case createdAt = "created_at"
-        case amount = "amount"
-        case feeAmount = "fee_amount"
-        case retryCount = "retry_count"
-        case closedAt = "closed_at"
-        case currency = "currency"
-        case effectiveAt = "effective_at"
-        case branchCode = "branch_code"
-        case riskScore = "risk_score"
-        case channel = "channel"
-        case parentID = "parent_i_d"
-        case sequence = "sequence"
         case isReconciled = "is_reconciled"
-        case notes = "notes"
-        case region = "region"
+        case approvedBy = "approved_by"
+        case limitAmount = "limit_amount"
+        case parentID = "parent_i_d"
+        case memo = "memo"
+        case channel = "channel"
+        case accountNumber = "account_number"
+        case createdAt = "created_at"
+        case retryCount = "retry_count"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "created_at", "amount", "fee_amount", "retry_count", "closed_at", "currency", "effective_at", "branch_code", "risk_score", "channel", "parent_i_d", "sequence", "is_reconciled", "notes", "region", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "approved_by", "limit_amount", "parent_i_d", "memo", "channel", "account_number", "created_at", "retry_count", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(createdAt.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
-            MoneyFormatter.format(feeAmount),
-            String(retryCount),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            currency.rawValue,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            branchCode,
-            String(riskScore),
-            channel,
-            (parentID ?? ""),
-            String(sequence),
             (isReconciled ? "Y" : "N"),
-            notes.joined(separator: "|"),
-            region,
+            (approvedBy ?? ""),
+            MoneyFormatter.format(limitAmount),
+            (parentID ?? ""),
+            (memo ?? ""),
+            channel,
+            accountNumber,
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(retryCount),
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticTaxWithholding \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(feeAmount)) · \(String(retryCount))"
+        "DomesticTaxWithholding \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(channel) · \(accountNumber) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticTaxWithholding {
         DomesticTaxWithholding(
             id: "\(prefix)-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 14),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            branchCode: "\(prefix)-7-\(seed)",
-            riskScore: Double(seed % 108) / 100.0,
-            channel: "\(prefix)-9-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            sequence: Int64(seed &* 22),
             isReconciled: seed % 2 == 0,
-            notes: ["13", "\(seed)"],
-            region: "\(prefix)-14-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            channel: "\(prefix)-5-\(seed)",
+            accountNumber: "\(prefix)-6-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            retryCount: Int64(seed &* 19),
+            externalID: "\(prefix)-9-\(seed)",
             status: DomesticTaxWithholdingStatus.allCases[seed % DomesticTaxWithholdingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticTaxWithholding) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticTaxWithholding {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        copy.channel = Redaction.mask(channel)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DomesticTaxWithholding {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DomesticTaxWithholding {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DomesticTaxWithholding {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DomesticTaxWithholding {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DomesticTaxWithholding {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DomesticTaxWithholding {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DomesticTaxWithholding {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DomesticTaxWithholding {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DomesticTaxWithholding {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DomesticTaxWithholding {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticTaxWithholdingStatus) -> DomesticTaxWithholding {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case channel
+        case accountNumber
+        case createdAt
+        case retryCount
+        case externalID
+    }
+
+    public static func sorted(_ records: [DomesticTaxWithholding], by key: SortKey, ascending: Bool = true) -> [DomesticTaxWithholding] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticTaxWithholding]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

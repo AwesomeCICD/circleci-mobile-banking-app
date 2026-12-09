@@ -5,62 +5,74 @@ import BankingCore
 import Fees
 
 public enum BatchEligibilityRuleStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case onHold
-    case active
     case failed
-    case submitted
     case rejected
-    case draft
     case settled
+    case pending
+    case expired
+    case draft
+    case archived
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .rejected, .settled: return true
+        case .failed, .rejected, .settled, .expired, .archived: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: BatchEligibilityRule.
-public struct BatchEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var currency: CurrencyCode
     public var counterpartyIBAN: String
-    public var amount: Money
-    public var closedAt: Date?
-    public var notes: [String]
-    public var accountNumber: String
-    public var externalID: String
+    public var productCode: String
     public var isReconciled: Bool
-    public var memo: String?
+    public var sequence: Int64
+    public var createdAt: Date
+    public var settlementDate: Date
+    public var postedAt: Date?
+    public var externalID: String
+    public var effectiveAt: Date
+    public var merchantCategoryCode: Int64
+    public var amount: Money
+    public var reference: String
+    public var accountNumber: String
     public var status: BatchEligibilityRuleStatus
 
-    public init(id: String, currency: CurrencyCode, counterpartyIBAN: String, amount: Money, closedAt: Date?, notes: [String], accountNumber: String, externalID: String, isReconciled: Bool, memo: String?, status: BatchEligibilityRuleStatus) {
+    public init(id: String, counterpartyIBAN: String, productCode: String, isReconciled: Bool, sequence: Int64, createdAt: Date, settlementDate: Date, postedAt: Date?, externalID: String, effectiveAt: Date, merchantCategoryCode: Int64, amount: Money, reference: String, accountNumber: String, status: BatchEligibilityRuleStatus) {
         self.id = id
-        self.currency = currency
         self.counterpartyIBAN = counterpartyIBAN
-        self.amount = amount
-        self.closedAt = closedAt
-        self.notes = notes
-        self.accountNumber = accountNumber
-        self.externalID = externalID
+        self.productCode = productCode
         self.isReconciled = isReconciled
-        self.memo = memo
+        self.sequence = sequence
+        self.createdAt = createdAt
+        self.settlementDate = settlementDate
+        self.postedAt = postedAt
+        self.externalID = externalID
+        self.effectiveAt = effectiveAt
+        self.merchantCategoryCode = merchantCategoryCode
+        self.amount = amount
+        self.reference = reference
+        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case currency = "currency"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case amount = "amount"
-        case closedAt = "closed_at"
-        case notes = "notes"
-        case accountNumber = "account_number"
-        case externalID = "external_i_d"
+        case productCode = "product_code"
         case isReconciled = "is_reconciled"
-        case memo = "memo"
+        case sequence = "sequence"
+        case createdAt = "created_at"
+        case settlementDate = "settlement_date"
+        case postedAt = "posted_at"
+        case externalID = "external_i_d"
+        case effectiveAt = "effective_at"
+        case merchantCategoryCode = "merchant_category_code"
+        case amount = "amount"
+        case reference = "reference"
+        case accountNumber = "account_number"
         case status = "status"
     }
 
@@ -68,51 +80,273 @@ public struct BatchEligibilityRule: Codable, Hashable, Sendable, Identifiable, V
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "currency", "counterparty_i_b_a_n", "amount", "closed_at", "notes", "account_number", "external_i_d", "is_reconciled", "memo", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "product_code", "is_reconciled", "sequence", "created_at", "settlement_date", "posted_at", "external_i_d", "effective_at", "merchant_category_code", "amount", "reference", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            currency.rawValue,
             counterpartyIBAN,
-            MoneyFormatter.format(amount),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            notes.joined(separator: "|"),
-            accountNumber,
-            externalID,
+            productCode,
             (isReconciled ? "Y" : "N"),
-            (memo ?? ""),
+            String(sequence),
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            externalID,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(merchantCategoryCode),
+            MoneyFormatter.format(amount),
+            reference,
+            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchEligibilityRule \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(amount)) · \(accountNumber) · \(externalID)"
+        "BatchEligibilityRule \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(productCode) · \(String(sequence)) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchEligibilityRule {
         BatchEligibilityRule(
             id: "\(prefix)-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            notes: ["4", "\(seed)"],
-            accountNumber: "\(prefix)-5-\(seed)",
-            externalID: "\(prefix)-6-\(seed)",
-            isReconciled: seed % 3 == 0,
-            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            productCode: "\(prefix)-1-\(seed)",
+            isReconciled: seed % 4 == 0,
+            sequence: Int64(seed &* 14),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            externalID: "\(prefix)-7-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            merchantCategoryCode: Int64(seed &* 20),
+            amount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-11-\(seed)",
+            accountNumber: "\(prefix)-12-\(seed)",
             status: BatchEligibilityRuleStatus.allCases[seed % BatchEligibilityRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchEligibilityRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchEligibilityRule {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.productCode = Redaction.mask(productCode)
+        copy.externalID = Redaction.mask(externalID)
+        copy.reference = Redaction.mask(reference)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BatchEligibilityRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> BatchEligibilityRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> BatchEligibilityRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BatchEligibilityRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BatchEligibilityRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchEligibilityRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BatchEligibilityRule {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BatchEligibilityRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchEligibilityRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchEligibilityRule {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BatchEligibilityRule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> BatchEligibilityRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BatchEligibilityRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchEligibilityRuleStatus) -> BatchEligibilityRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case productCode
+        case sequence
+        case createdAt
+        case settlementDate
+        case externalID
+        case effectiveAt
+        case merchantCategoryCode
+        case amount
+        case reference
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [BatchEligibilityRule], by key: SortKey, ascending: Bool = true) -> [BatchEligibilityRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchEligibilityRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

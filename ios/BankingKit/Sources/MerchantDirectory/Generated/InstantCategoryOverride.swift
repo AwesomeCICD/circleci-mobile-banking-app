@@ -5,147 +5,316 @@ import BankingCore
 import Cards
 
 public enum InstantCategoryOverrideStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case active
-    case archived
     case rejected
+    case onHold
+    case pending
+    case expired
     case queued
-    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived, .rejected: return true
+        case .rejected, .expired: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: InstantCategoryOverride.
-public struct InstantCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantCategoryOverride: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var feeAmount: Money
-    public var memo: String?
-    public var counterpartyIBAN: String
-    public var customerID: String
-    public var requiresReview: Bool
-    public var notes: [String]
-    public var limitAmount: Money
+    public var externalID: String
+    public var effectiveAt: Date
     public var reference: String
-    public var sequence: Int64
-    public var settlementDate: Date
+    public var memo: String?
     public var tags: [String]
-    public var region: String
-    public var availableBalance: Money
-    public var retryCount: Int64
+    public var merchantCategoryCode: Int64
+    public var approvedBy: String?
+    public var closedAt: Date?
+    public var amount: Money
+    public var isReconciled: Bool
+    public var limitAmount: Money
+    public var isPrimary: Bool
     public var status: InstantCategoryOverrideStatus
 
-    public init(id: String, isPrimary: Bool, feeAmount: Money, memo: String?, counterpartyIBAN: String, customerID: String, requiresReview: Bool, notes: [String], limitAmount: Money, reference: String, sequence: Int64, settlementDate: Date, tags: [String], region: String, availableBalance: Money, retryCount: Int64, status: InstantCategoryOverrideStatus) {
+    public init(id: String, externalID: String, effectiveAt: Date, reference: String, memo: String?, tags: [String], merchantCategoryCode: Int64, approvedBy: String?, closedAt: Date?, amount: Money, isReconciled: Bool, limitAmount: Money, isPrimary: Bool, status: InstantCategoryOverrideStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.feeAmount = feeAmount
-        self.memo = memo
-        self.counterpartyIBAN = counterpartyIBAN
-        self.customerID = customerID
-        self.requiresReview = requiresReview
-        self.notes = notes
-        self.limitAmount = limitAmount
+        self.externalID = externalID
+        self.effectiveAt = effectiveAt
         self.reference = reference
-        self.sequence = sequence
-        self.settlementDate = settlementDate
+        self.memo = memo
         self.tags = tags
-        self.region = region
-        self.availableBalance = availableBalance
-        self.retryCount = retryCount
+        self.merchantCategoryCode = merchantCategoryCode
+        self.approvedBy = approvedBy
+        self.closedAt = closedAt
+        self.amount = amount
+        self.isReconciled = isReconciled
+        self.limitAmount = limitAmount
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case feeAmount = "fee_amount"
-        case memo = "memo"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case customerID = "customer_i_d"
-        case requiresReview = "requires_review"
-        case notes = "notes"
-        case limitAmount = "limit_amount"
+        case externalID = "external_i_d"
+        case effectiveAt = "effective_at"
         case reference = "reference"
-        case sequence = "sequence"
-        case settlementDate = "settlement_date"
+        case memo = "memo"
         case tags = "tags"
-        case region = "region"
-        case availableBalance = "available_balance"
-        case retryCount = "retry_count"
+        case merchantCategoryCode = "merchant_category_code"
+        case approvedBy = "approved_by"
+        case closedAt = "closed_at"
+        case amount = "amount"
+        case isReconciled = "is_reconciled"
+        case limitAmount = "limit_amount"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "fee_amount", "memo", "counterparty_i_b_a_n", "customer_i_d", "requires_review", "notes", "limit_amount", "reference", "sequence", "settlement_date", "tags", "region", "available_balance", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "effective_at", "reference", "memo", "tags", "merchant_category_code", "approved_by", "closed_at", "amount", "is_reconciled", "limit_amount", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(feeAmount),
-            (memo ?? ""),
-            counterpartyIBAN,
-            customerID,
-            (requiresReview ? "Y" : "N"),
-            notes.joined(separator: "|"),
-            MoneyFormatter.format(limitAmount),
+            externalID,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             reference,
-            String(sequence),
-            String(Int(settlementDate.timeIntervalSince1970)),
+            (memo ?? ""),
             tags.joined(separator: "|"),
-            region,
-            MoneyFormatter.format(availableBalance),
-            String(retryCount),
+            String(merchantCategoryCode),
+            (approvedBy ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(amount),
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(limitAmount),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantCategoryOverride \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(counterpartyIBAN) · \(customerID) · \(MoneyFormatter.format(limitAmount))"
+        "InstantCategoryOverride \(id) [\(status.rawValue)] \(externalID) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(reference) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantCategoryOverride {
         InstantCategoryOverride(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            customerID: "\(prefix)-4-\(seed)",
-            requiresReview: seed % 4 == 0,
-            notes: ["6", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-8-\(seed)",
-            sequence: Int64(seed &* 20),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            tags: ["11", "\(seed)"],
-            region: "\(prefix)-12-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 25),
+            externalID: "\(prefix)-0-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            reference: "\(prefix)-2-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            tags: ["4", "\(seed)"],
+            merchantCategoryCode: Int64(seed &* 16),
+            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            isReconciled: seed % 2 == 0,
+            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            isPrimary: seed % 4 == 0,
             status: InstantCategoryOverrideStatus.allCases[seed % InstantCategoryOverrideStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantCategoryOverride) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantCategoryOverride {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.reference = Redaction.mask(reference)
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InstantCategoryOverride {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InstantCategoryOverride {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InstantCategoryOverride {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InstantCategoryOverride {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> InstantCategoryOverride {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InstantCategoryOverride {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> InstantCategoryOverride {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> InstantCategoryOverride {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InstantCategoryOverride {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InstantCategoryOverride {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> InstantCategoryOverride {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InstantCategoryOverride {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantCategoryOverrideStatus) -> InstantCategoryOverride {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case effectiveAt
+        case reference
+        case merchantCategoryCode
+        case amount
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [InstantCategoryOverride], by key: SortKey, ascending: Bool = true) -> [InstantCategoryOverride] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantCategoryOverride]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

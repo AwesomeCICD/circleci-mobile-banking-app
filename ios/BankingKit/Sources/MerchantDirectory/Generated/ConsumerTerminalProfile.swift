@@ -5,132 +5,316 @@ import BankingCore
 import Cards
 
 public enum ConsumerTerminalProfileStatus: String, Codable, CaseIterable, Sendable {
-    case failed
+    case active
+    case onHold
     case submitted
-    case approved
-    case draft
+    case settled
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .failed: return true
+        case .settled: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: ConsumerTerminalProfile.
-public struct ConsumerTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var sequence: Int64
-    public var postedAt: Date?
+    public var notes: [String]
     public var memo: String?
-    public var isPrimary: Bool
-    public var channel: String
-    public var externalID: String
+    public var createdAt: Date
+    public var retryCount: Int64
+    public var parentID: String?
+    public var exchangeRate: Double
     public var accountNumber: String
-    public var amount: Money
-    public var counterpartyIBAN: String
-    public var currency: CurrencyCode
-    public var requiresReview: Bool
+    public var sequence: Int64
+    public var isReconciled: Bool
     public var settlementDate: Date
-    public var tags: [String]
+    public var approvedBy: String?
+    public var closedAt: Date?
     public var status: ConsumerTerminalProfileStatus
 
-    public init(id: String, sequence: Int64, postedAt: Date?, memo: String?, isPrimary: Bool, channel: String, externalID: String, accountNumber: String, amount: Money, counterpartyIBAN: String, currency: CurrencyCode, requiresReview: Bool, settlementDate: Date, tags: [String], status: ConsumerTerminalProfileStatus) {
+    public init(id: String, notes: [String], memo: String?, createdAt: Date, retryCount: Int64, parentID: String?, exchangeRate: Double, accountNumber: String, sequence: Int64, isReconciled: Bool, settlementDate: Date, approvedBy: String?, closedAt: Date?, status: ConsumerTerminalProfileStatus) {
         self.id = id
-        self.sequence = sequence
-        self.postedAt = postedAt
+        self.notes = notes
         self.memo = memo
-        self.isPrimary = isPrimary
-        self.channel = channel
-        self.externalID = externalID
+        self.createdAt = createdAt
+        self.retryCount = retryCount
+        self.parentID = parentID
+        self.exchangeRate = exchangeRate
         self.accountNumber = accountNumber
-        self.amount = amount
-        self.counterpartyIBAN = counterpartyIBAN
-        self.currency = currency
-        self.requiresReview = requiresReview
+        self.sequence = sequence
+        self.isReconciled = isReconciled
         self.settlementDate = settlementDate
-        self.tags = tags
+        self.approvedBy = approvedBy
+        self.closedAt = closedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case sequence = "sequence"
-        case postedAt = "posted_at"
+        case notes = "notes"
         case memo = "memo"
-        case isPrimary = "is_primary"
-        case channel = "channel"
-        case externalID = "external_i_d"
+        case createdAt = "created_at"
+        case retryCount = "retry_count"
+        case parentID = "parent_i_d"
+        case exchangeRate = "exchange_rate"
         case accountNumber = "account_number"
-        case amount = "amount"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case currency = "currency"
-        case requiresReview = "requires_review"
+        case sequence = "sequence"
+        case isReconciled = "is_reconciled"
         case settlementDate = "settlement_date"
-        case tags = "tags"
+        case approvedBy = "approved_by"
+        case closedAt = "closed_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "sequence", "posted_at", "memo", "is_primary", "channel", "external_i_d", "account_number", "amount", "counterparty_i_b_a_n", "currency", "requires_review", "settlement_date", "tags", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "memo", "created_at", "retry_count", "parent_i_d", "exchange_rate", "account_number", "sequence", "is_reconciled", "settlement_date", "approved_by", "closed_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(sequence),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            notes.joined(separator: "|"),
             (memo ?? ""),
-            (isPrimary ? "Y" : "N"),
-            channel,
-            externalID,
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(retryCount),
+            (parentID ?? ""),
+            String(exchangeRate),
             accountNumber,
-            MoneyFormatter.format(amount),
-            counterpartyIBAN,
-            currency.rawValue,
-            (requiresReview ? "Y" : "N"),
+            String(sequence),
+            (isReconciled ? "Y" : "N"),
             String(Int(settlementDate.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
+            (approvedBy ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerTerminalProfile \(id) [\(status.rawValue)] \(String(sequence)) · \(channel) · \(externalID) · \(accountNumber)"
+        "ConsumerTerminalProfile \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(String(retryCount)) · \(accountNumber) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerTerminalProfile {
         ConsumerTerminalProfile(
             id: "\(prefix)-\(seed)",
-            sequence: Int64(seed &* 11),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            isPrimary: seed % 2 == 0,
-            channel: "\(prefix)-4-\(seed)",
-            externalID: "\(prefix)-5-\(seed)",
+            notes: ["0", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            retryCount: Int64(seed &* 14),
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            exchangeRate: Double(seed % 105) / 100.0,
             accountNumber: "\(prefix)-6-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-8-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            requiresReview: seed % 3 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            tags: ["12", "\(seed)"],
+            sequence: Int64(seed &* 18),
+            isReconciled: seed % 4 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            approvedBy: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
             status: ConsumerTerminalProfileStatus.allCases[seed % ConsumerTerminalProfileStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerTerminalProfile) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerTerminalProfile {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerTerminalProfileStatus) -> ConsumerTerminalProfile {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case retryCount
+        case exchangeRate
+        case accountNumber
+        case sequence
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [ConsumerTerminalProfile], by key: SortKey, ascending: Bool = true) -> [ConsumerTerminalProfile] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerTerminalProfile]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

@@ -5,112 +5,354 @@ import BankingCore
 import AccountLedger
 
 public enum CorporateDisclosureBlockStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case queued
     case expired
-    case archived
+    case failed
+    case draft
+    case queued
+    case pending
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived: return true
+        case .expired, .failed: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: CorporateDisclosureBlock.
-public struct CorporateDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var notes: [String]
+    public var accountNumber: String
+    public var tags: [String]
+    public var productCode: String
     public var exchangeRate: Double
-    public var parentID: String?
-    public var memo: String?
-    public var sequence: Int64
-    public var externalID: String
-    public var customerID: String
-    public var merchantCategoryCode: Int64
+    public var effectiveAt: Date
+    public var postedAt: Date?
     public var limitAmount: Money
-    public var interestRate: Double
+    public var closedAt: Date?
+    public var branchCode: String
+    public var requiresReview: Bool
+    public var currency: CurrencyCode
+    public var amount: Money
+    public var counterpartyIBAN: String
     public var status: CorporateDisclosureBlockStatus
 
-    public init(id: String, exchangeRate: Double, parentID: String?, memo: String?, sequence: Int64, externalID: String, customerID: String, merchantCategoryCode: Int64, limitAmount: Money, interestRate: Double, status: CorporateDisclosureBlockStatus) {
+    public init(id: String, notes: [String], accountNumber: String, tags: [String], productCode: String, exchangeRate: Double, effectiveAt: Date, postedAt: Date?, limitAmount: Money, closedAt: Date?, branchCode: String, requiresReview: Bool, currency: CurrencyCode, amount: Money, counterpartyIBAN: String, status: CorporateDisclosureBlockStatus) {
         self.id = id
+        self.notes = notes
+        self.accountNumber = accountNumber
+        self.tags = tags
+        self.productCode = productCode
         self.exchangeRate = exchangeRate
-        self.parentID = parentID
-        self.memo = memo
-        self.sequence = sequence
-        self.externalID = externalID
-        self.customerID = customerID
-        self.merchantCategoryCode = merchantCategoryCode
+        self.effectiveAt = effectiveAt
+        self.postedAt = postedAt
         self.limitAmount = limitAmount
-        self.interestRate = interestRate
+        self.closedAt = closedAt
+        self.branchCode = branchCode
+        self.requiresReview = requiresReview
+        self.currency = currency
+        self.amount = amount
+        self.counterpartyIBAN = counterpartyIBAN
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case notes = "notes"
+        case accountNumber = "account_number"
+        case tags = "tags"
+        case productCode = "product_code"
         case exchangeRate = "exchange_rate"
-        case parentID = "parent_i_d"
-        case memo = "memo"
-        case sequence = "sequence"
-        case externalID = "external_i_d"
-        case customerID = "customer_i_d"
-        case merchantCategoryCode = "merchant_category_code"
+        case effectiveAt = "effective_at"
+        case postedAt = "posted_at"
         case limitAmount = "limit_amount"
-        case interestRate = "interest_rate"
+        case closedAt = "closed_at"
+        case branchCode = "branch_code"
+        case requiresReview = "requires_review"
+        case currency = "currency"
+        case amount = "amount"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "parent_i_d", "memo", "sequence", "external_i_d", "customer_i_d", "merchant_category_code", "limit_amount", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "account_number", "tags", "product_code", "exchange_rate", "effective_at", "posted_at", "limit_amount", "closed_at", "branch_code", "requires_review", "currency", "amount", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            notes.joined(separator: "|"),
+            accountNumber,
+            tags.joined(separator: "|"),
+            productCode,
             String(exchangeRate),
-            (parentID ?? ""),
-            (memo ?? ""),
-            String(sequence),
-            externalID,
-            customerID,
-            String(merchantCategoryCode),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             MoneyFormatter.format(limitAmount),
-            String(interestRate),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            branchCode,
+            (requiresReview ? "Y" : "N"),
+            currency.rawValue,
+            MoneyFormatter.format(amount),
+            counterpartyIBAN,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateDisclosureBlock \(id) [\(status.rawValue)] \(String(sequence)) · \(externalID) · \(customerID) · \(String(merchantCategoryCode))"
+        "CorporateDisclosureBlock \(id) [\(status.rawValue)] \(accountNumber) · \(productCode) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateDisclosureBlock {
         CorporateDisclosureBlock(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            sequence: Int64(seed &* 14),
-            externalID: "\(prefix)-4-\(seed)",
-            customerID: "\(prefix)-5-\(seed)",
-            merchantCategoryCode: Int64(seed &* 17),
+            notes: ["0", "\(seed)"],
+            accountNumber: "\(prefix)-1-\(seed)",
+            tags: ["2", "\(seed)"],
+            productCode: "\(prefix)-3-\(seed)",
+            exchangeRate: Double(seed % 104) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
             limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 108) / 100.0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            branchCode: "\(prefix)-9-\(seed)",
+            requiresReview: seed % 3 == 0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            amount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-13-\(seed)",
             status: CorporateDisclosureBlockStatus.allCases[seed % CorporateDisclosureBlockStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateDisclosureBlock) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateDisclosureBlock {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateDisclosureBlockStatus) -> CorporateDisclosureBlock {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case productCode
+        case exchangeRate
+        case effectiveAt
+        case limitAmount
+        case branchCode
+        case amount
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [CorporateDisclosureBlock], by key: SortKey, ascending: Bool = true) -> [CorporateDisclosureBlock] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateDisclosureBlock]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

@@ -6,142 +6,304 @@ import IBAN
 import AccountLedger
 
 public enum PartnerAuditTrailEntryStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case inReview
-    case expired
-    case pending
-    case archived
-    case settled
+    case reversed
     case submitted
-    case rejected
+    case expired
+    case approved
+    case onHold
+    case inReview
+    case queued
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived, .settled, .rejected: return true
+        case .reversed, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: PartnerAuditTrailEntry.
-public struct PartnerAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PartnerAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var productCode: String
-    public var postedAt: Date?
-    public var interestRate: Double
-    public var sequence: Int64
-    public var customerID: String
-    public var feeAmount: Money
-    public var createdAt: Date
-    public var requiresReview: Bool
+    public var region: String
     public var branchCode: String
-    public var isReconciled: Bool
-    public var closedAt: Date?
-    public var isPrimary: Bool
+    public var merchantCategoryCode: Int64
+    public var memo: String?
+    public var amount: Money
+    public var externalID: String
     public var accountNumber: String
-    public var exchangeRate: Double
+    public var createdAt: Date
+    public var sequence: Int64
+    public var interestRate: Double
     public var status: PartnerAuditTrailEntryStatus
 
-    public init(id: String, productCode: String, postedAt: Date?, interestRate: Double, sequence: Int64, customerID: String, feeAmount: Money, createdAt: Date, requiresReview: Bool, branchCode: String, isReconciled: Bool, closedAt: Date?, isPrimary: Bool, accountNumber: String, exchangeRate: Double, status: PartnerAuditTrailEntryStatus) {
+    public init(id: String, region: String, branchCode: String, merchantCategoryCode: Int64, memo: String?, amount: Money, externalID: String, accountNumber: String, createdAt: Date, sequence: Int64, interestRate: Double, status: PartnerAuditTrailEntryStatus) {
         self.id = id
-        self.productCode = productCode
-        self.postedAt = postedAt
-        self.interestRate = interestRate
-        self.sequence = sequence
-        self.customerID = customerID
-        self.feeAmount = feeAmount
-        self.createdAt = createdAt
-        self.requiresReview = requiresReview
+        self.region = region
         self.branchCode = branchCode
-        self.isReconciled = isReconciled
-        self.closedAt = closedAt
-        self.isPrimary = isPrimary
+        self.merchantCategoryCode = merchantCategoryCode
+        self.memo = memo
+        self.amount = amount
+        self.externalID = externalID
         self.accountNumber = accountNumber
-        self.exchangeRate = exchangeRate
+        self.createdAt = createdAt
+        self.sequence = sequence
+        self.interestRate = interestRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case productCode = "product_code"
-        case postedAt = "posted_at"
-        case interestRate = "interest_rate"
-        case sequence = "sequence"
-        case customerID = "customer_i_d"
-        case feeAmount = "fee_amount"
-        case createdAt = "created_at"
-        case requiresReview = "requires_review"
+        case region = "region"
         case branchCode = "branch_code"
-        case isReconciled = "is_reconciled"
-        case closedAt = "closed_at"
-        case isPrimary = "is_primary"
+        case merchantCategoryCode = "merchant_category_code"
+        case memo = "memo"
+        case amount = "amount"
+        case externalID = "external_i_d"
         case accountNumber = "account_number"
-        case exchangeRate = "exchange_rate"
+        case createdAt = "created_at"
+        case sequence = "sequence"
+        case interestRate = "interest_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "product_code", "posted_at", "interest_rate", "sequence", "customer_i_d", "fee_amount", "created_at", "requires_review", "branch_code", "is_reconciled", "closed_at", "is_primary", "account_number", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "region", "branch_code", "merchant_category_code", "memo", "amount", "external_i_d", "account_number", "created_at", "sequence", "interest_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            productCode,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(interestRate),
-            String(sequence),
-            customerID,
-            MoneyFormatter.format(feeAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            (requiresReview ? "Y" : "N"),
+            region,
             branchCode,
-            (isReconciled ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isPrimary ? "Y" : "N"),
+            String(merchantCategoryCode),
+            (memo ?? ""),
+            MoneyFormatter.format(amount),
+            externalID,
             accountNumber,
-            String(exchangeRate),
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(sequence),
+            String(interestRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PartnerAuditTrailEntry \(id) [\(status.rawValue)] \(productCode) · \(String(sequence)) · \(customerID) · \(MoneyFormatter.format(feeAmount))"
+        "PartnerAuditTrailEntry \(id) [\(status.rawValue)] \(region) · \(branchCode) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "PAR") -> PartnerAuditTrailEntry {
         PartnerAuditTrailEntry(
             id: "\(prefix)-\(seed)",
-            productCode: "\(prefix)-0-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            interestRate: Double(seed % 102) / 100.0,
-            sequence: Int64(seed &* 14),
-            customerID: "\(prefix)-4-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            requiresReview: seed % 3 == 0,
-            branchCode: "\(prefix)-8-\(seed)",
-            isReconciled: seed % 2 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
-            isPrimary: seed % 4 == 0,
-            accountNumber: "\(prefix)-12-\(seed)",
-            exchangeRate: Double(seed % 113) / 100.0,
+            region: "\(prefix)-0-\(seed)",
+            branchCode: "\(prefix)-1-\(seed)",
+            merchantCategoryCode: Int64(seed &* 13),
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-5-\(seed)",
+            accountNumber: "\(prefix)-6-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            sequence: Int64(seed &* 19),
+            interestRate: Double(seed % 109) / 100.0,
             status: PartnerAuditTrailEntryStatus.allCases[seed % PartnerAuditTrailEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PartnerAuditTrailEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: PartnerAuditTrailEntryStatus) -> PartnerAuditTrailEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case branchCode
+        case merchantCategoryCode
+        case amount
+        case externalID
+        case accountNumber
+        case createdAt
+        case sequence
+        case interestRate
+    }
+
+    public static func sorted(_ records: [PartnerAuditTrailEntry], by key: SortKey, ascending: Bool = true) -> [PartnerAuditTrailEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PartnerAuditTrailEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

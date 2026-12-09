@@ -5,147 +5,295 @@ import BankingCore
 import Cards
 
 public enum LegacyPayoutScheduleStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case active
-    case cancelled
-    case draft
-    case inReview
     case expired
+    case pending
+    case archived
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .cancelled, .expired: return true
+        case .expired, .archived: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: LegacyPayoutSchedule.
-public struct LegacyPayoutSchedule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyPayoutSchedule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var productCode: String
-    public var branchCode: String
+    public var effectiveAt: Date
+    public var isReconciled: Bool
+    public var amount: Money
     public var interestRate: Double
-    public var counterpartyIBAN: String
-    public var feeAmount: Money
-    public var externalID: String
-    public var availableBalance: Money
-    public var region: String
-    public var approvedBy: String?
-    public var reference: String
+    public var branchCode: String
     public var notes: [String]
+    public var memo: String?
+    public var retryCount: Int64
     public var currency: CurrencyCode
-    public var tags: [String]
-    public var createdAt: Date
     public var isPrimary: Bool
+    public var tags: [String]
     public var status: LegacyPayoutScheduleStatus
 
-    public init(id: String, productCode: String, branchCode: String, interestRate: Double, counterpartyIBAN: String, feeAmount: Money, externalID: String, availableBalance: Money, region: String, approvedBy: String?, reference: String, notes: [String], currency: CurrencyCode, tags: [String], createdAt: Date, isPrimary: Bool, status: LegacyPayoutScheduleStatus) {
+    public init(id: String, effectiveAt: Date, isReconciled: Bool, amount: Money, interestRate: Double, branchCode: String, notes: [String], memo: String?, retryCount: Int64, currency: CurrencyCode, isPrimary: Bool, tags: [String], status: LegacyPayoutScheduleStatus) {
         self.id = id
-        self.productCode = productCode
-        self.branchCode = branchCode
+        self.effectiveAt = effectiveAt
+        self.isReconciled = isReconciled
+        self.amount = amount
         self.interestRate = interestRate
-        self.counterpartyIBAN = counterpartyIBAN
-        self.feeAmount = feeAmount
-        self.externalID = externalID
-        self.availableBalance = availableBalance
-        self.region = region
-        self.approvedBy = approvedBy
-        self.reference = reference
+        self.branchCode = branchCode
         self.notes = notes
+        self.memo = memo
+        self.retryCount = retryCount
         self.currency = currency
-        self.tags = tags
-        self.createdAt = createdAt
         self.isPrimary = isPrimary
+        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case productCode = "product_code"
-        case branchCode = "branch_code"
+        case effectiveAt = "effective_at"
+        case isReconciled = "is_reconciled"
+        case amount = "amount"
         case interestRate = "interest_rate"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case feeAmount = "fee_amount"
-        case externalID = "external_i_d"
-        case availableBalance = "available_balance"
-        case region = "region"
-        case approvedBy = "approved_by"
-        case reference = "reference"
+        case branchCode = "branch_code"
         case notes = "notes"
+        case memo = "memo"
+        case retryCount = "retry_count"
         case currency = "currency"
-        case tags = "tags"
-        case createdAt = "created_at"
         case isPrimary = "is_primary"
+        case tags = "tags"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "product_code", "branch_code", "interest_rate", "counterparty_i_b_a_n", "fee_amount", "external_i_d", "available_balance", "region", "approved_by", "reference", "notes", "currency", "tags", "created_at", "is_primary", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "is_reconciled", "amount", "interest_rate", "branch_code", "notes", "memo", "retry_count", "currency", "is_primary", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            productCode,
-            branchCode,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(amount),
             String(interestRate),
-            counterpartyIBAN,
-            MoneyFormatter.format(feeAmount),
-            externalID,
-            MoneyFormatter.format(availableBalance),
-            region,
-            (approvedBy ?? ""),
-            reference,
+            branchCode,
             notes.joined(separator: "|"),
+            (memo ?? ""),
+            String(retryCount),
             currency.rawValue,
-            tags.joined(separator: "|"),
-            String(Int(createdAt.timeIntervalSince1970)),
             (isPrimary ? "Y" : "N"),
+            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacyPayoutSchedule \(id) [\(status.rawValue)] \(productCode) · \(branchCode) · \(counterpartyIBAN) · \(MoneyFormatter.format(feeAmount))"
+        "LegacyPayoutSchedule \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(branchCode) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacyPayoutSchedule {
         LegacyPayoutSchedule(
             id: "\(prefix)-\(seed)",
-            productCode: "\(prefix)-0-\(seed)",
-            branchCode: "\(prefix)-1-\(seed)",
-            interestRate: Double(seed % 102) / 100.0,
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-5-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            region: "\(prefix)-7-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            reference: "\(prefix)-9-\(seed)",
-            notes: ["10", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            isReconciled: seed % 3 == 0,
+            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            interestRate: Double(seed % 103) / 100.0,
+            branchCode: "\(prefix)-4-\(seed)",
+            notes: ["5", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            retryCount: Int64(seed &* 18),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            tags: ["12", "\(seed)"],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
-            isPrimary: seed % 4 == 0,
+            isPrimary: seed % 2 == 0,
+            tags: ["10", "\(seed)"],
             status: LegacyPayoutScheduleStatus.allCases[seed % LegacyPayoutScheduleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyPayoutSchedule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyPayoutSchedule {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyPayoutScheduleStatus) -> LegacyPayoutSchedule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case amount
+        case interestRate
+        case branchCode
+        case retryCount
+    }
+
+    public static func sorted(_ records: [LegacyPayoutSchedule], by key: SortKey, ascending: Bool = true) -> [LegacyPayoutSchedule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyPayoutSchedule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

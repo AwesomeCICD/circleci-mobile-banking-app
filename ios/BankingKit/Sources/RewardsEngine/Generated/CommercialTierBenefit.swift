@@ -5,131 +5,274 @@ import BankingCore
 import Payments
 
 public enum CommercialTierBenefitStatus: String, Codable, CaseIterable, Sendable {
-    case queued
+    case inReview
     case settled
-    case draft
-    case expired
-    case cancelled
     case rejected
-    case failed
+    case reversed
+    case pending
+    case onHold
+    case cancelled
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .expired, .cancelled, .rejected, .failed: return true
+        case .settled, .rejected, .reversed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: CommercialTierBenefit.
-public struct CommercialTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CommercialTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var externalID: String
-    public var currency: CurrencyCode
-    public var sequence: Int64
-    public var reference: String
-    public var availableBalance: Money
+    public var accountNumber: String
     public var counterpartyIBAN: String
-    public var postedAt: Date?
-    public var createdAt: Date
-    public var approvedBy: String?
-    public var interestRate: Double
+    public var externalID: String
+    public var productCode: String
+    public var reference: String
     public var amount: Money
+    public var region: String
+    public var effectiveAt: Date
+    public var isReconciled: Bool
     public var status: CommercialTierBenefitStatus
 
-    public init(id: String, region: String, externalID: String, currency: CurrencyCode, sequence: Int64, reference: String, availableBalance: Money, counterpartyIBAN: String, postedAt: Date?, createdAt: Date, approvedBy: String?, interestRate: Double, amount: Money, status: CommercialTierBenefitStatus) {
+    public init(id: String, accountNumber: String, counterpartyIBAN: String, externalID: String, productCode: String, reference: String, amount: Money, region: String, effectiveAt: Date, isReconciled: Bool, status: CommercialTierBenefitStatus) {
         self.id = id
-        self.region = region
-        self.externalID = externalID
-        self.currency = currency
-        self.sequence = sequence
-        self.reference = reference
-        self.availableBalance = availableBalance
+        self.accountNumber = accountNumber
         self.counterpartyIBAN = counterpartyIBAN
-        self.postedAt = postedAt
-        self.createdAt = createdAt
-        self.approvedBy = approvedBy
-        self.interestRate = interestRate
+        self.externalID = externalID
+        self.productCode = productCode
+        self.reference = reference
         self.amount = amount
+        self.region = region
+        self.effectiveAt = effectiveAt
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case externalID = "external_i_d"
-        case currency = "currency"
-        case sequence = "sequence"
-        case reference = "reference"
-        case availableBalance = "available_balance"
+        case accountNumber = "account_number"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case postedAt = "posted_at"
-        case createdAt = "created_at"
-        case approvedBy = "approved_by"
-        case interestRate = "interest_rate"
+        case externalID = "external_i_d"
+        case productCode = "product_code"
+        case reference = "reference"
         case amount = "amount"
+        case region = "region"
+        case effectiveAt = "effective_at"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "external_i_d", "currency", "sequence", "reference", "available_balance", "counterparty_i_b_a_n", "posted_at", "created_at", "approved_by", "interest_rate", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "counterparty_i_b_a_n", "external_i_d", "product_code", "reference", "amount", "region", "effective_at", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            externalID,
-            currency.rawValue,
-            String(sequence),
-            reference,
-            MoneyFormatter.format(availableBalance),
+            accountNumber,
             counterpartyIBAN,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(createdAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
-            String(interestRate),
+            externalID,
+            productCode,
+            reference,
             MoneyFormatter.format(amount),
+            region,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CommercialTierBenefit \(id) [\(status.rawValue)] \(region) · \(externalID) · \(String(sequence)) · \(reference)"
+        "CommercialTierBenefit \(id) [\(status.rawValue)] \(accountNumber) · \(counterpartyIBAN) · \(externalID) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "COM") -> CommercialTierBenefit {
         CommercialTierBenefit(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            externalID: "\(prefix)-1-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            sequence: Int64(seed &* 14),
+            accountNumber: "\(prefix)-0-\(seed)",
+            counterpartyIBAN: "\(prefix)-1-\(seed)",
+            externalID: "\(prefix)-2-\(seed)",
+            productCode: "\(prefix)-3-\(seed)",
             reference: "\(prefix)-4-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-6-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            interestRate: Double(seed % 110) / 100.0,
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            region: "\(prefix)-6-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            isReconciled: seed % 4 == 0,
             status: CommercialTierBenefitStatus.allCases[seed % CommercialTierBenefitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CommercialTierBenefit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CommercialTierBenefit {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.reference = Redaction.mask(reference)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> CommercialTierBenefit {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> CommercialTierBenefit {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CommercialTierBenefit {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CommercialTierBenefit {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CommercialTierBenefit {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CommercialTierBenefit {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CommercialTierBenefit {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CommercialTierBenefit {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CommercialTierBenefit {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: CommercialTierBenefitStatus) -> CommercialTierBenefit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case counterpartyIBAN
+        case externalID
+        case productCode
+        case reference
+        case amount
+        case region
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [CommercialTierBenefit], by key: SortKey, ascending: Bool = true) -> [CommercialTierBenefit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CommercialTierBenefit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

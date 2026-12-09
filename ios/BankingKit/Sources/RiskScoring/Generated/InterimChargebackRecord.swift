@@ -6,129 +6,283 @@ import Cards
 import Limits
 
 public enum InterimChargebackRecordStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case expired
-    case draft
-    case settled
-    case reversed
+    case submitted
+    case archived
+    case approved
+    case active
+    case onHold
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .settled, .reversed: return true
+        case .archived, .failed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: InterimChargebackRecord.
-public struct InterimChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InterimChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
-    public var isPrimary: Bool
-    public var tags: [String]
+    public var postedAt: Date?
+    public var merchantCategoryCode: Int64
     public var exchangeRate: Double
-    public var parentID: String?
-    public var closedAt: Date?
-    public var currency: CurrencyCode
+    public var settlementDate: Date
+    public var feeAmount: Money
+    public var isReconciled: Bool
     public var reference: String
-    public var notes: [String]
-    public var riskScore: Double
-    public var productCode: String
-    public var counterpartyIBAN: String
+    public var isPrimary: Bool
+    public var createdAt: Date
+    public var memo: String?
     public var status: InterimChargebackRecordStatus
 
-    public init(id: String, channel: String, isPrimary: Bool, tags: [String], exchangeRate: Double, parentID: String?, closedAt: Date?, currency: CurrencyCode, reference: String, notes: [String], riskScore: Double, productCode: String, counterpartyIBAN: String, status: InterimChargebackRecordStatus) {
+    public init(id: String, postedAt: Date?, merchantCategoryCode: Int64, exchangeRate: Double, settlementDate: Date, feeAmount: Money, isReconciled: Bool, reference: String, isPrimary: Bool, createdAt: Date, memo: String?, status: InterimChargebackRecordStatus) {
         self.id = id
-        self.channel = channel
-        self.isPrimary = isPrimary
-        self.tags = tags
+        self.postedAt = postedAt
+        self.merchantCategoryCode = merchantCategoryCode
         self.exchangeRate = exchangeRate
-        self.parentID = parentID
-        self.closedAt = closedAt
-        self.currency = currency
+        self.settlementDate = settlementDate
+        self.feeAmount = feeAmount
+        self.isReconciled = isReconciled
         self.reference = reference
-        self.notes = notes
-        self.riskScore = riskScore
-        self.productCode = productCode
-        self.counterpartyIBAN = counterpartyIBAN
+        self.isPrimary = isPrimary
+        self.createdAt = createdAt
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
-        case isPrimary = "is_primary"
-        case tags = "tags"
+        case postedAt = "posted_at"
+        case merchantCategoryCode = "merchant_category_code"
         case exchangeRate = "exchange_rate"
-        case parentID = "parent_i_d"
-        case closedAt = "closed_at"
-        case currency = "currency"
+        case settlementDate = "settlement_date"
+        case feeAmount = "fee_amount"
+        case isReconciled = "is_reconciled"
         case reference = "reference"
-        case notes = "notes"
-        case riskScore = "risk_score"
-        case productCode = "product_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isPrimary = "is_primary"
+        case createdAt = "created_at"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "is_primary", "tags", "exchange_rate", "parent_i_d", "closed_at", "currency", "reference", "notes", "risk_score", "product_code", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "posted_at", "merchant_category_code", "exchange_rate", "settlement_date", "fee_amount", "is_reconciled", "reference", "is_primary", "created_at", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
-            (isPrimary ? "Y" : "N"),
-            tags.joined(separator: "|"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(merchantCategoryCode),
             String(exchangeRate),
-            (parentID ?? ""),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            currency.rawValue,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            MoneyFormatter.format(feeAmount),
+            (isReconciled ? "Y" : "N"),
             reference,
-            notes.joined(separator: "|"),
-            String(riskScore),
-            productCode,
-            counterpartyIBAN,
+            (isPrimary ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InterimChargebackRecord \(id) [\(status.rawValue)] \(channel) · \(reference) · \(productCode) · \(counterpartyIBAN)"
+        "InterimChargebackRecord \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "INT") -> InterimChargebackRecord {
         InterimChargebackRecord(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            merchantCategoryCode: Int64(seed &* 12),
+            exchangeRate: Double(seed % 102) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            isReconciled: seed % 4 == 0,
+            reference: "\(prefix)-6-\(seed)",
             isPrimary: seed % 3 == 0,
-            tags: ["2", "\(seed)"],
-            exchangeRate: Double(seed % 103) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            reference: "\(prefix)-7-\(seed)",
-            notes: ["8", "\(seed)"],
-            riskScore: Double(seed % 109) / 100.0,
-            productCode: "\(prefix)-10-\(seed)",
-            counterpartyIBAN: "\(prefix)-11-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
             status: InterimChargebackRecordStatus.allCases[seed % InterimChargebackRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InterimChargebackRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InterimChargebackRecord {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> InterimChargebackRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> InterimChargebackRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InterimChargebackRecord {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InterimChargebackRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> InterimChargebackRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InterimChargebackRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InterimChargebackRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InterimChargebackRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InterimChargebackRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InterimChargebackRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: InterimChargebackRecordStatus) -> InterimChargebackRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case exchangeRate
+        case settlementDate
+        case feeAmount
+        case reference
+        case createdAt
+    }
+
+    public static func sorted(_ records: [InterimChargebackRecord], by key: SortKey, ascending: Bool = true) -> [InterimChargebackRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InterimChargebackRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

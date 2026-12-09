@@ -6,121 +6,308 @@ import Cards
 import Limits
 
 public enum CommercialFraudCaseStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case reversed
-    case onHold
+    case rejected
+    case draft
+    case archived
     case queued
-    case inReview
+    case active
+    case expired
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed: return true
+        case .rejected, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: CommercialFraudCase.
-public struct CommercialFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CommercialFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var riskScore: Double
-    public var channel: String
+    public var customerID: String
+    public var productCode: String
+    public var notes: [String]
+    public var region: String
     public var memo: String?
-    public var settlementDate: Date
-    public var tags: [String]
-    public var isPrimary: Bool
-    public var feeAmount: Money
-    public var requiresReview: Bool
     public var currency: CurrencyCode
-    public var accountNumber: String
-    public var availableBalance: Money
+    public var sequence: Int64
+    public var feeAmount: Money
+    public var reference: String
+    public var limitAmount: Money
+    public var isReconciled: Bool
     public var status: CommercialFraudCaseStatus
 
-    public init(id: String, riskScore: Double, channel: String, memo: String?, settlementDate: Date, tags: [String], isPrimary: Bool, feeAmount: Money, requiresReview: Bool, currency: CurrencyCode, accountNumber: String, availableBalance: Money, status: CommercialFraudCaseStatus) {
+    public init(id: String, customerID: String, productCode: String, notes: [String], region: String, memo: String?, currency: CurrencyCode, sequence: Int64, feeAmount: Money, reference: String, limitAmount: Money, isReconciled: Bool, status: CommercialFraudCaseStatus) {
         self.id = id
-        self.riskScore = riskScore
-        self.channel = channel
+        self.customerID = customerID
+        self.productCode = productCode
+        self.notes = notes
+        self.region = region
         self.memo = memo
-        self.settlementDate = settlementDate
-        self.tags = tags
-        self.isPrimary = isPrimary
-        self.feeAmount = feeAmount
-        self.requiresReview = requiresReview
         self.currency = currency
-        self.accountNumber = accountNumber
-        self.availableBalance = availableBalance
+        self.sequence = sequence
+        self.feeAmount = feeAmount
+        self.reference = reference
+        self.limitAmount = limitAmount
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case riskScore = "risk_score"
-        case channel = "channel"
+        case customerID = "customer_i_d"
+        case productCode = "product_code"
+        case notes = "notes"
+        case region = "region"
         case memo = "memo"
-        case settlementDate = "settlement_date"
-        case tags = "tags"
-        case isPrimary = "is_primary"
-        case feeAmount = "fee_amount"
-        case requiresReview = "requires_review"
         case currency = "currency"
-        case accountNumber = "account_number"
-        case availableBalance = "available_balance"
+        case sequence = "sequence"
+        case feeAmount = "fee_amount"
+        case reference = "reference"
+        case limitAmount = "limit_amount"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "risk_score", "channel", "memo", "settlement_date", "tags", "is_primary", "fee_amount", "requires_review", "currency", "account_number", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "product_code", "notes", "region", "memo", "currency", "sequence", "fee_amount", "reference", "limit_amount", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(riskScore),
-            channel,
+            customerID,
+            productCode,
+            notes.joined(separator: "|"),
+            region,
             (memo ?? ""),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
-            (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(feeAmount),
-            (requiresReview ? "Y" : "N"),
             currency.rawValue,
-            accountNumber,
-            MoneyFormatter.format(availableBalance),
+            String(sequence),
+            MoneyFormatter.format(feeAmount),
+            reference,
+            MoneyFormatter.format(limitAmount),
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CommercialFraudCase \(id) [\(status.rawValue)] \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(accountNumber)"
+        "CommercialFraudCase \(id) [\(status.rawValue)] \(customerID) · \(productCode) · \(region) · \(String(sequence))"
     }
 
     public static func sample(seed: Int, prefix: String = "COM") -> CommercialFraudCase {
         CommercialFraudCase(
             id: "\(prefix)-\(seed)",
-            riskScore: Double(seed % 100) / 100.0,
-            channel: "\(prefix)-1-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            tags: ["4", "\(seed)"],
-            isPrimary: seed % 4 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            requiresReview: seed % 3 == 0,
+            customerID: "\(prefix)-0-\(seed)",
+            productCode: "\(prefix)-1-\(seed)",
+            notes: ["2", "\(seed)"],
+            region: "\(prefix)-3-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            accountNumber: "\(prefix)-9-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 17),
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-8-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            isReconciled: seed % 3 == 0,
             status: CommercialFraudCaseStatus.allCases[seed % CommercialFraudCaseStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CommercialFraudCase) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CommercialFraudCase {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CommercialFraudCase {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CommercialFraudCase {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CommercialFraudCase {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> CommercialFraudCase {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CommercialFraudCase {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CommercialFraudCase {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CommercialFraudCase {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> CommercialFraudCase {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CommercialFraudCase {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> CommercialFraudCase {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CommercialFraudCase {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: CommercialFraudCaseStatus) -> CommercialFraudCase {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case productCode
+        case region
+        case sequence
+        case feeAmount
+        case reference
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [CommercialFraudCase], by key: SortKey, ascending: Bool = true) -> [CommercialFraudCase] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CommercialFraudCase]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

@@ -4,134 +4,281 @@ import Foundation
 import BankingCore
 
 public enum BatchSegmentAssignmentStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case archived
-    case inReview
-    case approved
     case cancelled
+    case failed
+    case onHold
+    case expired
+    case rejected
+    case settled
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled: return true
+        case .cancelled, .failed, .expired, .rejected, .settled, .archived: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: BatchSegmentAssignment.
-public struct BatchSegmentAssignment: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchSegmentAssignment: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var productCode: String
-    public var limitAmount: Money
-    public var retryCount: Int64
-    public var accountNumber: String
-    public var isReconciled: Bool
-    public var tags: [String]
+    public var closedAt: Date?
+    public var amount: Money
+    public var branchCode: String
     public var memo: String?
+    public var isPrimary: Bool
     public var createdAt: Date
-    public var region: String
-    public var channel: String
-    public var feeAmount: Money
-    public var merchantCategoryCode: Int64
+    public var parentID: String?
+    public var settlementDate: Date
+    public var effectiveAt: Date
+    public var limitAmount: Money
     public var status: BatchSegmentAssignmentStatus
 
-    public init(id: String, isPrimary: Bool, productCode: String, limitAmount: Money, retryCount: Int64, accountNumber: String, isReconciled: Bool, tags: [String], memo: String?, createdAt: Date, region: String, channel: String, feeAmount: Money, merchantCategoryCode: Int64, status: BatchSegmentAssignmentStatus) {
+    public init(id: String, closedAt: Date?, amount: Money, branchCode: String, memo: String?, isPrimary: Bool, createdAt: Date, parentID: String?, settlementDate: Date, effectiveAt: Date, limitAmount: Money, status: BatchSegmentAssignmentStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.productCode = productCode
-        self.limitAmount = limitAmount
-        self.retryCount = retryCount
-        self.accountNumber = accountNumber
-        self.isReconciled = isReconciled
-        self.tags = tags
+        self.closedAt = closedAt
+        self.amount = amount
+        self.branchCode = branchCode
         self.memo = memo
+        self.isPrimary = isPrimary
         self.createdAt = createdAt
-        self.region = region
-        self.channel = channel
-        self.feeAmount = feeAmount
-        self.merchantCategoryCode = merchantCategoryCode
+        self.parentID = parentID
+        self.settlementDate = settlementDate
+        self.effectiveAt = effectiveAt
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case productCode = "product_code"
-        case limitAmount = "limit_amount"
-        case retryCount = "retry_count"
-        case accountNumber = "account_number"
-        case isReconciled = "is_reconciled"
-        case tags = "tags"
+        case closedAt = "closed_at"
+        case amount = "amount"
+        case branchCode = "branch_code"
         case memo = "memo"
+        case isPrimary = "is_primary"
         case createdAt = "created_at"
-        case region = "region"
-        case channel = "channel"
-        case feeAmount = "fee_amount"
-        case merchantCategoryCode = "merchant_category_code"
+        case parentID = "parent_i_d"
+        case settlementDate = "settlement_date"
+        case effectiveAt = "effective_at"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "product_code", "limit_amount", "retry_count", "account_number", "is_reconciled", "tags", "memo", "created_at", "region", "channel", "fee_amount", "merchant_category_code", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "amount", "branch_code", "memo", "is_primary", "created_at", "parent_i_d", "settlement_date", "effective_at", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            productCode,
-            MoneyFormatter.format(limitAmount),
-            String(retryCount),
-            accountNumber,
-            (isReconciled ? "Y" : "N"),
-            tags.joined(separator: "|"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(amount),
+            branchCode,
             (memo ?? ""),
+            (isPrimary ? "Y" : "N"),
             String(Int(createdAt.timeIntervalSince1970)),
-            region,
-            channel,
-            MoneyFormatter.format(feeAmount),
-            String(merchantCategoryCode),
+            (parentID ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchSegmentAssignment \(id) [\(status.rawValue)] \(productCode) · \(MoneyFormatter.format(limitAmount)) · \(String(retryCount)) · \(accountNumber)"
+        "BatchSegmentAssignment \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(branchCode) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchSegmentAssignment {
         BatchSegmentAssignment(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            productCode: "\(prefix)-1-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 14),
-            accountNumber: "\(prefix)-4-\(seed)",
-            isReconciled: seed % 4 == 0,
-            tags: ["6", "\(seed)"],
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            region: "\(prefix)-9-\(seed)",
-            channel: "\(prefix)-10-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 23),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-2-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            isPrimary: seed % 3 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
             status: BatchSegmentAssignmentStatus.allCases[seed % BatchSegmentAssignmentStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchSegmentAssignment) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchSegmentAssignment {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> BatchSegmentAssignment {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BatchSegmentAssignment {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> BatchSegmentAssignment {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BatchSegmentAssignment {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BatchSegmentAssignment {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BatchSegmentAssignment {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BatchSegmentAssignment {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchSegmentAssignment {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchSegmentAssignment {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BatchSegmentAssignment {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchSegmentAssignmentStatus) -> BatchSegmentAssignment {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case branchCode
+        case createdAt
+        case settlementDate
+        case effectiveAt
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [BatchSegmentAssignment], by key: SortKey, ascending: Bool = true) -> [BatchSegmentAssignment] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchSegmentAssignment]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

@@ -6,109 +6,314 @@ import Cards
 
 public enum PrivateDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
     case cancelled
+    case onHold
     case expired
-    case pending
-    case reversed
+    case failed
+    case archived
+    case rejected
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .expired, .reversed: return true
+        case .cancelled, .expired, .failed, .archived, .rejected: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: PrivateDescriptorRule.
-public struct PrivateDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
     public var accountNumber: String
-    public var interestRate: Double
     public var currency: CurrencyCode
-    public var customerID: String
-    public var approvedBy: String?
-    public var retryCount: Int64
-    public var memo: String?
+    public var region: String
+    public var externalID: String
+    public var feeAmount: Money
+    public var createdAt: Date
+    public var counterpartyIBAN: String
     public var requiresReview: Bool
+    public var isPrimary: Bool
+    public var effectiveAt: Date
+    public var tags: [String]
+    public var reference: String
     public var status: PrivateDescriptorRuleStatus
 
-    public init(id: String, limitAmount: Money, accountNumber: String, interestRate: Double, currency: CurrencyCode, customerID: String, approvedBy: String?, retryCount: Int64, memo: String?, requiresReview: Bool, status: PrivateDescriptorRuleStatus) {
+    public init(id: String, accountNumber: String, currency: CurrencyCode, region: String, externalID: String, feeAmount: Money, createdAt: Date, counterpartyIBAN: String, requiresReview: Bool, isPrimary: Bool, effectiveAt: Date, tags: [String], reference: String, status: PrivateDescriptorRuleStatus) {
         self.id = id
-        self.limitAmount = limitAmount
         self.accountNumber = accountNumber
-        self.interestRate = interestRate
         self.currency = currency
-        self.customerID = customerID
-        self.approvedBy = approvedBy
-        self.retryCount = retryCount
-        self.memo = memo
+        self.region = region
+        self.externalID = externalID
+        self.feeAmount = feeAmount
+        self.createdAt = createdAt
+        self.counterpartyIBAN = counterpartyIBAN
         self.requiresReview = requiresReview
+        self.isPrimary = isPrimary
+        self.effectiveAt = effectiveAt
+        self.tags = tags
+        self.reference = reference
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
         case accountNumber = "account_number"
-        case interestRate = "interest_rate"
         case currency = "currency"
-        case customerID = "customer_i_d"
-        case approvedBy = "approved_by"
-        case retryCount = "retry_count"
-        case memo = "memo"
+        case region = "region"
+        case externalID = "external_i_d"
+        case feeAmount = "fee_amount"
+        case createdAt = "created_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case requiresReview = "requires_review"
+        case isPrimary = "is_primary"
+        case effectiveAt = "effective_at"
+        case tags = "tags"
+        case reference = "reference"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "account_number", "interest_rate", "currency", "customer_i_d", "approved_by", "retry_count", "memo", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "currency", "region", "external_i_d", "fee_amount", "created_at", "counterparty_i_b_a_n", "requires_review", "is_primary", "effective_at", "tags", "reference", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
             accountNumber,
-            String(interestRate),
             currency.rawValue,
-            customerID,
-            (approvedBy ?? ""),
-            String(retryCount),
-            (memo ?? ""),
+            region,
+            externalID,
+            MoneyFormatter.format(feeAmount),
+            String(Int(createdAt.timeIntervalSince1970)),
+            counterpartyIBAN,
             (requiresReview ? "Y" : "N"),
+            (isPrimary ? "Y" : "N"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            tags.joined(separator: "|"),
+            reference,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateDescriptorRule \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(accountNumber) · \(customerID) · \(String(retryCount))"
+        "PrivateDescriptorRule \(id) [\(status.rawValue)] \(accountNumber) · \(region) · \(externalID) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateDescriptorRule {
         PrivateDescriptorRule(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            accountNumber: "\(prefix)-1-\(seed)",
-            interestRate: Double(seed % 102) / 100.0,
+            accountNumber: "\(prefix)-0-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            customerID: "\(prefix)-4-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            retryCount: Int64(seed &* 17),
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            requiresReview: seed % 4 == 0,
+            region: "\(prefix)-2-\(seed)",
+            externalID: "\(prefix)-3-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            counterpartyIBAN: "\(prefix)-6-\(seed)",
+            requiresReview: seed % 3 == 0,
+            isPrimary: seed % 4 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            tags: ["10", "\(seed)"],
+            reference: "\(prefix)-11-\(seed)",
             status: PrivateDescriptorRuleStatus.allCases[seed % PrivateDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateDescriptorRule {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.region = Redaction.mask(region)
+        copy.externalID = Redaction.mask(externalID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PrivateDescriptorRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> PrivateDescriptorRule {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PrivateDescriptorRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PrivateDescriptorRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PrivateDescriptorRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PrivateDescriptorRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PrivateDescriptorRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PrivateDescriptorRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivateDescriptorRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PrivateDescriptorRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> PrivateDescriptorRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> PrivateDescriptorRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateDescriptorRuleStatus) -> PrivateDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case region
+        case externalID
+        case feeAmount
+        case createdAt
+        case counterpartyIBAN
+        case effectiveAt
+        case reference
+    }
+
+    public static func sorted(_ records: [PrivateDescriptorRule], by key: SortKey, ascending: Bool = true) -> [PrivateDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

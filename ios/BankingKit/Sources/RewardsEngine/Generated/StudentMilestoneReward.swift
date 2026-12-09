@@ -5,147 +5,309 @@ import BankingCore
 import Payments
 
 public enum StudentMilestoneRewardStatus: String, Codable, CaseIterable, Sendable {
-    case draft
     case pending
-    case cancelled
-    case reversed
+    case expired
     case rejected
-    case queued
+    case inReview
+    case reversed
+    case draft
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed, .rejected: return true
+        case .expired, .rejected, .reversed, .settled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: StudentMilestoneReward.
-public struct StudentMilestoneReward: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct StudentMilestoneReward: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var availableBalance: Money
-    public var isPrimary: Bool
-    public var branchCode: String
-    public var createdAt: Date
-    public var tags: [String]
-    public var currency: CurrencyCode
-    public var counterpartyIBAN: String
-    public var accountNumber: String
+    public var reference: String
+    public var externalID: String
+    public var feeAmount: Money
+    public var settlementDate: Date
     public var limitAmount: Money
-    public var parentID: String?
-    public var amount: Money
-    public var merchantCategoryCode: Int64
-    public var memo: String?
-    public var approvedBy: String?
+    public var accountNumber: String
+    public var productCode: String
+    public var isReconciled: Bool
+    public var tags: [String]
+    public var effectiveAt: Date
+    public var counterpartyIBAN: String
     public var status: StudentMilestoneRewardStatus
 
-    public init(id: String, interestRate: Double, availableBalance: Money, isPrimary: Bool, branchCode: String, createdAt: Date, tags: [String], currency: CurrencyCode, counterpartyIBAN: String, accountNumber: String, limitAmount: Money, parentID: String?, amount: Money, merchantCategoryCode: Int64, memo: String?, approvedBy: String?, status: StudentMilestoneRewardStatus) {
+    public init(id: String, reference: String, externalID: String, feeAmount: Money, settlementDate: Date, limitAmount: Money, accountNumber: String, productCode: String, isReconciled: Bool, tags: [String], effectiveAt: Date, counterpartyIBAN: String, status: StudentMilestoneRewardStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.availableBalance = availableBalance
-        self.isPrimary = isPrimary
-        self.branchCode = branchCode
-        self.createdAt = createdAt
-        self.tags = tags
-        self.currency = currency
-        self.counterpartyIBAN = counterpartyIBAN
-        self.accountNumber = accountNumber
+        self.reference = reference
+        self.externalID = externalID
+        self.feeAmount = feeAmount
+        self.settlementDate = settlementDate
         self.limitAmount = limitAmount
-        self.parentID = parentID
-        self.amount = amount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.memo = memo
-        self.approvedBy = approvedBy
+        self.accountNumber = accountNumber
+        self.productCode = productCode
+        self.isReconciled = isReconciled
+        self.tags = tags
+        self.effectiveAt = effectiveAt
+        self.counterpartyIBAN = counterpartyIBAN
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case availableBalance = "available_balance"
-        case isPrimary = "is_primary"
-        case branchCode = "branch_code"
-        case createdAt = "created_at"
-        case tags = "tags"
-        case currency = "currency"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case accountNumber = "account_number"
+        case reference = "reference"
+        case externalID = "external_i_d"
+        case feeAmount = "fee_amount"
+        case settlementDate = "settlement_date"
         case limitAmount = "limit_amount"
-        case parentID = "parent_i_d"
-        case amount = "amount"
-        case merchantCategoryCode = "merchant_category_code"
-        case memo = "memo"
-        case approvedBy = "approved_by"
+        case accountNumber = "account_number"
+        case productCode = "product_code"
+        case isReconciled = "is_reconciled"
+        case tags = "tags"
+        case effectiveAt = "effective_at"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "available_balance", "is_primary", "branch_code", "created_at", "tags", "currency", "counterparty_i_b_a_n", "account_number", "limit_amount", "parent_i_d", "amount", "merchant_category_code", "memo", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "reference", "external_i_d", "fee_amount", "settlement_date", "limit_amount", "account_number", "product_code", "is_reconciled", "tags", "effective_at", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            MoneyFormatter.format(availableBalance),
-            (isPrimary ? "Y" : "N"),
-            branchCode,
-            String(Int(createdAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
-            currency.rawValue,
-            counterpartyIBAN,
-            accountNumber,
+            reference,
+            externalID,
+            MoneyFormatter.format(feeAmount),
+            String(Int(settlementDate.timeIntervalSince1970)),
             MoneyFormatter.format(limitAmount),
-            (parentID ?? ""),
-            MoneyFormatter.format(amount),
-            String(merchantCategoryCode),
-            (memo ?? ""),
-            (approvedBy ?? ""),
+            accountNumber,
+            productCode,
+            (isReconciled ? "Y" : "N"),
+            tags.joined(separator: "|"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            counterpartyIBAN,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "StudentMilestoneReward \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(branchCode) · \(String(Int(createdAt.timeIntervalSince1970))) · \(counterpartyIBAN)"
+        "StudentMilestoneReward \(id) [\(status.rawValue)] \(reference) · \(externalID) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "STU") -> StudentMilestoneReward {
         StudentMilestoneReward(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            isPrimary: seed % 4 == 0,
-            branchCode: "\(prefix)-3-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            tags: ["5", "\(seed)"],
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            counterpartyIBAN: "\(prefix)-7-\(seed)",
-            accountNumber: "\(prefix)-8-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 23),
-            memo: seed % 3 == 0 ? nil : "note-13-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-14-\(seed)",
+            reference: "\(prefix)-0-\(seed)",
+            externalID: "\(prefix)-1-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-5-\(seed)",
+            productCode: "\(prefix)-6-\(seed)",
+            isReconciled: seed % 3 == 0,
+            tags: ["8", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            counterpartyIBAN: "\(prefix)-10-\(seed)",
             status: StudentMilestoneRewardStatus.allCases[seed % StudentMilestoneRewardStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: StudentMilestoneReward) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> StudentMilestoneReward {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.productCode = Redaction.mask(productCode)
+        copy.tags = Redaction.mask(tags)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withReference(_ value: String) -> StudentMilestoneReward {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> StudentMilestoneReward {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> StudentMilestoneReward {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> StudentMilestoneReward {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> StudentMilestoneReward {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> StudentMilestoneReward {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> StudentMilestoneReward {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> StudentMilestoneReward {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> StudentMilestoneReward {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> StudentMilestoneReward {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> StudentMilestoneReward {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: StudentMilestoneRewardStatus) -> StudentMilestoneReward {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case externalID
+        case feeAmount
+        case settlementDate
+        case limitAmount
+        case accountNumber
+        case productCode
+        case effectiveAt
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [StudentMilestoneReward], by key: SortKey, ascending: Bool = true) -> [StudentMilestoneReward] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [StudentMilestoneReward]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

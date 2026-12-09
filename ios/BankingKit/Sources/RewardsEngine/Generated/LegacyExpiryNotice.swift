@@ -5,127 +5,290 @@ import BankingCore
 import Payments
 
 public enum LegacyExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case reversed
-    case active
-    case queued
+    case cancelled
+    case failed
+    case approved
+    case expired
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .reversed: return true
+        case .cancelled, .failed, .expired: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: LegacyExpiryNotice.
-public struct LegacyExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var counterpartyIBAN: String
-    public var effectiveAt: Date
-    public var isReconciled: Bool
-    public var feeAmount: Money
-    public var availableBalance: Money
-    public var branchCode: String
-    public var closedAt: Date?
+    public var memo: String?
     public var reference: String
-    public var requiresReview: Bool
-    public var channel: String
-    public var sequence: Int64
+    public var interestRate: Double
+    public var merchantCategoryCode: Int64
+    public var postedAt: Date?
+    public var closedAt: Date?
+    public var limitAmount: Money
+    public var externalID: String
+    public var accountNumber: String
+    public var createdAt: Date
     public var status: LegacyExpiryNoticeStatus
 
-    public init(id: String, interestRate: Double, counterpartyIBAN: String, effectiveAt: Date, isReconciled: Bool, feeAmount: Money, availableBalance: Money, branchCode: String, closedAt: Date?, reference: String, requiresReview: Bool, channel: String, sequence: Int64, status: LegacyExpiryNoticeStatus) {
+    public init(id: String, memo: String?, reference: String, interestRate: Double, merchantCategoryCode: Int64, postedAt: Date?, closedAt: Date?, limitAmount: Money, externalID: String, accountNumber: String, createdAt: Date, status: LegacyExpiryNoticeStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.counterpartyIBAN = counterpartyIBAN
-        self.effectiveAt = effectiveAt
-        self.isReconciled = isReconciled
-        self.feeAmount = feeAmount
-        self.availableBalance = availableBalance
-        self.branchCode = branchCode
-        self.closedAt = closedAt
+        self.memo = memo
         self.reference = reference
-        self.requiresReview = requiresReview
-        self.channel = channel
-        self.sequence = sequence
+        self.interestRate = interestRate
+        self.merchantCategoryCode = merchantCategoryCode
+        self.postedAt = postedAt
+        self.closedAt = closedAt
+        self.limitAmount = limitAmount
+        self.externalID = externalID
+        self.accountNumber = accountNumber
+        self.createdAt = createdAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case effectiveAt = "effective_at"
-        case isReconciled = "is_reconciled"
-        case feeAmount = "fee_amount"
-        case availableBalance = "available_balance"
-        case branchCode = "branch_code"
-        case closedAt = "closed_at"
+        case memo = "memo"
         case reference = "reference"
-        case requiresReview = "requires_review"
-        case channel = "channel"
-        case sequence = "sequence"
+        case interestRate = "interest_rate"
+        case merchantCategoryCode = "merchant_category_code"
+        case postedAt = "posted_at"
+        case closedAt = "closed_at"
+        case limitAmount = "limit_amount"
+        case externalID = "external_i_d"
+        case accountNumber = "account_number"
+        case createdAt = "created_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "counterparty_i_b_a_n", "effective_at", "is_reconciled", "fee_amount", "available_balance", "branch_code", "closed_at", "reference", "requires_review", "channel", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "reference", "interest_rate", "merchant_category_code", "posted_at", "closed_at", "limit_amount", "external_i_d", "account_number", "created_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            counterpartyIBAN,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(feeAmount),
-            MoneyFormatter.format(availableBalance),
-            branchCode,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (memo ?? ""),
             reference,
-            (requiresReview ? "Y" : "N"),
-            channel,
-            String(sequence),
+            String(interestRate),
+            String(merchantCategoryCode),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(limitAmount),
+            externalID,
+            accountNumber,
+            String(Int(createdAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacyExpiryNotice \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(availableBalance))"
+        "LegacyExpiryNotice \(id) [\(status.rawValue)] \(reference) · \(String(merchantCategoryCode)) · \(MoneyFormatter.format(limitAmount)) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacyExpiryNotice {
         LegacyExpiryNotice(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            isReconciled: seed % 2 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            branchCode: "\(prefix)-6-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            reference: "\(prefix)-8-\(seed)",
-            requiresReview: seed % 2 == 0,
-            channel: "\(prefix)-10-\(seed)",
-            sequence: Int64(seed &* 22),
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            reference: "\(prefix)-1-\(seed)",
+            interestRate: Double(seed % 102) / 100.0,
+            merchantCategoryCode: Int64(seed &* 14),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-7-\(seed)",
+            accountNumber: "\(prefix)-8-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
             status: LegacyExpiryNoticeStatus.allCases[seed % LegacyExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyExpiryNotice {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> LegacyExpiryNotice {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> LegacyExpiryNotice {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> LegacyExpiryNotice {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> LegacyExpiryNotice {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> LegacyExpiryNotice {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> LegacyExpiryNotice {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> LegacyExpiryNotice {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> LegacyExpiryNotice {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> LegacyExpiryNotice {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> LegacyExpiryNotice {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyExpiryNoticeStatus) -> LegacyExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case interestRate
+        case merchantCategoryCode
+        case limitAmount
+        case externalID
+        case accountNumber
+        case createdAt
+    }
+
+    public static func sorted(_ records: [LegacyExpiryNotice], by key: SortKey, ascending: Bool = true) -> [LegacyExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

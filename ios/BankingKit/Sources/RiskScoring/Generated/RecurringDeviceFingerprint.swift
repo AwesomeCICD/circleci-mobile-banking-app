@@ -6,146 +6,385 @@ import Cards
 import Limits
 
 public enum RecurringDeviceFingerprintStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case reversed
-    case approved
+    case active
+    case archived
     case inReview
+    case rejected
+    case cancelled
+    case approved
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed: return true
+        case .archived, .rejected, .cancelled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: RecurringDeviceFingerprint.
-public struct RecurringDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var productCode: String
-    public var customerID: String
-    public var tags: [String]
-    public var sequence: Int64
-    public var reference: String
-    public var notes: [String]
-    public var accountNumber: String
-    public var merchantCategoryCode: Int64
     public var amount: Money
+    public var sequence: Int64
+    public var merchantCategoryCode: Int64
+    public var accountNumber: String
     public var feeAmount: Money
-    public var isReconciled: Bool
-    public var interestRate: Double
-    public var requiresReview: Bool
+    public var region: String
+    public var closedAt: Date?
+    public var postedAt: Date?
     public var exchangeRate: Double
-    public var parentID: String?
+    public var riskScore: Double
+    public var customerID: String
+    public var externalID: String
+    public var interestRate: Double
+    public var branchCode: String
     public var status: RecurringDeviceFingerprintStatus
 
-    public init(id: String, productCode: String, customerID: String, tags: [String], sequence: Int64, reference: String, notes: [String], accountNumber: String, merchantCategoryCode: Int64, amount: Money, feeAmount: Money, isReconciled: Bool, interestRate: Double, requiresReview: Bool, exchangeRate: Double, parentID: String?, status: RecurringDeviceFingerprintStatus) {
+    public init(id: String, amount: Money, sequence: Int64, merchantCategoryCode: Int64, accountNumber: String, feeAmount: Money, region: String, closedAt: Date?, postedAt: Date?, exchangeRate: Double, riskScore: Double, customerID: String, externalID: String, interestRate: Double, branchCode: String, status: RecurringDeviceFingerprintStatus) {
         self.id = id
-        self.productCode = productCode
-        self.customerID = customerID
-        self.tags = tags
-        self.sequence = sequence
-        self.reference = reference
-        self.notes = notes
-        self.accountNumber = accountNumber
-        self.merchantCategoryCode = merchantCategoryCode
         self.amount = amount
+        self.sequence = sequence
+        self.merchantCategoryCode = merchantCategoryCode
+        self.accountNumber = accountNumber
         self.feeAmount = feeAmount
-        self.isReconciled = isReconciled
-        self.interestRate = interestRate
-        self.requiresReview = requiresReview
+        self.region = region
+        self.closedAt = closedAt
+        self.postedAt = postedAt
         self.exchangeRate = exchangeRate
-        self.parentID = parentID
+        self.riskScore = riskScore
+        self.customerID = customerID
+        self.externalID = externalID
+        self.interestRate = interestRate
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case productCode = "product_code"
-        case customerID = "customer_i_d"
-        case tags = "tags"
-        case sequence = "sequence"
-        case reference = "reference"
-        case notes = "notes"
-        case accountNumber = "account_number"
-        case merchantCategoryCode = "merchant_category_code"
         case amount = "amount"
+        case sequence = "sequence"
+        case merchantCategoryCode = "merchant_category_code"
+        case accountNumber = "account_number"
         case feeAmount = "fee_amount"
-        case isReconciled = "is_reconciled"
-        case interestRate = "interest_rate"
-        case requiresReview = "requires_review"
+        case region = "region"
+        case closedAt = "closed_at"
+        case postedAt = "posted_at"
         case exchangeRate = "exchange_rate"
-        case parentID = "parent_i_d"
+        case riskScore = "risk_score"
+        case customerID = "customer_i_d"
+        case externalID = "external_i_d"
+        case interestRate = "interest_rate"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "product_code", "customer_i_d", "tags", "sequence", "reference", "notes", "account_number", "merchant_category_code", "amount", "fee_amount", "is_reconciled", "interest_rate", "requires_review", "exchange_rate", "parent_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "sequence", "merchant_category_code", "account_number", "fee_amount", "region", "closed_at", "posted_at", "exchange_rate", "risk_score", "customer_i_d", "external_i_d", "interest_rate", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            productCode,
-            customerID,
-            tags.joined(separator: "|"),
-            String(sequence),
-            reference,
-            notes.joined(separator: "|"),
-            accountNumber,
-            String(merchantCategoryCode),
             MoneyFormatter.format(amount),
+            String(sequence),
+            String(merchantCategoryCode),
+            accountNumber,
             MoneyFormatter.format(feeAmount),
-            (isReconciled ? "Y" : "N"),
-            String(interestRate),
-            (requiresReview ? "Y" : "N"),
+            region,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(exchangeRate),
-            (parentID ?? ""),
+            String(riskScore),
+            customerID,
+            externalID,
+            String(interestRate),
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringDeviceFingerprint \(id) [\(status.rawValue)] \(productCode) · \(customerID) · \(String(sequence)) · \(reference)"
+        "RecurringDeviceFingerprint \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(sequence)) · \(String(merchantCategoryCode)) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringDeviceFingerprint {
         RecurringDeviceFingerprint(
             id: "\(prefix)-\(seed)",
-            productCode: "\(prefix)-0-\(seed)",
-            customerID: "\(prefix)-1-\(seed)",
-            tags: ["2", "\(seed)"],
-            sequence: Int64(seed &* 14),
-            reference: "\(prefix)-4-\(seed)",
-            notes: ["5", "\(seed)"],
-            accountNumber: "\(prefix)-6-\(seed)",
-            merchantCategoryCode: Int64(seed &* 18),
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            feeAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            isReconciled: seed % 3 == 0,
-            interestRate: Double(seed % 111) / 100.0,
-            requiresReview: seed % 2 == 0,
-            exchangeRate: Double(seed % 113) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-14-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 12),
+            merchantCategoryCode: Int64(seed &* 13),
+            accountNumber: "\(prefix)-3-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            region: "\(prefix)-5-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            exchangeRate: Double(seed % 108) / 100.0,
+            riskScore: Double(seed % 109) / 100.0,
+            customerID: "\(prefix)-10-\(seed)",
+            externalID: "\(prefix)-11-\(seed)",
+            interestRate: Double(seed % 112) / 100.0,
+            branchCode: "\(prefix)-13-\(seed)",
             status: RecurringDeviceFingerprintStatus.allCases[seed % RecurringDeviceFingerprintStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringDeviceFingerprint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringDeviceFingerprintStatus) -> RecurringDeviceFingerprint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case sequence
+        case merchantCategoryCode
+        case accountNumber
+        case feeAmount
+        case region
+        case exchangeRate
+        case riskScore
+        case customerID
+        case externalID
+        case interestRate
+        case branchCode
+    }
+
+    public static func sorted(_ records: [RecurringDeviceFingerprint], by key: SortKey, ascending: Bool = true) -> [RecurringDeviceFingerprint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringDeviceFingerprint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

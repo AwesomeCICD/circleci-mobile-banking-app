@@ -6,140 +6,319 @@ import IBAN
 import AccountLedger
 
 public enum RegionalTaxWithholdingStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case submitted
-    case cancelled
-    case approved
-    case onHold
+    case inReview
+    case active
+    case expired
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .cancelled: return true
+        case .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: RegionalTaxWithholding.
-public struct RegionalTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var isPrimary: Bool
-    public var createdAt: Date
-    public var externalID: String
-    public var exchangeRate: Double
-    public var merchantCategoryCode: Int64
-    public var closedAt: Date?
-    public var interestRate: Double
-    public var branchCode: String
-    public var settlementDate: Date
-    public var availableBalance: Money
-    public var approvedBy: String?
     public var channel: String
-    public var limitAmount: Money
+    public var branchCode: String
+    public var parentID: String?
+    public var tags: [String]
+    public var effectiveAt: Date
+    public var productCode: String
+    public var notes: [String]
+    public var merchantCategoryCode: Int64
+    public var sequence: Int64
+    public var externalID: String
+    public var currency: CurrencyCode
+    public var settlementDate: Date
     public var status: RegionalTaxWithholdingStatus
 
-    public init(id: String, accountNumber: String, isPrimary: Bool, createdAt: Date, externalID: String, exchangeRate: Double, merchantCategoryCode: Int64, closedAt: Date?, interestRate: Double, branchCode: String, settlementDate: Date, availableBalance: Money, approvedBy: String?, channel: String, limitAmount: Money, status: RegionalTaxWithholdingStatus) {
+    public init(id: String, channel: String, branchCode: String, parentID: String?, tags: [String], effectiveAt: Date, productCode: String, notes: [String], merchantCategoryCode: Int64, sequence: Int64, externalID: String, currency: CurrencyCode, settlementDate: Date, status: RegionalTaxWithholdingStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.isPrimary = isPrimary
-        self.createdAt = createdAt
-        self.externalID = externalID
-        self.exchangeRate = exchangeRate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.closedAt = closedAt
-        self.interestRate = interestRate
-        self.branchCode = branchCode
-        self.settlementDate = settlementDate
-        self.availableBalance = availableBalance
-        self.approvedBy = approvedBy
         self.channel = channel
-        self.limitAmount = limitAmount
+        self.branchCode = branchCode
+        self.parentID = parentID
+        self.tags = tags
+        self.effectiveAt = effectiveAt
+        self.productCode = productCode
+        self.notes = notes
+        self.merchantCategoryCode = merchantCategoryCode
+        self.sequence = sequence
+        self.externalID = externalID
+        self.currency = currency
+        self.settlementDate = settlementDate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case isPrimary = "is_primary"
-        case createdAt = "created_at"
-        case externalID = "external_i_d"
-        case exchangeRate = "exchange_rate"
-        case merchantCategoryCode = "merchant_category_code"
-        case closedAt = "closed_at"
-        case interestRate = "interest_rate"
-        case branchCode = "branch_code"
-        case settlementDate = "settlement_date"
-        case availableBalance = "available_balance"
-        case approvedBy = "approved_by"
         case channel = "channel"
-        case limitAmount = "limit_amount"
+        case branchCode = "branch_code"
+        case parentID = "parent_i_d"
+        case tags = "tags"
+        case effectiveAt = "effective_at"
+        case productCode = "product_code"
+        case notes = "notes"
+        case merchantCategoryCode = "merchant_category_code"
+        case sequence = "sequence"
+        case externalID = "external_i_d"
+        case currency = "currency"
+        case settlementDate = "settlement_date"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "is_primary", "created_at", "external_i_d", "exchange_rate", "merchant_category_code", "closed_at", "interest_rate", "branch_code", "settlement_date", "available_balance", "approved_by", "channel", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "branch_code", "parent_i_d", "tags", "effective_at", "product_code", "notes", "merchant_category_code", "sequence", "external_i_d", "currency", "settlement_date", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            (isPrimary ? "Y" : "N"),
-            String(Int(createdAt.timeIntervalSince1970)),
-            externalID,
-            String(exchangeRate),
-            String(merchantCategoryCode),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(interestRate),
-            branchCode,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
-            (approvedBy ?? ""),
             channel,
-            MoneyFormatter.format(limitAmount),
+            branchCode,
+            (parentID ?? ""),
+            tags.joined(separator: "|"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            productCode,
+            notes.joined(separator: "|"),
+            String(merchantCategoryCode),
+            String(sequence),
+            externalID,
+            currency.rawValue,
+            String(Int(settlementDate.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalTaxWithholding \(id) [\(status.rawValue)] \(accountNumber) · \(String(Int(createdAt.timeIntervalSince1970))) · \(externalID) · \(String(merchantCategoryCode))"
+        "RegionalTaxWithholding \(id) [\(status.rawValue)] \(channel) · \(branchCode) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalTaxWithholding {
         RegionalTaxWithholding(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            isPrimary: seed % 3 == 0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            externalID: "\(prefix)-3-\(seed)",
-            exchangeRate: Double(seed % 104) / 100.0,
-            merchantCategoryCode: Int64(seed &* 16),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            interestRate: Double(seed % 107) / 100.0,
-            branchCode: "\(prefix)-8-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            channel: "\(prefix)-12-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-0-\(seed)",
+            branchCode: "\(prefix)-1-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            tags: ["3", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            productCode: "\(prefix)-5-\(seed)",
+            notes: ["6", "\(seed)"],
+            merchantCategoryCode: Int64(seed &* 18),
+            sequence: Int64(seed &* 19),
+            externalID: "\(prefix)-9-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
             status: RegionalTaxWithholdingStatus.allCases[seed % RegionalTaxWithholdingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalTaxWithholding) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalTaxWithholding {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.notes = Redaction.mask(notes)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RegionalTaxWithholding {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RegionalTaxWithholding {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RegionalTaxWithholding {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RegionalTaxWithholding {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RegionalTaxWithholding {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RegionalTaxWithholding {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RegionalTaxWithholding {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RegionalTaxWithholding {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RegionalTaxWithholding {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RegionalTaxWithholding {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RegionalTaxWithholding {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RegionalTaxWithholding {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalTaxWithholdingStatus) -> RegionalTaxWithholding {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case branchCode
+        case effectiveAt
+        case productCode
+        case merchantCategoryCode
+        case sequence
+        case externalID
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [RegionalTaxWithholding], by key: SortKey, ascending: Bool = true) -> [RegionalTaxWithholding] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalTaxWithholding]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

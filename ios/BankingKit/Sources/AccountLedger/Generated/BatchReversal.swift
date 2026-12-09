@@ -4,118 +4,299 @@ import Foundation
 import BankingCore
 
 public enum BatchReversalStatus: String, Codable, CaseIterable, Sendable {
-    case active
     case queued
-    case pending
-    case cancelled
-    case reversed
+    case submitted
+    case active
+    case expired
     case settled
-    case failed
+    case draft
+    case pending
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed, .settled, .failed: return true
+        case .expired, .settled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: BatchReversal.
-public struct BatchReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var productCode: String
+    public var region: String
     public var requiresReview: Bool
-    public var notes: [String]
-    public var approvedBy: String?
-    public var merchantCategoryCode: Int64
-    public var currency: CurrencyCode
-    public var parentID: String?
-    public var isPrimary: Bool
     public var reference: String
+    public var settlementDate: Date
+    public var retryCount: Int64
+    public var tags: [String]
+    public var availableBalance: Money
+    public var counterpartyIBAN: String
+    public var exchangeRate: Double
+    public var riskScore: Double
     public var status: BatchReversalStatus
 
-    public init(id: String, branchCode: String, productCode: String, requiresReview: Bool, notes: [String], approvedBy: String?, merchantCategoryCode: Int64, currency: CurrencyCode, parentID: String?, isPrimary: Bool, reference: String, status: BatchReversalStatus) {
+    public init(id: String, region: String, requiresReview: Bool, reference: String, settlementDate: Date, retryCount: Int64, tags: [String], availableBalance: Money, counterpartyIBAN: String, exchangeRate: Double, riskScore: Double, status: BatchReversalStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.productCode = productCode
+        self.region = region
         self.requiresReview = requiresReview
-        self.notes = notes
-        self.approvedBy = approvedBy
-        self.merchantCategoryCode = merchantCategoryCode
-        self.currency = currency
-        self.parentID = parentID
-        self.isPrimary = isPrimary
         self.reference = reference
+        self.settlementDate = settlementDate
+        self.retryCount = retryCount
+        self.tags = tags
+        self.availableBalance = availableBalance
+        self.counterpartyIBAN = counterpartyIBAN
+        self.exchangeRate = exchangeRate
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case productCode = "product_code"
+        case region = "region"
         case requiresReview = "requires_review"
-        case notes = "notes"
-        case approvedBy = "approved_by"
-        case merchantCategoryCode = "merchant_category_code"
-        case currency = "currency"
-        case parentID = "parent_i_d"
-        case isPrimary = "is_primary"
         case reference = "reference"
+        case settlementDate = "settlement_date"
+        case retryCount = "retry_count"
+        case tags = "tags"
+        case availableBalance = "available_balance"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case exchangeRate = "exchange_rate"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "product_code", "requires_review", "notes", "approved_by", "merchant_category_code", "currency", "parent_i_d", "is_primary", "reference", "status"]
+    public static let csvHeader: [String] = ["id", "region", "requires_review", "reference", "settlement_date", "retry_count", "tags", "available_balance", "counterparty_i_b_a_n", "exchange_rate", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            productCode,
+            region,
             (requiresReview ? "Y" : "N"),
-            notes.joined(separator: "|"),
-            (approvedBy ?? ""),
-            String(merchantCategoryCode),
-            currency.rawValue,
-            (parentID ?? ""),
-            (isPrimary ? "Y" : "N"),
             reference,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(retryCount),
+            tags.joined(separator: "|"),
+            MoneyFormatter.format(availableBalance),
+            counterpartyIBAN,
+            String(exchangeRate),
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchReversal \(id) [\(status.rawValue)] \(branchCode) · \(productCode) · \(String(merchantCategoryCode)) · \(reference)"
+        "BatchReversal \(id) [\(status.rawValue)] \(region) · \(reference) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchReversal {
         BatchReversal(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            productCode: "\(prefix)-1-\(seed)",
-            requiresReview: seed % 4 == 0,
-            notes: ["3", "\(seed)"],
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            merchantCategoryCode: Int64(seed &* 16),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            isPrimary: seed % 4 == 0,
-            reference: "\(prefix)-9-\(seed)",
+            region: "\(prefix)-0-\(seed)",
+            requiresReview: seed % 3 == 0,
+            reference: "\(prefix)-2-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            retryCount: Int64(seed &* 15),
+            tags: ["5", "\(seed)"],
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-7-\(seed)",
+            exchangeRate: Double(seed % 108) / 100.0,
+            riskScore: Double(seed % 109) / 100.0,
             status: BatchReversalStatus.allCases[seed % BatchReversalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchReversal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchReversal {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.reference = Redaction.mask(reference)
+        copy.tags = Redaction.mask(tags)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BatchReversal {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BatchReversal {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> BatchReversal {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchReversal {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BatchReversal {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> BatchReversal {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> BatchReversal {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> BatchReversal {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> BatchReversal {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BatchReversal {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchReversalStatus) -> BatchReversal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case reference
+        case settlementDate
+        case retryCount
+        case availableBalance
+        case counterpartyIBAN
+        case exchangeRate
+        case riskScore
+    }
+
+    public static func sorted(_ records: [BatchReversal], by key: SortKey, ascending: Bool = true) -> [BatchReversal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [BatchReversal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

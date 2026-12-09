@@ -7,126 +7,271 @@ import Limits
 
 public enum ScheduledVelocityCheckStatus: String, Codable, CaseIterable, Sendable {
     case rejected
+    case settled
+    case expired
+    case pending
+    case queued
     case archived
-    case reversed
-    case active
-    case draft
-    case cancelled
-    case failed
-    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .archived, .reversed, .cancelled, .failed: return true
+        case .rejected, .settled, .expired, .archived: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: ScheduledVelocityCheck.
-public struct ScheduledVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var requiresReview: Bool
-    public var productCode: String
-    public var region: String
-    public var postedAt: Date?
-    public var availableBalance: Money
-    public var sequence: Int64
-    public var closedAt: Date?
-    public var notes: [String]
-    public var parentID: String?
+    public var accountNumber: String
+    public var effectiveAt: Date
+    public var exchangeRate: Double
+    public var isReconciled: Bool
+    public var feeAmount: Money
     public var tags: [String]
-    public var branchCode: String
+    public var reference: String
+    public var riskScore: Double
+    public var memo: String?
     public var status: ScheduledVelocityCheckStatus
 
-    public init(id: String, requiresReview: Bool, productCode: String, region: String, postedAt: Date?, availableBalance: Money, sequence: Int64, closedAt: Date?, notes: [String], parentID: String?, tags: [String], branchCode: String, status: ScheduledVelocityCheckStatus) {
+    public init(id: String, accountNumber: String, effectiveAt: Date, exchangeRate: Double, isReconciled: Bool, feeAmount: Money, tags: [String], reference: String, riskScore: Double, memo: String?, status: ScheduledVelocityCheckStatus) {
         self.id = id
-        self.requiresReview = requiresReview
-        self.productCode = productCode
-        self.region = region
-        self.postedAt = postedAt
-        self.availableBalance = availableBalance
-        self.sequence = sequence
-        self.closedAt = closedAt
-        self.notes = notes
-        self.parentID = parentID
+        self.accountNumber = accountNumber
+        self.effectiveAt = effectiveAt
+        self.exchangeRate = exchangeRate
+        self.isReconciled = isReconciled
+        self.feeAmount = feeAmount
         self.tags = tags
-        self.branchCode = branchCode
+        self.reference = reference
+        self.riskScore = riskScore
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case requiresReview = "requires_review"
-        case productCode = "product_code"
-        case region = "region"
-        case postedAt = "posted_at"
-        case availableBalance = "available_balance"
-        case sequence = "sequence"
-        case closedAt = "closed_at"
-        case notes = "notes"
-        case parentID = "parent_i_d"
+        case accountNumber = "account_number"
+        case effectiveAt = "effective_at"
+        case exchangeRate = "exchange_rate"
+        case isReconciled = "is_reconciled"
+        case feeAmount = "fee_amount"
         case tags = "tags"
-        case branchCode = "branch_code"
+        case reference = "reference"
+        case riskScore = "risk_score"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "requires_review", "product_code", "region", "posted_at", "available_balance", "sequence", "closed_at", "notes", "parent_i_d", "tags", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "effective_at", "exchange_rate", "is_reconciled", "fee_amount", "tags", "reference", "risk_score", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (requiresReview ? "Y" : "N"),
-            productCode,
-            region,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(availableBalance),
-            String(sequence),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            notes.joined(separator: "|"),
-            (parentID ?? ""),
+            accountNumber,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(exchangeRate),
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(feeAmount),
             tags.joined(separator: "|"),
-            branchCode,
+            reference,
+            String(riskScore),
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledVelocityCheck \(id) [\(status.rawValue)] \(productCode) · \(region) · \(MoneyFormatter.format(availableBalance)) · \(String(sequence))"
+        "ScheduledVelocityCheck \(id) [\(status.rawValue)] \(accountNumber) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount)) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledVelocityCheck {
         ScheduledVelocityCheck(
             id: "\(prefix)-\(seed)",
-            requiresReview: seed % 2 == 0,
-            productCode: "\(prefix)-1-\(seed)",
-            region: "\(prefix)-2-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 16),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            notes: ["7", "\(seed)"],
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            tags: ["9", "\(seed)"],
-            branchCode: "\(prefix)-10-\(seed)",
+            accountNumber: "\(prefix)-0-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            exchangeRate: Double(seed % 102) / 100.0,
+            isReconciled: seed % 2 == 0,
+            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            tags: ["5", "\(seed)"],
+            reference: "\(prefix)-6-\(seed)",
+            riskScore: Double(seed % 107) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: ScheduledVelocityCheckStatus.allCases[seed % ScheduledVelocityCheckStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledVelocityCheck) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledVelocityCheck {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ScheduledVelocityCheck {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> ScheduledVelocityCheck {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ScheduledVelocityCheck {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ScheduledVelocityCheck {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> ScheduledVelocityCheck {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> ScheduledVelocityCheck {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> ScheduledVelocityCheck {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> ScheduledVelocityCheck {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ScheduledVelocityCheck {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledVelocityCheckStatus) -> ScheduledVelocityCheck {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case effectiveAt
+        case exchangeRate
+        case feeAmount
+        case reference
+        case riskScore
+    }
+
+    public static func sorted(_ records: [ScheduledVelocityCheck], by key: SortKey, ascending: Bool = true) -> [ScheduledVelocityCheck] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledVelocityCheck]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

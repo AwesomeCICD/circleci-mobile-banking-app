@@ -5,147 +5,335 @@ import BankingCore
 import Payments
 
 public enum QuarterlyExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
+    case onHold
+    case expired
+    case cancelled
     case submitted
-    case pending
+    case archived
+    case rejected
     case settled
-    case draft
-    case reversed
     case queued
-    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed, .failed: return true
+        case .expired, .cancelled, .archived, .rejected, .settled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: QuarterlyExpiryNotice.
-public struct QuarterlyExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var interestRate: Double
-    public var parentID: String?
-    public var counterpartyIBAN: String
+    public var closedAt: Date?
     public var createdAt: Date
-    public var isReconciled: Bool
-    public var channel: String
-    public var currency: CurrencyCode
-    public var amount: Money
-    public var riskScore: Double
+    public var settlementDate: Date
+    public var externalID: String
+    public var reference: String
+    public var memo: String?
+    public var notes: [String]
+    public var customerID: String
+    public var accountNumber: String
+    public var parentID: String?
     public var sequence: Int64
-    public var approvedBy: String?
+    public var region: String
     public var isPrimary: Bool
-    public var postedAt: Date?
-    public var availableBalance: Money
     public var status: QuarterlyExpiryNoticeStatus
 
-    public init(id: String, tags: [String], interestRate: Double, parentID: String?, counterpartyIBAN: String, createdAt: Date, isReconciled: Bool, channel: String, currency: CurrencyCode, amount: Money, riskScore: Double, sequence: Int64, approvedBy: String?, isPrimary: Bool, postedAt: Date?, availableBalance: Money, status: QuarterlyExpiryNoticeStatus) {
+    public init(id: String, closedAt: Date?, createdAt: Date, settlementDate: Date, externalID: String, reference: String, memo: String?, notes: [String], customerID: String, accountNumber: String, parentID: String?, sequence: Int64, region: String, isPrimary: Bool, status: QuarterlyExpiryNoticeStatus) {
         self.id = id
-        self.tags = tags
-        self.interestRate = interestRate
-        self.parentID = parentID
-        self.counterpartyIBAN = counterpartyIBAN
+        self.closedAt = closedAt
         self.createdAt = createdAt
-        self.isReconciled = isReconciled
-        self.channel = channel
-        self.currency = currency
-        self.amount = amount
-        self.riskScore = riskScore
+        self.settlementDate = settlementDate
+        self.externalID = externalID
+        self.reference = reference
+        self.memo = memo
+        self.notes = notes
+        self.customerID = customerID
+        self.accountNumber = accountNumber
+        self.parentID = parentID
         self.sequence = sequence
-        self.approvedBy = approvedBy
+        self.region = region
         self.isPrimary = isPrimary
-        self.postedAt = postedAt
-        self.availableBalance = availableBalance
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case interestRate = "interest_rate"
-        case parentID = "parent_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case closedAt = "closed_at"
         case createdAt = "created_at"
-        case isReconciled = "is_reconciled"
-        case channel = "channel"
-        case currency = "currency"
-        case amount = "amount"
-        case riskScore = "risk_score"
+        case settlementDate = "settlement_date"
+        case externalID = "external_i_d"
+        case reference = "reference"
+        case memo = "memo"
+        case notes = "notes"
+        case customerID = "customer_i_d"
+        case accountNumber = "account_number"
+        case parentID = "parent_i_d"
         case sequence = "sequence"
-        case approvedBy = "approved_by"
+        case region = "region"
         case isPrimary = "is_primary"
-        case postedAt = "posted_at"
-        case availableBalance = "available_balance"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "interest_rate", "parent_i_d", "counterparty_i_b_a_n", "created_at", "is_reconciled", "channel", "currency", "amount", "risk_score", "sequence", "approved_by", "is_primary", "posted_at", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "created_at", "settlement_date", "external_i_d", "reference", "memo", "notes", "customer_i_d", "account_number", "parent_i_d", "sequence", "region", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            String(interestRate),
-            (parentID ?? ""),
-            counterpartyIBAN,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             String(Int(createdAt.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
-            channel,
-            currency.rawValue,
-            MoneyFormatter.format(amount),
-            String(riskScore),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            externalID,
+            reference,
+            (memo ?? ""),
+            notes.joined(separator: "|"),
+            customerID,
+            accountNumber,
+            (parentID ?? ""),
             String(sequence),
-            (approvedBy ?? ""),
+            region,
             (isPrimary ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(availableBalance),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "QuarterlyExpiryNotice \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(Int(createdAt.timeIntervalSince1970))) · \(channel) · \(MoneyFormatter.format(amount))"
+        "QuarterlyExpiryNotice \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(externalID) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "QUA") -> QuarterlyExpiryNotice {
         QuarterlyExpiryNotice(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            interestRate: Double(seed % 101) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            isReconciled: seed % 4 == 0,
-            channel: "\(prefix)-6-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            riskScore: Double(seed % 109) / 100.0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            externalID: "\(prefix)-3-\(seed)",
+            reference: "\(prefix)-4-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            notes: ["6", "\(seed)"],
+            customerID: "\(prefix)-7-\(seed)",
+            accountNumber: "\(prefix)-8-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
             sequence: Int64(seed &* 21),
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            region: "\(prefix)-11-\(seed)",
             isPrimary: seed % 2 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 103)) : nil,
-            availableBalance: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
             status: QuarterlyExpiryNoticeStatus.allCases[seed % QuarterlyExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.reference = Redaction.mask(reference)
+        copy.memo = Redaction.mask(memo)
+        copy.notes = Redaction.mask(notes)
+        copy.customerID = Redaction.mask(customerID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.parentID = Redaction.mask(parentID)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyExpiryNoticeStatus) -> QuarterlyExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case settlementDate
+        case externalID
+        case reference
+        case customerID
+        case accountNumber
+        case sequence
+        case region
+    }
+
+    public static func sorted(_ records: [QuarterlyExpiryNotice], by key: SortKey, ascending: Bool = true) -> [QuarterlyExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [QuarterlyExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

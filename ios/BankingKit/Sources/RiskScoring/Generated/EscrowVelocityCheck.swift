@@ -6,126 +6,331 @@ import Cards
 import Limits
 
 public enum EscrowVelocityCheckStatus: String, Codable, CaseIterable, Sendable {
-    case approved
     case submitted
     case active
-    case rejected
     case queued
-    case settled
-    case pending
-    case inReview
+    case draft
+    case approved
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .settled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: EscrowVelocityCheck.
-public struct EscrowVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var postedAt: Date?
     public var currency: CurrencyCode
-    public var productCode: String
     public var region: String
+    public var isReconciled: Bool
+    public var reference: String
+    public var requiresReview: Bool
+    public var closedAt: Date?
+    public var isPrimary: Bool
+    public var channel: String
+    public var counterpartyIBAN: String
+    public var limitAmount: Money
+    public var createdAt: Date
+    public var externalID: String
     public var merchantCategoryCode: Int64
-    public var branchCode: String
-    public var amount: Money
-    public var parentID: String?
-    public var retryCount: Int64
-    public var sequence: Int64
     public var status: EscrowVelocityCheckStatus
 
-    public init(id: String, isPrimary: Bool, postedAt: Date?, currency: CurrencyCode, productCode: String, region: String, merchantCategoryCode: Int64, branchCode: String, amount: Money, parentID: String?, retryCount: Int64, sequence: Int64, status: EscrowVelocityCheckStatus) {
+    public init(id: String, currency: CurrencyCode, region: String, isReconciled: Bool, reference: String, requiresReview: Bool, closedAt: Date?, isPrimary: Bool, channel: String, counterpartyIBAN: String, limitAmount: Money, createdAt: Date, externalID: String, merchantCategoryCode: Int64, status: EscrowVelocityCheckStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.postedAt = postedAt
         self.currency = currency
-        self.productCode = productCode
         self.region = region
+        self.isReconciled = isReconciled
+        self.reference = reference
+        self.requiresReview = requiresReview
+        self.closedAt = closedAt
+        self.isPrimary = isPrimary
+        self.channel = channel
+        self.counterpartyIBAN = counterpartyIBAN
+        self.limitAmount = limitAmount
+        self.createdAt = createdAt
+        self.externalID = externalID
         self.merchantCategoryCode = merchantCategoryCode
-        self.branchCode = branchCode
-        self.amount = amount
-        self.parentID = parentID
-        self.retryCount = retryCount
-        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case postedAt = "posted_at"
         case currency = "currency"
-        case productCode = "product_code"
         case region = "region"
+        case isReconciled = "is_reconciled"
+        case reference = "reference"
+        case requiresReview = "requires_review"
+        case closedAt = "closed_at"
+        case isPrimary = "is_primary"
+        case channel = "channel"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case limitAmount = "limit_amount"
+        case createdAt = "created_at"
+        case externalID = "external_i_d"
         case merchantCategoryCode = "merchant_category_code"
-        case branchCode = "branch_code"
-        case amount = "amount"
-        case parentID = "parent_i_d"
-        case retryCount = "retry_count"
-        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "posted_at", "currency", "product_code", "region", "merchant_category_code", "branch_code", "amount", "parent_i_d", "retry_count", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "region", "is_reconciled", "reference", "requires_review", "closed_at", "is_primary", "channel", "counterparty_i_b_a_n", "limit_amount", "created_at", "external_i_d", "merchant_category_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             currency.rawValue,
-            productCode,
             region,
+            (isReconciled ? "Y" : "N"),
+            reference,
+            (requiresReview ? "Y" : "N"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (isPrimary ? "Y" : "N"),
+            channel,
+            counterpartyIBAN,
+            MoneyFormatter.format(limitAmount),
+            String(Int(createdAt.timeIntervalSince1970)),
+            externalID,
             String(merchantCategoryCode),
-            branchCode,
-            MoneyFormatter.format(amount),
-            (parentID ?? ""),
-            String(retryCount),
-            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowVelocityCheck \(id) [\(status.rawValue)] \(productCode) · \(region) · \(String(merchantCategoryCode)) · \(branchCode)"
+        "EscrowVelocityCheck \(id) [\(status.rawValue)] \(region) · \(reference) · \(channel) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowVelocityCheck {
         EscrowVelocityCheck(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            productCode: "\(prefix)-3-\(seed)",
-            region: "\(prefix)-4-\(seed)",
-            merchantCategoryCode: Int64(seed &* 16),
-            branchCode: "\(prefix)-6-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            retryCount: Int64(seed &* 20),
-            sequence: Int64(seed &* 21),
+            region: "\(prefix)-1-\(seed)",
+            isReconciled: seed % 4 == 0,
+            reference: "\(prefix)-3-\(seed)",
+            requiresReview: seed % 3 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            isPrimary: seed % 2 == 0,
+            channel: "\(prefix)-7-\(seed)",
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            externalID: "\(prefix)-11-\(seed)",
+            merchantCategoryCode: Int64(seed &* 23),
             status: EscrowVelocityCheckStatus.allCases[seed % EscrowVelocityCheckStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowVelocityCheck) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowVelocityCheck {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.reference = Redaction.mask(reference)
+        copy.channel = Redaction.mask(channel)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> EscrowVelocityCheck {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> EscrowVelocityCheck {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> EscrowVelocityCheck {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> EscrowVelocityCheck {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> EscrowVelocityCheck {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> EscrowVelocityCheck {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> EscrowVelocityCheck {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> EscrowVelocityCheck {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> EscrowVelocityCheck {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> EscrowVelocityCheck {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> EscrowVelocityCheck {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> EscrowVelocityCheck {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> EscrowVelocityCheck {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowVelocityCheckStatus) -> EscrowVelocityCheck {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case reference
+        case channel
+        case counterpartyIBAN
+        case limitAmount
+        case createdAt
+        case externalID
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [EscrowVelocityCheck], by key: SortKey, ascending: Bool = true) -> [EscrowVelocityCheck] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowVelocityCheck]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

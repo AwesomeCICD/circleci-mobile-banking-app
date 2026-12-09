@@ -6,147 +6,327 @@ import Cards
 import Limits
 
 public enum DeferredFraudCaseStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case archived
-    case draft
+    case reversed
+    case approved
+    case settled
     case rejected
-    case inReview
-    case active
     case failed
+    case pending
+    case draft
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .failed: return true
+        case .reversed, .settled, .rejected, .failed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: DeferredFraudCase.
-public struct DeferredFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
     public var merchantCategoryCode: Int64
-    public var reference: String
-    public var closedAt: Date?
-    public var accountNumber: String
-    public var feeAmount: Money
-    public var isPrimary: Bool
+    public var tags: [String]
+    public var region: String
     public var availableBalance: Money
-    public var amount: Money
-    public var externalID: String
-    public var branchCode: String
-    public var settlementDate: Date
-    public var effectiveAt: Date
     public var customerID: String
-    public var currency: CurrencyCode
+    public var productCode: String
+    public var exchangeRate: Double
+    public var postedAt: Date?
+    public var parentID: String?
+    public var effectiveAt: Date
+    public var channel: String
+    public var isPrimary: Bool
     public var status: DeferredFraudCaseStatus
 
-    public init(id: String, exchangeRate: Double, merchantCategoryCode: Int64, reference: String, closedAt: Date?, accountNumber: String, feeAmount: Money, isPrimary: Bool, availableBalance: Money, amount: Money, externalID: String, branchCode: String, settlementDate: Date, effectiveAt: Date, customerID: String, currency: CurrencyCode, status: DeferredFraudCaseStatus) {
+    public init(id: String, merchantCategoryCode: Int64, tags: [String], region: String, availableBalance: Money, customerID: String, productCode: String, exchangeRate: Double, postedAt: Date?, parentID: String?, effectiveAt: Date, channel: String, isPrimary: Bool, status: DeferredFraudCaseStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
         self.merchantCategoryCode = merchantCategoryCode
-        self.reference = reference
-        self.closedAt = closedAt
-        self.accountNumber = accountNumber
-        self.feeAmount = feeAmount
-        self.isPrimary = isPrimary
+        self.tags = tags
+        self.region = region
         self.availableBalance = availableBalance
-        self.amount = amount
-        self.externalID = externalID
-        self.branchCode = branchCode
-        self.settlementDate = settlementDate
-        self.effectiveAt = effectiveAt
         self.customerID = customerID
-        self.currency = currency
+        self.productCode = productCode
+        self.exchangeRate = exchangeRate
+        self.postedAt = postedAt
+        self.parentID = parentID
+        self.effectiveAt = effectiveAt
+        self.channel = channel
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
         case merchantCategoryCode = "merchant_category_code"
-        case reference = "reference"
-        case closedAt = "closed_at"
-        case accountNumber = "account_number"
-        case feeAmount = "fee_amount"
-        case isPrimary = "is_primary"
+        case tags = "tags"
+        case region = "region"
         case availableBalance = "available_balance"
-        case amount = "amount"
-        case externalID = "external_i_d"
-        case branchCode = "branch_code"
-        case settlementDate = "settlement_date"
-        case effectiveAt = "effective_at"
         case customerID = "customer_i_d"
-        case currency = "currency"
+        case productCode = "product_code"
+        case exchangeRate = "exchange_rate"
+        case postedAt = "posted_at"
+        case parentID = "parent_i_d"
+        case effectiveAt = "effective_at"
+        case channel = "channel"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "merchant_category_code", "reference", "closed_at", "account_number", "fee_amount", "is_primary", "available_balance", "amount", "external_i_d", "branch_code", "settlement_date", "effective_at", "customer_i_d", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "merchant_category_code", "tags", "region", "available_balance", "customer_i_d", "product_code", "exchange_rate", "posted_at", "parent_i_d", "effective_at", "channel", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
             String(merchantCategoryCode),
-            reference,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            accountNumber,
-            MoneyFormatter.format(feeAmount),
-            (isPrimary ? "Y" : "N"),
+            tags.joined(separator: "|"),
+            region,
             MoneyFormatter.format(availableBalance),
-            MoneyFormatter.format(amount),
-            externalID,
-            branchCode,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(Int(effectiveAt.timeIntervalSince1970)),
             customerID,
-            currency.rawValue,
+            productCode,
+            String(exchangeRate),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (parentID ?? ""),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            channel,
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredFraudCase \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(reference) · \(accountNumber) · \(MoneyFormatter.format(feeAmount))"
+        "DeferredFraudCase \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(region) · \(MoneyFormatter.format(availableBalance)) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredFraudCase {
         DeferredFraudCase(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            merchantCategoryCode: Int64(seed &* 12),
-            reference: "\(prefix)-2-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            accountNumber: "\(prefix)-4-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            isPrimary: seed % 2 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-9-\(seed)",
-            branchCode: "\(prefix)-10-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            customerID: "\(prefix)-13-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            merchantCategoryCode: Int64(seed &* 11),
+            tags: ["1", "\(seed)"],
+            region: "\(prefix)-2-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-4-\(seed)",
+            productCode: "\(prefix)-5-\(seed)",
+            exchangeRate: Double(seed % 106) / 100.0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            channel: "\(prefix)-10-\(seed)",
+            isPrimary: seed % 4 == 0,
             status: DeferredFraudCaseStatus.allCases[seed % DeferredFraudCaseStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredFraudCase) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredFraudCase {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> DeferredFraudCase {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DeferredFraudCase {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DeferredFraudCase {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DeferredFraudCase {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DeferredFraudCase {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DeferredFraudCase {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DeferredFraudCase {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DeferredFraudCase {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DeferredFraudCase {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredFraudCase {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DeferredFraudCase {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DeferredFraudCase {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredFraudCaseStatus) -> DeferredFraudCase {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case region
+        case availableBalance
+        case customerID
+        case productCode
+        case exchangeRate
+        case effectiveAt
+        case channel
+    }
+
+    public static func sorted(_ records: [DeferredFraudCase], by key: SortKey, ascending: Bool = true) -> [DeferredFraudCase] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredFraudCase]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

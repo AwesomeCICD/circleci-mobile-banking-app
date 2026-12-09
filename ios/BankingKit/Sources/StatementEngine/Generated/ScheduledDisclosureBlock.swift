@@ -5,119 +5,298 @@ import BankingCore
 import AccountLedger
 
 public enum ScheduledDisclosureBlockStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case draft
+    case expired
     case reversed
-    case queued
-    case settled
-    case approved
-    case failed
-    case active
+    case onHold
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed, .settled, .failed: return true
+        case .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: ScheduledDisclosureBlock.
-public struct ScheduledDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var closedAt: Date?
-    public var region: String
-    public var notes: [String]
-    public var approvedBy: String?
-    public var effectiveAt: Date
-    public var tags: [String]
-    public var isReconciled: Bool
-    public var productCode: String
+    public var retryCount: Int64
+    public var counterpartyIBAN: String
+    public var currency: CurrencyCode
+    public var isPrimary: Bool
+    public var amount: Money
     public var requiresReview: Bool
+    public var availableBalance: Money
+    public var reference: String
+    public var tags: [String]
+    public var channel: String
+    public var isReconciled: Bool
     public var status: ScheduledDisclosureBlockStatus
 
-    public init(id: String, accountNumber: String, closedAt: Date?, region: String, notes: [String], approvedBy: String?, effectiveAt: Date, tags: [String], isReconciled: Bool, productCode: String, requiresReview: Bool, status: ScheduledDisclosureBlockStatus) {
+    public init(id: String, retryCount: Int64, counterpartyIBAN: String, currency: CurrencyCode, isPrimary: Bool, amount: Money, requiresReview: Bool, availableBalance: Money, reference: String, tags: [String], channel: String, isReconciled: Bool, status: ScheduledDisclosureBlockStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.closedAt = closedAt
-        self.region = region
-        self.notes = notes
-        self.approvedBy = approvedBy
-        self.effectiveAt = effectiveAt
-        self.tags = tags
-        self.isReconciled = isReconciled
-        self.productCode = productCode
+        self.retryCount = retryCount
+        self.counterpartyIBAN = counterpartyIBAN
+        self.currency = currency
+        self.isPrimary = isPrimary
+        self.amount = amount
         self.requiresReview = requiresReview
+        self.availableBalance = availableBalance
+        self.reference = reference
+        self.tags = tags
+        self.channel = channel
+        self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case closedAt = "closed_at"
-        case region = "region"
-        case notes = "notes"
-        case approvedBy = "approved_by"
-        case effectiveAt = "effective_at"
-        case tags = "tags"
-        case isReconciled = "is_reconciled"
-        case productCode = "product_code"
+        case retryCount = "retry_count"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case currency = "currency"
+        case isPrimary = "is_primary"
+        case amount = "amount"
         case requiresReview = "requires_review"
+        case availableBalance = "available_balance"
+        case reference = "reference"
+        case tags = "tags"
+        case channel = "channel"
+        case isReconciled = "is_reconciled"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "closed_at", "region", "notes", "approved_by", "effective_at", "tags", "is_reconciled", "product_code", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "counterparty_i_b_a_n", "currency", "is_primary", "amount", "requires_review", "available_balance", "reference", "tags", "channel", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            region,
-            notes.joined(separator: "|"),
-            (approvedBy ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            tags.joined(separator: "|"),
-            (isReconciled ? "Y" : "N"),
-            productCode,
+            String(retryCount),
+            counterpartyIBAN,
+            currency.rawValue,
+            (isPrimary ? "Y" : "N"),
+            MoneyFormatter.format(amount),
             (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(availableBalance),
+            reference,
+            tags.joined(separator: "|"),
+            channel,
+            (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledDisclosureBlock \(id) [\(status.rawValue)] \(accountNumber) · \(region) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(productCode)"
+        "ScheduledDisclosureBlock \(id) [\(status.rawValue)] \(String(retryCount)) · \(counterpartyIBAN) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledDisclosureBlock {
         ScheduledDisclosureBlock(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            region: "\(prefix)-2-\(seed)",
-            notes: ["3", "\(seed)"],
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            tags: ["6", "\(seed)"],
+            retryCount: Int64(seed &* 11),
+            counterpartyIBAN: "\(prefix)-1-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            isPrimary: seed % 2 == 0,
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            requiresReview: seed % 4 == 0,
+            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-7-\(seed)",
+            tags: ["8", "\(seed)"],
+            channel: "\(prefix)-9-\(seed)",
             isReconciled: seed % 3 == 0,
-            productCode: "\(prefix)-8-\(seed)",
-            requiresReview: seed % 2 == 0,
             status: ScheduledDisclosureBlockStatus.allCases[seed % ScheduledDisclosureBlockStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledDisclosureBlock) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.reference = Redaction.mask(reference)
+        copy.tags = Redaction.mask(tags)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledDisclosureBlockStatus) -> ScheduledDisclosureBlock {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case counterpartyIBAN
+        case amount
+        case availableBalance
+        case reference
+        case channel
+    }
+
+    public static func sorted(_ records: [ScheduledDisclosureBlock], by key: SortKey, ascending: Bool = true) -> [ScheduledDisclosureBlock] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledDisclosureBlock]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

@@ -4,139 +4,295 @@ import Foundation
 import BankingCore
 
 public enum DomesticNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
+    case active
+    case expired
     case pending
-    case inReview
-    case submitted
+    case cancelled
+    case approved
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected: return true
+        case .expired, .cancelled, .settled: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: DomesticNotificationSetting.
-public struct DomesticNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var branchCode: String
+    public var channel: String
+    public var sequence: Int64
+    public var region: String
+    public var retryCount: Int64
     public var amount: Money
-    public var merchantCategoryCode: Int64
-    public var interestRate: Double
-    public var reference: String
+    public var postedAt: Date?
+    public var createdAt: Date
+    public var approvedBy: String?
+    public var memo: String?
     public var riskScore: Double
-    public var counterpartyIBAN: String
-    public var isPrimary: Bool
-    public var feeAmount: Money
-    public var parentID: String?
-    public var isReconciled: Bool
-    public var notes: [String]
-    public var requiresReview: Bool
     public var status: DomesticNotificationSettingStatus
 
-    public init(id: String, externalID: String, branchCode: String, amount: Money, merchantCategoryCode: Int64, interestRate: Double, reference: String, riskScore: Double, counterpartyIBAN: String, isPrimary: Bool, feeAmount: Money, parentID: String?, isReconciled: Bool, notes: [String], requiresReview: Bool, status: DomesticNotificationSettingStatus) {
+    public init(id: String, channel: String, sequence: Int64, region: String, retryCount: Int64, amount: Money, postedAt: Date?, createdAt: Date, approvedBy: String?, memo: String?, riskScore: Double, status: DomesticNotificationSettingStatus) {
         self.id = id
-        self.externalID = externalID
-        self.branchCode = branchCode
+        self.channel = channel
+        self.sequence = sequence
+        self.region = region
+        self.retryCount = retryCount
         self.amount = amount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.interestRate = interestRate
-        self.reference = reference
+        self.postedAt = postedAt
+        self.createdAt = createdAt
+        self.approvedBy = approvedBy
+        self.memo = memo
         self.riskScore = riskScore
-        self.counterpartyIBAN = counterpartyIBAN
-        self.isPrimary = isPrimary
-        self.feeAmount = feeAmount
-        self.parentID = parentID
-        self.isReconciled = isReconciled
-        self.notes = notes
-        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case branchCode = "branch_code"
+        case channel = "channel"
+        case sequence = "sequence"
+        case region = "region"
+        case retryCount = "retry_count"
         case amount = "amount"
-        case merchantCategoryCode = "merchant_category_code"
-        case interestRate = "interest_rate"
-        case reference = "reference"
+        case postedAt = "posted_at"
+        case createdAt = "created_at"
+        case approvedBy = "approved_by"
+        case memo = "memo"
         case riskScore = "risk_score"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case isPrimary = "is_primary"
-        case feeAmount = "fee_amount"
-        case parentID = "parent_i_d"
-        case isReconciled = "is_reconciled"
-        case notes = "notes"
-        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "branch_code", "amount", "merchant_category_code", "interest_rate", "reference", "risk_score", "counterparty_i_b_a_n", "is_primary", "fee_amount", "parent_i_d", "is_reconciled", "notes", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "sequence", "region", "retry_count", "amount", "posted_at", "created_at", "approved_by", "memo", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            branchCode,
+            channel,
+            String(sequence),
+            region,
+            String(retryCount),
             MoneyFormatter.format(amount),
-            String(merchantCategoryCode),
-            String(interestRate),
-            reference,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(createdAt.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            (memo ?? ""),
             String(riskScore),
-            counterpartyIBAN,
-            (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(feeAmount),
-            (parentID ?? ""),
-            (isReconciled ? "Y" : "N"),
-            notes.joined(separator: "|"),
-            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticNotificationSetting \(id) [\(status.rawValue)] \(externalID) · \(branchCode) · \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode))"
+        "DomesticNotificationSetting \(id) [\(status.rawValue)] \(channel) · \(String(sequence)) · \(region) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticNotificationSetting {
         DomesticNotificationSetting(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            branchCode: "\(prefix)-1-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 14),
-            interestRate: Double(seed % 104) / 100.0,
-            reference: "\(prefix)-5-\(seed)",
-            riskScore: Double(seed % 106) / 100.0,
-            counterpartyIBAN: "\(prefix)-7-\(seed)",
-            isPrimary: seed % 4 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            isReconciled: seed % 4 == 0,
-            notes: ["12", "\(seed)"],
-            requiresReview: seed % 3 == 0,
+            channel: "\(prefix)-0-\(seed)",
+            sequence: Int64(seed &* 12),
+            region: "\(prefix)-2-\(seed)",
+            retryCount: Int64(seed &* 14),
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            riskScore: Double(seed % 109) / 100.0,
             status: DomesticNotificationSettingStatus.allCases[seed % DomesticNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticNotificationSetting {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.region = Redaction.mask(region)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DomesticNotificationSetting {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DomesticNotificationSetting {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DomesticNotificationSetting {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DomesticNotificationSetting {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DomesticNotificationSetting {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DomesticNotificationSetting {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DomesticNotificationSetting {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DomesticNotificationSetting {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DomesticNotificationSetting {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DomesticNotificationSetting {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticNotificationSettingStatus) -> DomesticNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case sequence
+        case region
+        case retryCount
+        case amount
+        case createdAt
+        case riskScore
+    }
+
+    public static func sorted(_ records: [DomesticNotificationSetting], by key: SortKey, ascending: Bool = true) -> [DomesticNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

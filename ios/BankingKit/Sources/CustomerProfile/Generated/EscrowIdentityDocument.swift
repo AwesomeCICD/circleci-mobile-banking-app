@@ -4,131 +4,270 @@ import Foundation
 import BankingCore
 
 public enum EscrowIdentityDocumentStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case archived
     case active
-    case draft
-    case pending
+    case reversed
     case approved
-    case onHold
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .archived: return true
+        case .reversed, .archived: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: EscrowIdentityDocument.
-public struct EscrowIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var approvedBy: String?
+    public var parentID: String?
     public var reference: String
-    public var isReconciled: Bool
+    public var amount: Money
+    public var channel: String
     public var region: String
-    public var tags: [String]
-    public var memo: String?
-    public var productCode: String
-    public var sequence: Int64
-    public var availableBalance: Money
-    public var feeAmount: Money
-    public var settlementDate: Date
-    public var accountNumber: String
-    public var customerID: String
+    public var createdAt: Date
+    public var effectiveAt: Date
+    public var exchangeRate: Double
     public var status: EscrowIdentityDocumentStatus
 
-    public init(id: String, reference: String, isReconciled: Bool, region: String, tags: [String], memo: String?, productCode: String, sequence: Int64, availableBalance: Money, feeAmount: Money, settlementDate: Date, accountNumber: String, customerID: String, status: EscrowIdentityDocumentStatus) {
+    public init(id: String, approvedBy: String?, parentID: String?, reference: String, amount: Money, channel: String, region: String, createdAt: Date, effectiveAt: Date, exchangeRate: Double, status: EscrowIdentityDocumentStatus) {
         self.id = id
+        self.approvedBy = approvedBy
+        self.parentID = parentID
         self.reference = reference
-        self.isReconciled = isReconciled
+        self.amount = amount
+        self.channel = channel
         self.region = region
-        self.tags = tags
-        self.memo = memo
-        self.productCode = productCode
-        self.sequence = sequence
-        self.availableBalance = availableBalance
-        self.feeAmount = feeAmount
-        self.settlementDate = settlementDate
-        self.accountNumber = accountNumber
-        self.customerID = customerID
+        self.createdAt = createdAt
+        self.effectiveAt = effectiveAt
+        self.exchangeRate = exchangeRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case approvedBy = "approved_by"
+        case parentID = "parent_i_d"
         case reference = "reference"
-        case isReconciled = "is_reconciled"
+        case amount = "amount"
+        case channel = "channel"
         case region = "region"
-        case tags = "tags"
-        case memo = "memo"
-        case productCode = "product_code"
-        case sequence = "sequence"
-        case availableBalance = "available_balance"
-        case feeAmount = "fee_amount"
-        case settlementDate = "settlement_date"
-        case accountNumber = "account_number"
-        case customerID = "customer_i_d"
+        case createdAt = "created_at"
+        case effectiveAt = "effective_at"
+        case exchangeRate = "exchange_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "is_reconciled", "region", "tags", "memo", "product_code", "sequence", "available_balance", "fee_amount", "settlement_date", "account_number", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "approved_by", "parent_i_d", "reference", "amount", "channel", "region", "created_at", "effective_at", "exchange_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            (approvedBy ?? ""),
+            (parentID ?? ""),
             reference,
-            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(amount),
+            channel,
             region,
-            tags.joined(separator: "|"),
-            (memo ?? ""),
-            productCode,
-            String(sequence),
-            MoneyFormatter.format(availableBalance),
-            MoneyFormatter.format(feeAmount),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            accountNumber,
-            customerID,
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(exchangeRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowIdentityDocument \(id) [\(status.rawValue)] \(reference) · \(region) · \(productCode) · \(String(sequence))"
+        "EscrowIdentityDocument \(id) [\(status.rawValue)] \(reference) · \(MoneyFormatter.format(amount)) · \(channel) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowIdentityDocument {
         EscrowIdentityDocument(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            isReconciled: seed % 3 == 0,
-            region: "\(prefix)-2-\(seed)",
-            tags: ["3", "\(seed)"],
-            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            productCode: "\(prefix)-5-\(seed)",
-            sequence: Int64(seed &* 17),
-            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            accountNumber: "\(prefix)-10-\(seed)",
-            customerID: "\(prefix)-11-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            reference: "\(prefix)-2-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-4-\(seed)",
+            region: "\(prefix)-5-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            exchangeRate: Double(seed % 108) / 100.0,
             status: EscrowIdentityDocumentStatus.allCases[seed % EscrowIdentityDocumentStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowIdentityDocument) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowIdentityDocument {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.parentID = Redaction.mask(parentID)
+        copy.reference = Redaction.mask(reference)
+        copy.channel = Redaction.mask(channel)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> EscrowIdentityDocument {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> EscrowIdentityDocument {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> EscrowIdentityDocument {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> EscrowIdentityDocument {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> EscrowIdentityDocument {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> EscrowIdentityDocument {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> EscrowIdentityDocument {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> EscrowIdentityDocument {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> EscrowIdentityDocument {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowIdentityDocumentStatus) -> EscrowIdentityDocument {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case amount
+        case channel
+        case region
+        case createdAt
+        case effectiveAt
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [EscrowIdentityDocument], by key: SortKey, ascending: Bool = true) -> [EscrowIdentityDocument] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowIdentityDocument]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

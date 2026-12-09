@@ -4,132 +4,307 @@ import Foundation
 import BankingCore
 
 public enum EscrowAccrualRecordStatus: String, Codable, CaseIterable, Sendable {
-    case pending
-    case queued
-    case expired
-    case reversed
     case failed
+    case reversed
+    case pending
+    case draft
+    case expired
     case cancelled
-    case onHold
-    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed, .failed, .cancelled: return true
+        case .failed, .reversed, .expired, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: EscrowAccrualRecord.
-public struct EscrowAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var requiresReview: Bool
-    public var riskScore: Double
-    public var feeAmount: Money
-    public var retryCount: Int64
-    public var branchCode: String
-    public var customerID: String
-    public var parentID: String?
-    public var counterpartyIBAN: String
-    public var productCode: String
-    public var exchangeRate: Double
-    public var externalID: String
+    public var postedAt: Date?
     public var isReconciled: Bool
+    public var currency: CurrencyCode
+    public var settlementDate: Date
+    public var branchCode: String
+    public var memo: String?
+    public var productCode: String
+    public var channel: String
+    public var externalID: String
+    public var customerID: String
+    public var notes: [String]
+    public var closedAt: Date?
     public var status: EscrowAccrualRecordStatus
 
-    public init(id: String, requiresReview: Bool, riskScore: Double, feeAmount: Money, retryCount: Int64, branchCode: String, customerID: String, parentID: String?, counterpartyIBAN: String, productCode: String, exchangeRate: Double, externalID: String, isReconciled: Bool, status: EscrowAccrualRecordStatus) {
+    public init(id: String, postedAt: Date?, isReconciled: Bool, currency: CurrencyCode, settlementDate: Date, branchCode: String, memo: String?, productCode: String, channel: String, externalID: String, customerID: String, notes: [String], closedAt: Date?, status: EscrowAccrualRecordStatus) {
         self.id = id
-        self.requiresReview = requiresReview
-        self.riskScore = riskScore
-        self.feeAmount = feeAmount
-        self.retryCount = retryCount
-        self.branchCode = branchCode
-        self.customerID = customerID
-        self.parentID = parentID
-        self.counterpartyIBAN = counterpartyIBAN
-        self.productCode = productCode
-        self.exchangeRate = exchangeRate
-        self.externalID = externalID
+        self.postedAt = postedAt
         self.isReconciled = isReconciled
+        self.currency = currency
+        self.settlementDate = settlementDate
+        self.branchCode = branchCode
+        self.memo = memo
+        self.productCode = productCode
+        self.channel = channel
+        self.externalID = externalID
+        self.customerID = customerID
+        self.notes = notes
+        self.closedAt = closedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case requiresReview = "requires_review"
-        case riskScore = "risk_score"
-        case feeAmount = "fee_amount"
-        case retryCount = "retry_count"
-        case branchCode = "branch_code"
-        case customerID = "customer_i_d"
-        case parentID = "parent_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case productCode = "product_code"
-        case exchangeRate = "exchange_rate"
-        case externalID = "external_i_d"
+        case postedAt = "posted_at"
         case isReconciled = "is_reconciled"
+        case currency = "currency"
+        case settlementDate = "settlement_date"
+        case branchCode = "branch_code"
+        case memo = "memo"
+        case productCode = "product_code"
+        case channel = "channel"
+        case externalID = "external_i_d"
+        case customerID = "customer_i_d"
+        case notes = "notes"
+        case closedAt = "closed_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "requires_review", "risk_score", "fee_amount", "retry_count", "branch_code", "customer_i_d", "parent_i_d", "counterparty_i_b_a_n", "product_code", "exchange_rate", "external_i_d", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "posted_at", "is_reconciled", "currency", "settlement_date", "branch_code", "memo", "product_code", "channel", "external_i_d", "customer_i_d", "notes", "closed_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (requiresReview ? "Y" : "N"),
-            String(riskScore),
-            MoneyFormatter.format(feeAmount),
-            String(retryCount),
-            branchCode,
-            customerID,
-            (parentID ?? ""),
-            counterpartyIBAN,
-            productCode,
-            String(exchangeRate),
-            externalID,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             (isReconciled ? "Y" : "N"),
+            currency.rawValue,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            branchCode,
+            (memo ?? ""),
+            productCode,
+            channel,
+            externalID,
+            customerID,
+            notes.joined(separator: "|"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowAccrualRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(String(retryCount)) · \(branchCode) · \(customerID)"
+        "EscrowAccrualRecord \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(branchCode) · \(productCode) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowAccrualRecord {
         EscrowAccrualRecord(
             id: "\(prefix)-\(seed)",
-            requiresReview: seed % 2 == 0,
-            riskScore: Double(seed % 101) / 100.0,
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 14),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            isReconciled: seed % 3 == 0,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
             branchCode: "\(prefix)-4-\(seed)",
-            customerID: "\(prefix)-5-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            counterpartyIBAN: "\(prefix)-7-\(seed)",
-            productCode: "\(prefix)-8-\(seed)",
-            exchangeRate: Double(seed % 109) / 100.0,
-            externalID: "\(prefix)-10-\(seed)",
-            isReconciled: seed % 4 == 0,
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            productCode: "\(prefix)-6-\(seed)",
+            channel: "\(prefix)-7-\(seed)",
+            externalID: "\(prefix)-8-\(seed)",
+            customerID: "\(prefix)-9-\(seed)",
+            notes: ["10", "\(seed)"],
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
             status: EscrowAccrualRecordStatus.allCases[seed % EscrowAccrualRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowAccrualRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowAccrualRecord {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.productCode = Redaction.mask(productCode)
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> EscrowAccrualRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> EscrowAccrualRecord {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> EscrowAccrualRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> EscrowAccrualRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> EscrowAccrualRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> EscrowAccrualRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> EscrowAccrualRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> EscrowAccrualRecord {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> EscrowAccrualRecord {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> EscrowAccrualRecord {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> EscrowAccrualRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> EscrowAccrualRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowAccrualRecordStatus) -> EscrowAccrualRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case branchCode
+        case productCode
+        case channel
+        case externalID
+        case customerID
+    }
+
+    public static func sorted(_ records: [EscrowAccrualRecord], by key: SortKey, ascending: Bool = true) -> [EscrowAccrualRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+    }
+
+    public static func aggregate(_ records: [EscrowAccrualRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+        }
     }
 }
 

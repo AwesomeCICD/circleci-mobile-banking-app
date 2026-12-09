@@ -5,119 +5,276 @@ import BankingCore
 import Fees
 
 public enum OvernightRateTierStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case archived
-    case pending
-    case reversed
-    case active
-    case submitted
+    case expired
     case queued
+    case inReview
+    case failed
+    case draft
+    case pending
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived, .reversed: return true
+        case .expired, .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: OvernightRateTier.
-public struct OvernightRateTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightRateTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var productCode: String
-    public var approvedBy: String?
-    public var sequence: Int64
-    public var postedAt: Date?
+    public var region: String
     public var customerID: String
-    public var currency: CurrencyCode
-    public var tags: [String]
-    public var closedAt: Date?
-    public var effectiveAt: Date
-    public var availableBalance: Money
+    public var notes: [String]
+    public var isReconciled: Bool
+    public var postedAt: Date?
+    public var interestRate: Double
+    public var isPrimary: Bool
+    public var approvedBy: String?
+    public var parentID: String?
+    public var externalID: String
     public var status: OvernightRateTierStatus
 
-    public init(id: String, productCode: String, approvedBy: String?, sequence: Int64, postedAt: Date?, customerID: String, currency: CurrencyCode, tags: [String], closedAt: Date?, effectiveAt: Date, availableBalance: Money, status: OvernightRateTierStatus) {
+    public init(id: String, region: String, customerID: String, notes: [String], isReconciled: Bool, postedAt: Date?, interestRate: Double, isPrimary: Bool, approvedBy: String?, parentID: String?, externalID: String, status: OvernightRateTierStatus) {
         self.id = id
-        self.productCode = productCode
-        self.approvedBy = approvedBy
-        self.sequence = sequence
-        self.postedAt = postedAt
+        self.region = region
         self.customerID = customerID
-        self.currency = currency
-        self.tags = tags
-        self.closedAt = closedAt
-        self.effectiveAt = effectiveAt
-        self.availableBalance = availableBalance
+        self.notes = notes
+        self.isReconciled = isReconciled
+        self.postedAt = postedAt
+        self.interestRate = interestRate
+        self.isPrimary = isPrimary
+        self.approvedBy = approvedBy
+        self.parentID = parentID
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case productCode = "product_code"
-        case approvedBy = "approved_by"
-        case sequence = "sequence"
-        case postedAt = "posted_at"
+        case region = "region"
         case customerID = "customer_i_d"
-        case currency = "currency"
-        case tags = "tags"
-        case closedAt = "closed_at"
-        case effectiveAt = "effective_at"
-        case availableBalance = "available_balance"
+        case notes = "notes"
+        case isReconciled = "is_reconciled"
+        case postedAt = "posted_at"
+        case interestRate = "interest_rate"
+        case isPrimary = "is_primary"
+        case approvedBy = "approved_by"
+        case parentID = "parent_i_d"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "product_code", "approved_by", "sequence", "posted_at", "customer_i_d", "currency", "tags", "closed_at", "effective_at", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "region", "customer_i_d", "notes", "is_reconciled", "posted_at", "interest_rate", "is_primary", "approved_by", "parent_i_d", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            productCode,
-            (approvedBy ?? ""),
-            String(sequence),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            region,
             customerID,
-            currency.rawValue,
-            tags.joined(separator: "|"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
+            notes.joined(separator: "|"),
+            (isReconciled ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(interestRate),
+            (isPrimary ? "Y" : "N"),
+            (approvedBy ?? ""),
+            (parentID ?? ""),
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightRateTier \(id) [\(status.rawValue)] \(productCode) · \(String(sequence)) · \(customerID) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "OvernightRateTier \(id) [\(status.rawValue)] \(region) · \(customerID) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightRateTier {
         OvernightRateTier(
             id: "\(prefix)-\(seed)",
-            productCode: "\(prefix)-0-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            sequence: Int64(seed &* 13),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            customerID: "\(prefix)-4-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            tags: ["6", "\(seed)"],
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            region: "\(prefix)-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            notes: ["2", "\(seed)"],
+            isReconciled: seed % 2 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            interestRate: Double(seed % 105) / 100.0,
+            isPrimary: seed % 2 == 0,
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            externalID: "\(prefix)-9-\(seed)",
             status: OvernightRateTierStatus.allCases[seed % OvernightRateTierStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightRateTier) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightRateTier {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.notes = Redaction.mask(notes)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> OvernightRateTier {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> OvernightRateTier {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> OvernightRateTier {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> OvernightRateTier {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> OvernightRateTier {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> OvernightRateTier {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> OvernightRateTier {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> OvernightRateTier {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> OvernightRateTier {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> OvernightRateTier {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightRateTierStatus) -> OvernightRateTier {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case customerID
+        case interestRate
+        case externalID
+    }
+
+    public static func sorted(_ records: [OvernightRateTier], by key: SortKey, ascending: Bool = true) -> [OvernightRateTier] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightRateTier]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

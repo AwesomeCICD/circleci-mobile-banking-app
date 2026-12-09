@@ -4,110 +4,280 @@ import Foundation
 import BankingCore
 
 public enum BusinessReversalStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case cancelled
-    case draft
-    case failed
-    case inReview
+    case onHold
     case submitted
+    case failed
+    case active
+    case cancelled
+    case rejected
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .failed: return true
+        case .failed, .cancelled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: BusinessReversal.
-public struct BusinessReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BusinessReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var requiresReview: Bool
-    public var counterpartyIBAN: String
-    public var isReconciled: Bool
+    public var amount: Money
+    public var channel: String
+    public var postedAt: Date?
+    public var branchCode: String
     public var limitAmount: Money
     public var createdAt: Date
-    public var region: String
-    public var postedAt: Date?
-    public var effectiveAt: Date
-    public var customerID: String
+    public var riskScore: Double
+    public var parentID: String?
+    public var sequence: Int64
     public var status: BusinessReversalStatus
 
-    public init(id: String, requiresReview: Bool, counterpartyIBAN: String, isReconciled: Bool, limitAmount: Money, createdAt: Date, region: String, postedAt: Date?, effectiveAt: Date, customerID: String, status: BusinessReversalStatus) {
+    public init(id: String, amount: Money, channel: String, postedAt: Date?, branchCode: String, limitAmount: Money, createdAt: Date, riskScore: Double, parentID: String?, sequence: Int64, status: BusinessReversalStatus) {
         self.id = id
-        self.requiresReview = requiresReview
-        self.counterpartyIBAN = counterpartyIBAN
-        self.isReconciled = isReconciled
+        self.amount = amount
+        self.channel = channel
+        self.postedAt = postedAt
+        self.branchCode = branchCode
         self.limitAmount = limitAmount
         self.createdAt = createdAt
-        self.region = region
-        self.postedAt = postedAt
-        self.effectiveAt = effectiveAt
-        self.customerID = customerID
+        self.riskScore = riskScore
+        self.parentID = parentID
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case requiresReview = "requires_review"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case isReconciled = "is_reconciled"
+        case amount = "amount"
+        case channel = "channel"
+        case postedAt = "posted_at"
+        case branchCode = "branch_code"
         case limitAmount = "limit_amount"
         case createdAt = "created_at"
-        case region = "region"
-        case postedAt = "posted_at"
-        case effectiveAt = "effective_at"
-        case customerID = "customer_i_d"
+        case riskScore = "risk_score"
+        case parentID = "parent_i_d"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "requires_review", "counterparty_i_b_a_n", "is_reconciled", "limit_amount", "created_at", "region", "posted_at", "effective_at", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "channel", "posted_at", "branch_code", "limit_amount", "created_at", "risk_score", "parent_i_d", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (requiresReview ? "Y" : "N"),
-            counterpartyIBAN,
-            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(amount),
+            channel,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            branchCode,
             MoneyFormatter.format(limitAmount),
             String(Int(createdAt.timeIntervalSince1970)),
-            region,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            customerID,
+            String(riskScore),
+            (parentID ?? ""),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BusinessReversal \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(region)"
+        "BusinessReversal \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(channel) · \(branchCode) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "BUS") -> BusinessReversal {
         BusinessReversal(
             id: "\(prefix)-\(seed)",
-            requiresReview: seed % 2 == 0,
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            isReconciled: seed % 4 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            region: "\(prefix)-5-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            customerID: "\(prefix)-8-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-1-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            branchCode: "\(prefix)-3-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            riskScore: Double(seed % 106) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            sequence: Int64(seed &* 19),
             status: BusinessReversalStatus.allCases[seed % BusinessReversalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BusinessReversal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BusinessReversal {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BusinessReversal {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BusinessReversal {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BusinessReversal {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> BusinessReversal {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BusinessReversal {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> BusinessReversal {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> BusinessReversal {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BusinessReversal {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BusinessReversal {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: BusinessReversalStatus) -> BusinessReversal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case channel
+        case branchCode
+        case limitAmount
+        case createdAt
+        case riskScore
+        case sequence
+    }
+
+    public static func sorted(_ records: [BusinessReversal], by key: SortKey, ascending: Bool = true) -> [BusinessReversal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BusinessReversal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

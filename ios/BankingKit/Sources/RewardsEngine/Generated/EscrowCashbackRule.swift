@@ -5,139 +5,338 @@ import BankingCore
 import Payments
 
 public enum EscrowCashbackRuleStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case cancelled
-    case draft
+    case expired
     case onHold
-    case active
-    case inReview
-    case pending
+    case rejected
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .cancelled: return true
+        case .expired, .rejected, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: EscrowCashbackRule.
-public struct EscrowCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
-    public var retryCount: Int64
-    public var externalID: String
-    public var merchantCategoryCode: Int64
-    public var sequence: Int64
-    public var requiresReview: Bool
-    public var exchangeRate: Double
-    public var region: String
+    public var availableBalance: Money
+    public var productCode: String
     public var channel: String
-    public var settlementDate: Date
-    public var isReconciled: Bool
-    public var amount: Money
-    public var currency: CurrencyCode
+    public var requiresReview: Bool
+    public var retryCount: Int64
     public var createdAt: Date
+    public var sequence: Int64
+    public var parentID: String?
+    public var closedAt: Date?
+    public var isReconciled: Bool
+    public var accountNumber: String
+    public var effectiveAt: Date
+    public var reference: String
     public var status: EscrowCashbackRuleStatus
 
-    public init(id: String, effectiveAt: Date, retryCount: Int64, externalID: String, merchantCategoryCode: Int64, sequence: Int64, requiresReview: Bool, exchangeRate: Double, region: String, channel: String, settlementDate: Date, isReconciled: Bool, amount: Money, currency: CurrencyCode, createdAt: Date, status: EscrowCashbackRuleStatus) {
+    public init(id: String, availableBalance: Money, productCode: String, channel: String, requiresReview: Bool, retryCount: Int64, createdAt: Date, sequence: Int64, parentID: String?, closedAt: Date?, isReconciled: Bool, accountNumber: String, effectiveAt: Date, reference: String, status: EscrowCashbackRuleStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
-        self.retryCount = retryCount
-        self.externalID = externalID
-        self.merchantCategoryCode = merchantCategoryCode
-        self.sequence = sequence
-        self.requiresReview = requiresReview
-        self.exchangeRate = exchangeRate
-        self.region = region
+        self.availableBalance = availableBalance
+        self.productCode = productCode
         self.channel = channel
-        self.settlementDate = settlementDate
-        self.isReconciled = isReconciled
-        self.amount = amount
-        self.currency = currency
+        self.requiresReview = requiresReview
+        self.retryCount = retryCount
         self.createdAt = createdAt
+        self.sequence = sequence
+        self.parentID = parentID
+        self.closedAt = closedAt
+        self.isReconciled = isReconciled
+        self.accountNumber = accountNumber
+        self.effectiveAt = effectiveAt
+        self.reference = reference
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
-        case retryCount = "retry_count"
-        case externalID = "external_i_d"
-        case merchantCategoryCode = "merchant_category_code"
-        case sequence = "sequence"
-        case requiresReview = "requires_review"
-        case exchangeRate = "exchange_rate"
-        case region = "region"
+        case availableBalance = "available_balance"
+        case productCode = "product_code"
         case channel = "channel"
-        case settlementDate = "settlement_date"
-        case isReconciled = "is_reconciled"
-        case amount = "amount"
-        case currency = "currency"
+        case requiresReview = "requires_review"
+        case retryCount = "retry_count"
         case createdAt = "created_at"
+        case sequence = "sequence"
+        case parentID = "parent_i_d"
+        case closedAt = "closed_at"
+        case isReconciled = "is_reconciled"
+        case accountNumber = "account_number"
+        case effectiveAt = "effective_at"
+        case reference = "reference"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "retry_count", "external_i_d", "merchant_category_code", "sequence", "requires_review", "exchange_rate", "region", "channel", "settlement_date", "is_reconciled", "amount", "currency", "created_at", "status"]
+    public static let csvHeader: [String] = ["id", "available_balance", "product_code", "channel", "requires_review", "retry_count", "created_at", "sequence", "parent_i_d", "closed_at", "is_reconciled", "account_number", "effective_at", "reference", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(retryCount),
-            externalID,
-            String(merchantCategoryCode),
-            String(sequence),
-            (requiresReview ? "Y" : "N"),
-            String(exchangeRate),
-            region,
+            MoneyFormatter.format(availableBalance),
+            productCode,
             channel,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(amount),
-            currency.rawValue,
+            (requiresReview ? "Y" : "N"),
+            String(retryCount),
             String(Int(createdAt.timeIntervalSince1970)),
+            String(sequence),
+            (parentID ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (isReconciled ? "Y" : "N"),
+            accountNumber,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            reference,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowCashbackRule \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(retryCount)) · \(externalID) · \(String(merchantCategoryCode))"
+        "EscrowCashbackRule \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(productCode) · \(channel) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowCashbackRule {
         EscrowCashbackRule(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            retryCount: Int64(seed &* 12),
-            externalID: "\(prefix)-2-\(seed)",
-            merchantCategoryCode: Int64(seed &* 14),
-            sequence: Int64(seed &* 15),
-            requiresReview: seed % 4 == 0,
-            exchangeRate: Double(seed % 106) / 100.0,
-            region: "\(prefix)-7-\(seed)",
-            channel: "\(prefix)-8-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            isReconciled: seed % 3 == 0,
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
+            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-1-\(seed)",
+            channel: "\(prefix)-2-\(seed)",
+            requiresReview: seed % 2 == 0,
+            retryCount: Int64(seed &* 15),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            sequence: Int64(seed &* 17),
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            isReconciled: seed % 2 == 0,
+            accountNumber: "\(prefix)-10-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            reference: "\(prefix)-12-\(seed)",
             status: EscrowCashbackRuleStatus.allCases[seed % EscrowCashbackRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowCashbackRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowCashbackRule {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> EscrowCashbackRule {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> EscrowCashbackRule {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> EscrowCashbackRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> EscrowCashbackRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> EscrowCashbackRule {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> EscrowCashbackRule {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> EscrowCashbackRule {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> EscrowCashbackRule {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> EscrowCashbackRule {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> EscrowCashbackRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> EscrowCashbackRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> EscrowCashbackRule {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> EscrowCashbackRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowCashbackRuleStatus) -> EscrowCashbackRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case productCode
+        case channel
+        case retryCount
+        case createdAt
+        case sequence
+        case accountNumber
+        case effectiveAt
+        case reference
+    }
+
+    public static func sorted(_ records: [EscrowCashbackRule], by key: SortKey, ascending: Bool = true) -> [EscrowCashbackRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowCashbackRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

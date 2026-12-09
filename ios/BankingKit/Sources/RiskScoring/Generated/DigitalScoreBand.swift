@@ -6,136 +6,254 @@ import Cards
 import Limits
 
 public enum DigitalScoreBandStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case failed
-    case onHold
     case settled
+    case archived
+    case submitted
     case cancelled
-    case queued
-    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed, .settled, .cancelled: return true
+        case .settled, .archived, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: DigitalScoreBand.
-public struct DigitalScoreBand: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalScoreBand: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var approvedBy: String?
-    public var productCode: String
-    public var effectiveAt: Date
-    public var counterpartyIBAN: String
-    public var interestRate: Double
-    public var limitAmount: Money
-    public var currency: CurrencyCode
-    public var isPrimary: Bool
-    public var riskScore: Double
-    public var region: String
-    public var customerID: String
+    public var notes: [String]
+    public var memo: String?
+    public var channel: String
+    public var parentID: String?
     public var closedAt: Date?
+    public var requiresReview: Bool
+    public var externalID: String
+    public var availableBalance: Money
+    public var currency: CurrencyCode
     public var status: DigitalScoreBandStatus
 
-    public init(id: String, branchCode: String, approvedBy: String?, productCode: String, effectiveAt: Date, counterpartyIBAN: String, interestRate: Double, limitAmount: Money, currency: CurrencyCode, isPrimary: Bool, riskScore: Double, region: String, customerID: String, closedAt: Date?, status: DigitalScoreBandStatus) {
+    public init(id: String, notes: [String], memo: String?, channel: String, parentID: String?, closedAt: Date?, requiresReview: Bool, externalID: String, availableBalance: Money, currency: CurrencyCode, status: DigitalScoreBandStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.approvedBy = approvedBy
-        self.productCode = productCode
-        self.effectiveAt = effectiveAt
-        self.counterpartyIBAN = counterpartyIBAN
-        self.interestRate = interestRate
-        self.limitAmount = limitAmount
-        self.currency = currency
-        self.isPrimary = isPrimary
-        self.riskScore = riskScore
-        self.region = region
-        self.customerID = customerID
+        self.notes = notes
+        self.memo = memo
+        self.channel = channel
+        self.parentID = parentID
         self.closedAt = closedAt
+        self.requiresReview = requiresReview
+        self.externalID = externalID
+        self.availableBalance = availableBalance
+        self.currency = currency
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case approvedBy = "approved_by"
-        case productCode = "product_code"
-        case effectiveAt = "effective_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case interestRate = "interest_rate"
-        case limitAmount = "limit_amount"
-        case currency = "currency"
-        case isPrimary = "is_primary"
-        case riskScore = "risk_score"
-        case region = "region"
-        case customerID = "customer_i_d"
+        case notes = "notes"
+        case memo = "memo"
+        case channel = "channel"
+        case parentID = "parent_i_d"
         case closedAt = "closed_at"
+        case requiresReview = "requires_review"
+        case externalID = "external_i_d"
+        case availableBalance = "available_balance"
+        case currency = "currency"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "approved_by", "product_code", "effective_at", "counterparty_i_b_a_n", "interest_rate", "limit_amount", "currency", "is_primary", "risk_score", "region", "customer_i_d", "closed_at", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "memo", "channel", "parent_i_d", "closed_at", "requires_review", "external_i_d", "available_balance", "currency", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            (approvedBy ?? ""),
-            productCode,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            counterpartyIBAN,
-            String(interestRate),
-            MoneyFormatter.format(limitAmount),
-            currency.rawValue,
-            (isPrimary ? "Y" : "N"),
-            String(riskScore),
-            region,
-            customerID,
+            notes.joined(separator: "|"),
+            (memo ?? ""),
+            channel,
+            (parentID ?? ""),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (requiresReview ? "Y" : "N"),
+            externalID,
+            MoneyFormatter.format(availableBalance),
+            currency.rawValue,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalScoreBand \(id) [\(status.rawValue)] \(branchCode) · \(productCode) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(counterpartyIBAN)"
+        "DigitalScoreBand \(id) [\(status.rawValue)] \(channel) · \(externalID) · \(MoneyFormatter.format(availableBalance))"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalScoreBand {
         DigitalScoreBand(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            productCode: "\(prefix)-2-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            interestRate: Double(seed % 105) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            notes: ["0", "\(seed)"],
+            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            channel: "\(prefix)-2-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            requiresReview: seed % 4 == 0,
+            externalID: "\(prefix)-6-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            isPrimary: seed % 4 == 0,
-            riskScore: Double(seed % 109) / 100.0,
-            region: "\(prefix)-10-\(seed)",
-            customerID: "\(prefix)-11-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
             status: DigitalScoreBandStatus.allCases[seed % DigitalScoreBandStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalScoreBand) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalScoreBand {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DigitalScoreBand {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DigitalScoreBand {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DigitalScoreBand {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DigitalScoreBand {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DigitalScoreBand {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DigitalScoreBand {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DigitalScoreBand {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DigitalScoreBand {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DigitalScoreBand {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalScoreBandStatus) -> DigitalScoreBand {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case externalID
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [DigitalScoreBand], by key: SortKey, ascending: Bool = true) -> [DigitalScoreBand] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalScoreBand]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

@@ -6,136 +6,272 @@ import Cards
 import Limits
 
 public enum CorporateDeviceFingerprintStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
     case active
-    case submitted
-    case approved
-    case queued
-    case expired
+    case settled
+    case reversed
     case inReview
-    case draft
+    case rejected
+    case onHold
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .expired: return true
+        case .settled, .reversed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: CorporateDeviceFingerprint.
-public struct CorporateDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CorporateDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var riskScore: Double
-    public var exchangeRate: Double
-    public var parentID: String?
-    public var sequence: Int64
-    public var feeAmount: Money
-    public var interestRate: Double
-    public var isPrimary: Bool
-    public var accountNumber: String
-    public var memo: String?
-    public var retryCount: Int64
+    public var createdAt: Date
     public var settlementDate: Date
-    public var requiresReview: Bool
+    public var notes: [String]
+    public var effectiveAt: Date
+    public var amount: Money
+    public var retryCount: Int64
+    public var productCode: String
     public var currency: CurrencyCode
+    public var feeAmount: Money
     public var status: CorporateDeviceFingerprintStatus
 
-    public init(id: String, riskScore: Double, exchangeRate: Double, parentID: String?, sequence: Int64, feeAmount: Money, interestRate: Double, isPrimary: Bool, accountNumber: String, memo: String?, retryCount: Int64, settlementDate: Date, requiresReview: Bool, currency: CurrencyCode, status: CorporateDeviceFingerprintStatus) {
+    public init(id: String, createdAt: Date, settlementDate: Date, notes: [String], effectiveAt: Date, amount: Money, retryCount: Int64, productCode: String, currency: CurrencyCode, feeAmount: Money, status: CorporateDeviceFingerprintStatus) {
         self.id = id
-        self.riskScore = riskScore
-        self.exchangeRate = exchangeRate
-        self.parentID = parentID
-        self.sequence = sequence
-        self.feeAmount = feeAmount
-        self.interestRate = interestRate
-        self.isPrimary = isPrimary
-        self.accountNumber = accountNumber
-        self.memo = memo
-        self.retryCount = retryCount
+        self.createdAt = createdAt
         self.settlementDate = settlementDate
-        self.requiresReview = requiresReview
+        self.notes = notes
+        self.effectiveAt = effectiveAt
+        self.amount = amount
+        self.retryCount = retryCount
+        self.productCode = productCode
         self.currency = currency
+        self.feeAmount = feeAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case riskScore = "risk_score"
-        case exchangeRate = "exchange_rate"
-        case parentID = "parent_i_d"
-        case sequence = "sequence"
-        case feeAmount = "fee_amount"
-        case interestRate = "interest_rate"
-        case isPrimary = "is_primary"
-        case accountNumber = "account_number"
-        case memo = "memo"
-        case retryCount = "retry_count"
+        case createdAt = "created_at"
         case settlementDate = "settlement_date"
-        case requiresReview = "requires_review"
+        case notes = "notes"
+        case effectiveAt = "effective_at"
+        case amount = "amount"
+        case retryCount = "retry_count"
+        case productCode = "product_code"
         case currency = "currency"
+        case feeAmount = "fee_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "risk_score", "exchange_rate", "parent_i_d", "sequence", "fee_amount", "interest_rate", "is_primary", "account_number", "memo", "retry_count", "settlement_date", "requires_review", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "settlement_date", "notes", "effective_at", "amount", "retry_count", "product_code", "currency", "fee_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(riskScore),
-            String(exchangeRate),
-            (parentID ?? ""),
-            String(sequence),
-            MoneyFormatter.format(feeAmount),
-            String(interestRate),
-            (isPrimary ? "Y" : "N"),
-            accountNumber,
-            (memo ?? ""),
-            String(retryCount),
+            String(Int(createdAt.timeIntervalSince1970)),
             String(Int(settlementDate.timeIntervalSince1970)),
-            (requiresReview ? "Y" : "N"),
+            notes.joined(separator: "|"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            MoneyFormatter.format(amount),
+            String(retryCount),
+            productCode,
             currency.rawValue,
+            MoneyFormatter.format(feeAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CorporateDeviceFingerprint \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(feeAmount)) · \(accountNumber) · \(String(retryCount))"
+        "CorporateDeviceFingerprint \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "COR") -> CorporateDeviceFingerprint {
         CorporateDeviceFingerprint(
             id: "\(prefix)-\(seed)",
-            riskScore: Double(seed % 100) / 100.0,
-            exchangeRate: Double(seed % 101) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            sequence: Int64(seed &* 14),
-            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 105) / 100.0,
-            isPrimary: seed % 2 == 0,
-            accountNumber: "\(prefix)-7-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            retryCount: Int64(seed &* 20),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            requiresReview: seed % 4 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            notes: ["2", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 16),
+            productCode: "\(prefix)-6-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
             status: CorporateDeviceFingerprintStatus.allCases[seed % CorporateDeviceFingerprintStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CorporateDeviceFingerprint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CorporateDeviceFingerprint {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CorporateDeviceFingerprint {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> CorporateDeviceFingerprint {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CorporateDeviceFingerprint {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CorporateDeviceFingerprint {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CorporateDeviceFingerprint {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CorporateDeviceFingerprint {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CorporateDeviceFingerprint {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CorporateDeviceFingerprint {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> CorporateDeviceFingerprint {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: CorporateDeviceFingerprintStatus) -> CorporateDeviceFingerprint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case settlementDate
+        case effectiveAt
+        case amount
+        case retryCount
+        case productCode
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [CorporateDeviceFingerprint], by key: SortKey, ascending: Bool = true) -> [CorporateDeviceFingerprint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CorporateDeviceFingerprint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

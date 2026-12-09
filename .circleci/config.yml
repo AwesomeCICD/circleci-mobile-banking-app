@@ -5,7 +5,7 @@ parameters:
   # the next run of the build-tool-cache-demo workflow start completely cold.
   ios-cache-epoch:
     type: string
-    default: "1"
+    default: "2"
 
 # Demo pipeline — mirrors the Chunk Sidecar gates 1:1 so that "sidecar green"
 # reliably means "CI green". Gate order matches .chunk/config.json:

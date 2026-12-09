@@ -6,140 +6,266 @@ import Cards
 import Limits
 
 public enum RecurringChargebackRecordStatus: String, Codable, CaseIterable, Sendable {
-    case failed
-    case settled
-    case onHold
+    case inReview
     case archived
-    case cancelled
+    case draft
+    case queued
+    case onHold
+    case failed
     case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .settled, .archived, .cancelled: return true
+        case .archived, .failed: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: RecurringChargebackRecord.
-public struct RecurringChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringChargebackRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var tags: [String]
-    public var feeAmount: Money
-    public var counterpartyIBAN: String
-    public var limitAmount: Money
-    public var interestRate: Double
-    public var exchangeRate: Double
-    public var effectiveAt: Date
+    public var memo: String?
+    public var sequence: Int64
     public var currency: CurrencyCode
-    public var createdAt: Date
-    public var reference: String
-    public var isReconciled: Bool
-    public var channel: String
-    public var postedAt: Date?
-    public var merchantCategoryCode: Int64
+    public var limitAmount: Money
+    public var settlementDate: Date
+    public var parentID: String?
+    public var region: String
+    public var closedAt: Date?
+    public var productCode: String
     public var status: RecurringChargebackRecordStatus
 
-    public init(id: String, tags: [String], feeAmount: Money, counterpartyIBAN: String, limitAmount: Money, interestRate: Double, exchangeRate: Double, effectiveAt: Date, currency: CurrencyCode, createdAt: Date, reference: String, isReconciled: Bool, channel: String, postedAt: Date?, merchantCategoryCode: Int64, status: RecurringChargebackRecordStatus) {
+    public init(id: String, memo: String?, sequence: Int64, currency: CurrencyCode, limitAmount: Money, settlementDate: Date, parentID: String?, region: String, closedAt: Date?, productCode: String, status: RecurringChargebackRecordStatus) {
         self.id = id
-        self.tags = tags
-        self.feeAmount = feeAmount
-        self.counterpartyIBAN = counterpartyIBAN
-        self.limitAmount = limitAmount
-        self.interestRate = interestRate
-        self.exchangeRate = exchangeRate
-        self.effectiveAt = effectiveAt
+        self.memo = memo
+        self.sequence = sequence
         self.currency = currency
-        self.createdAt = createdAt
-        self.reference = reference
-        self.isReconciled = isReconciled
-        self.channel = channel
-        self.postedAt = postedAt
-        self.merchantCategoryCode = merchantCategoryCode
+        self.limitAmount = limitAmount
+        self.settlementDate = settlementDate
+        self.parentID = parentID
+        self.region = region
+        self.closedAt = closedAt
+        self.productCode = productCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case tags = "tags"
-        case feeAmount = "fee_amount"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case limitAmount = "limit_amount"
-        case interestRate = "interest_rate"
-        case exchangeRate = "exchange_rate"
-        case effectiveAt = "effective_at"
+        case memo = "memo"
+        case sequence = "sequence"
         case currency = "currency"
-        case createdAt = "created_at"
-        case reference = "reference"
-        case isReconciled = "is_reconciled"
-        case channel = "channel"
-        case postedAt = "posted_at"
-        case merchantCategoryCode = "merchant_category_code"
+        case limitAmount = "limit_amount"
+        case settlementDate = "settlement_date"
+        case parentID = "parent_i_d"
+        case region = "region"
+        case closedAt = "closed_at"
+        case productCode = "product_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "tags", "fee_amount", "counterparty_i_b_a_n", "limit_amount", "interest_rate", "exchange_rate", "effective_at", "currency", "created_at", "reference", "is_reconciled", "channel", "posted_at", "merchant_category_code", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "sequence", "currency", "limit_amount", "settlement_date", "parent_i_d", "region", "closed_at", "product_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(feeAmount),
-            counterpartyIBAN,
-            MoneyFormatter.format(limitAmount),
-            String(interestRate),
-            String(exchangeRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            (memo ?? ""),
+            String(sequence),
             currency.rawValue,
-            String(Int(createdAt.timeIntervalSince1970)),
-            reference,
-            (isReconciled ? "Y" : "N"),
-            channel,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(merchantCategoryCode),
+            MoneyFormatter.format(limitAmount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (parentID ?? ""),
+            region,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            productCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringChargebackRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(counterpartyIBAN) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "RecurringChargebackRecord \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringChargebackRecord {
         RecurringChargebackRecord(
             id: "\(prefix)-\(seed)",
-            tags: ["0", "\(seed)"],
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 104) / 100.0,
-            exchangeRate: Double(seed % 105) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            sequence: Int64(seed &* 12),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            reference: "\(prefix)-9-\(seed)",
-            isReconciled: seed % 3 == 0,
-            channel: "\(prefix)-11-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
-            merchantCategoryCode: Int64(seed &* 24),
+            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            region: "\(prefix)-6-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            productCode: "\(prefix)-8-\(seed)",
             status: RecurringChargebackRecordStatus.allCases[seed % RecurringChargebackRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringChargebackRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringChargebackRecord {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        copy.region = Redaction.mask(region)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RecurringChargebackRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RecurringChargebackRecord {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RecurringChargebackRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RecurringChargebackRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RecurringChargebackRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RecurringChargebackRecord {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RecurringChargebackRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> RecurringChargebackRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RecurringChargebackRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringChargebackRecordStatus) -> RecurringChargebackRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case limitAmount
+        case settlementDate
+        case region
+        case productCode
+    }
+
+    public static func sorted(_ records: [RecurringChargebackRecord], by key: SortKey, ascending: Bool = true) -> [RecurringChargebackRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringChargebackRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

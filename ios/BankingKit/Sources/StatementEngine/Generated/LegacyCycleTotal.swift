@@ -5,123 +5,313 @@ import BankingCore
 import AccountLedger
 
 public enum LegacyCycleTotalStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case queued
     case cancelled
-    case active
-    case rejected
-    case draft
+    case failed
+    case pending
+    case approved
+    case archived
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .rejected: return true
+        case .cancelled, .failed, .archived: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: LegacyCycleTotal.
-public struct LegacyCycleTotal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyCycleTotal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var requiresReview: Bool
-    public var merchantCategoryCode: Int64
-    public var customerID: String
-    public var effectiveAt: Date
-    public var exchangeRate: Double
-    public var limitAmount: Money
-    public var interestRate: Double
     public var feeAmount: Money
+    public var reference: String
     public var retryCount: Int64
-    public var counterpartyIBAN: String
+    public var settlementDate: Date
+    public var productCode: String
+    public var accountNumber: String
+    public var isReconciled: Bool
+    public var branchCode: String
+    public var limitAmount: Money
+    public var channel: String
+    public var tags: [String]
     public var status: LegacyCycleTotalStatus
 
-    public init(id: String, isPrimary: Bool, requiresReview: Bool, merchantCategoryCode: Int64, customerID: String, effectiveAt: Date, exchangeRate: Double, limitAmount: Money, interestRate: Double, feeAmount: Money, retryCount: Int64, counterpartyIBAN: String, status: LegacyCycleTotalStatus) {
+    public init(id: String, feeAmount: Money, reference: String, retryCount: Int64, settlementDate: Date, productCode: String, accountNumber: String, isReconciled: Bool, branchCode: String, limitAmount: Money, channel: String, tags: [String], status: LegacyCycleTotalStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.requiresReview = requiresReview
-        self.merchantCategoryCode = merchantCategoryCode
-        self.customerID = customerID
-        self.effectiveAt = effectiveAt
-        self.exchangeRate = exchangeRate
-        self.limitAmount = limitAmount
-        self.interestRate = interestRate
         self.feeAmount = feeAmount
+        self.reference = reference
         self.retryCount = retryCount
-        self.counterpartyIBAN = counterpartyIBAN
+        self.settlementDate = settlementDate
+        self.productCode = productCode
+        self.accountNumber = accountNumber
+        self.isReconciled = isReconciled
+        self.branchCode = branchCode
+        self.limitAmount = limitAmount
+        self.channel = channel
+        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case requiresReview = "requires_review"
-        case merchantCategoryCode = "merchant_category_code"
-        case customerID = "customer_i_d"
-        case effectiveAt = "effective_at"
-        case exchangeRate = "exchange_rate"
-        case limitAmount = "limit_amount"
-        case interestRate = "interest_rate"
         case feeAmount = "fee_amount"
+        case reference = "reference"
         case retryCount = "retry_count"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case settlementDate = "settlement_date"
+        case productCode = "product_code"
+        case accountNumber = "account_number"
+        case isReconciled = "is_reconciled"
+        case branchCode = "branch_code"
+        case limitAmount = "limit_amount"
+        case channel = "channel"
+        case tags = "tags"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "requires_review", "merchant_category_code", "customer_i_d", "effective_at", "exchange_rate", "limit_amount", "interest_rate", "fee_amount", "retry_count", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "fee_amount", "reference", "retry_count", "settlement_date", "product_code", "account_number", "is_reconciled", "branch_code", "limit_amount", "channel", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            (requiresReview ? "Y" : "N"),
-            String(merchantCategoryCode),
-            customerID,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(exchangeRate),
-            MoneyFormatter.format(limitAmount),
-            String(interestRate),
             MoneyFormatter.format(feeAmount),
+            reference,
             String(retryCount),
-            counterpartyIBAN,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            productCode,
+            accountNumber,
+            (isReconciled ? "Y" : "N"),
+            branchCode,
+            MoneyFormatter.format(limitAmount),
+            channel,
+            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacyCycleTotal \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(customerID) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount))"
+        "LegacyCycleTotal \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(reference) · \(String(retryCount)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacyCycleTotal {
         LegacyCycleTotal(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            requiresReview: seed % 3 == 0,
-            merchantCategoryCode: Int64(seed &* 13),
-            customerID: "\(prefix)-3-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            exchangeRate: Double(seed % 105) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 107) / 100.0,
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 20),
-            counterpartyIBAN: "\(prefix)-10-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-1-\(seed)",
+            retryCount: Int64(seed &* 13),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            productCode: "\(prefix)-4-\(seed)",
+            accountNumber: "\(prefix)-5-\(seed)",
+            isReconciled: seed % 2 == 0,
+            branchCode: "\(prefix)-7-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-9-\(seed)",
+            tags: ["10", "\(seed)"],
             status: LegacyCycleTotalStatus.allCases[seed % LegacyCycleTotalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyCycleTotal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyCycleTotal {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.productCode = Redaction.mask(productCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> LegacyCycleTotal {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> LegacyCycleTotal {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> LegacyCycleTotal {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> LegacyCycleTotal {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> LegacyCycleTotal {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> LegacyCycleTotal {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> LegacyCycleTotal {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> LegacyCycleTotal {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> LegacyCycleTotal {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> LegacyCycleTotal {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> LegacyCycleTotal {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyCycleTotalStatus) -> LegacyCycleTotal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case reference
+        case retryCount
+        case settlementDate
+        case productCode
+        case accountNumber
+        case branchCode
+        case limitAmount
+        case channel
+    }
+
+    public static func sorted(_ records: [LegacyCycleTotal], by key: SortKey, ascending: Bool = true) -> [LegacyCycleTotal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyCycleTotal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

@@ -5,120 +5,300 @@ import BankingCore
 import Fees
 
 public enum ConsumerOverdraftPlanStatus: String, Codable, CaseIterable, Sendable {
-    case queued
-    case active
-    case draft
+    case inReview
     case submitted
+    case archived
+    case reversed
+    case expired
+    case approved
 
     public var isTerminal: Bool {
         switch self {
+        case .archived, .reversed, .expired: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: ConsumerOverdraftPlan.
-public struct ConsumerOverdraftPlan: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerOverdraftPlan: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var settlementDate: Date
-    public var exchangeRate: Double
-    public var closedAt: Date?
-    public var parentID: String?
-    public var isPrimary: Bool
-    public var limitAmount: Money
-    public var currency: CurrencyCode
-    public var riskScore: Double
+    public var merchantCategoryCode: Int64
     public var sequence: Int64
-    public var accountNumber: String
+    public var isPrimary: Bool
+    public var memo: String?
+    public var availableBalance: Money
+    public var branchCode: String
+    public var riskScore: Double
+    public var amount: Money
+    public var counterpartyIBAN: String
+    public var effectiveAt: Date
     public var status: ConsumerOverdraftPlanStatus
 
-    public init(id: String, amount: Money, settlementDate: Date, exchangeRate: Double, closedAt: Date?, parentID: String?, isPrimary: Bool, limitAmount: Money, currency: CurrencyCode, riskScore: Double, sequence: Int64, accountNumber: String, status: ConsumerOverdraftPlanStatus) {
+    public init(id: String, merchantCategoryCode: Int64, sequence: Int64, isPrimary: Bool, memo: String?, availableBalance: Money, branchCode: String, riskScore: Double, amount: Money, counterpartyIBAN: String, effectiveAt: Date, status: ConsumerOverdraftPlanStatus) {
         self.id = id
-        self.amount = amount
-        self.settlementDate = settlementDate
-        self.exchangeRate = exchangeRate
-        self.closedAt = closedAt
-        self.parentID = parentID
-        self.isPrimary = isPrimary
-        self.limitAmount = limitAmount
-        self.currency = currency
-        self.riskScore = riskScore
+        self.merchantCategoryCode = merchantCategoryCode
         self.sequence = sequence
-        self.accountNumber = accountNumber
+        self.isPrimary = isPrimary
+        self.memo = memo
+        self.availableBalance = availableBalance
+        self.branchCode = branchCode
+        self.riskScore = riskScore
+        self.amount = amount
+        self.counterpartyIBAN = counterpartyIBAN
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case settlementDate = "settlement_date"
-        case exchangeRate = "exchange_rate"
-        case closedAt = "closed_at"
-        case parentID = "parent_i_d"
-        case isPrimary = "is_primary"
-        case limitAmount = "limit_amount"
-        case currency = "currency"
-        case riskScore = "risk_score"
+        case merchantCategoryCode = "merchant_category_code"
         case sequence = "sequence"
-        case accountNumber = "account_number"
+        case isPrimary = "is_primary"
+        case memo = "memo"
+        case availableBalance = "available_balance"
+        case branchCode = "branch_code"
+        case riskScore = "risk_score"
+        case amount = "amount"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "settlement_date", "exchange_rate", "closed_at", "parent_i_d", "is_primary", "limit_amount", "currency", "risk_score", "sequence", "account_number", "status"]
+    public static let csvHeader: [String] = ["id", "merchant_category_code", "sequence", "is_primary", "memo", "available_balance", "branch_code", "risk_score", "amount", "counterparty_i_b_a_n", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(exchangeRate),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (parentID ?? ""),
-            (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(limitAmount),
-            currency.rawValue,
-            String(riskScore),
+            String(merchantCategoryCode),
             String(sequence),
-            accountNumber,
+            (isPrimary ? "Y" : "N"),
+            (memo ?? ""),
+            MoneyFormatter.format(availableBalance),
+            branchCode,
+            String(riskScore),
+            MoneyFormatter.format(amount),
+            counterpartyIBAN,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerOverdraftPlan \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(String(sequence))"
+        "ConsumerOverdraftPlan \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(String(sequence)) · \(MoneyFormatter.format(availableBalance)) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerOverdraftPlan {
         ConsumerOverdraftPlan(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            exchangeRate: Double(seed % 102) / 100.0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            merchantCategoryCode: Int64(seed &* 11),
+            sequence: Int64(seed &* 12),
             isPrimary: seed % 4 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            riskScore: Double(seed % 108) / 100.0,
-            sequence: Int64(seed &* 20),
-            accountNumber: "\(prefix)-10-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            branchCode: "\(prefix)-5-\(seed)",
+            riskScore: Double(seed % 106) / 100.0,
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
             status: ConsumerOverdraftPlanStatus.allCases[seed % ConsumerOverdraftPlanStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerOverdraftPlan) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerOverdraftPlanStatus) -> ConsumerOverdraftPlan {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case merchantCategoryCode
+        case sequence
+        case availableBalance
+        case branchCode
+        case riskScore
+        case amount
+        case counterpartyIBAN
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [ConsumerOverdraftPlan], by key: SortKey, ascending: Bool = true) -> [ConsumerOverdraftPlan] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerOverdraftPlan]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

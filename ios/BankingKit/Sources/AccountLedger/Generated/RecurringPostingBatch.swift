@@ -4,124 +4,268 @@ import Foundation
 import BankingCore
 
 public enum RecurringPostingBatchStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case approved
-    case draft
-    case rejected
-    case queued
+    case cancelled
     case reversed
+    case draft
+    case pending
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .rejected, .reversed: return true
+        case .cancelled, .reversed, .expired: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: RecurringPostingBatch.
-public struct RecurringPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringPostingBatch: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var reference: String
-    public var memo: String?
-    public var channel: String
-    public var accountNumber: String
-    public var notes: [String]
-    public var tags: [String]
+    public var customerID: String
+    public var limitAmount: Money
+    public var parentID: String?
+    public var currency: CurrencyCode
     public var requiresReview: Bool
-    public var postedAt: Date?
-    public var isReconciled: Bool
-    public var availableBalance: Money
+    public var merchantCategoryCode: Int64
+    public var accountNumber: String
     public var feeAmount: Money
+    public var approvedBy: String?
     public var status: RecurringPostingBatchStatus
 
-    public init(id: String, reference: String, memo: String?, channel: String, accountNumber: String, notes: [String], tags: [String], requiresReview: Bool, postedAt: Date?, isReconciled: Bool, availableBalance: Money, feeAmount: Money, status: RecurringPostingBatchStatus) {
+    public init(id: String, customerID: String, limitAmount: Money, parentID: String?, currency: CurrencyCode, requiresReview: Bool, merchantCategoryCode: Int64, accountNumber: String, feeAmount: Money, approvedBy: String?, status: RecurringPostingBatchStatus) {
         self.id = id
-        self.reference = reference
-        self.memo = memo
-        self.channel = channel
-        self.accountNumber = accountNumber
-        self.notes = notes
-        self.tags = tags
+        self.customerID = customerID
+        self.limitAmount = limitAmount
+        self.parentID = parentID
+        self.currency = currency
         self.requiresReview = requiresReview
-        self.postedAt = postedAt
-        self.isReconciled = isReconciled
-        self.availableBalance = availableBalance
+        self.merchantCategoryCode = merchantCategoryCode
+        self.accountNumber = accountNumber
         self.feeAmount = feeAmount
+        self.approvedBy = approvedBy
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case reference = "reference"
-        case memo = "memo"
-        case channel = "channel"
-        case accountNumber = "account_number"
-        case notes = "notes"
-        case tags = "tags"
+        case customerID = "customer_i_d"
+        case limitAmount = "limit_amount"
+        case parentID = "parent_i_d"
+        case currency = "currency"
         case requiresReview = "requires_review"
-        case postedAt = "posted_at"
-        case isReconciled = "is_reconciled"
-        case availableBalance = "available_balance"
+        case merchantCategoryCode = "merchant_category_code"
+        case accountNumber = "account_number"
         case feeAmount = "fee_amount"
+        case approvedBy = "approved_by"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "memo", "channel", "account_number", "notes", "tags", "requires_review", "posted_at", "is_reconciled", "available_balance", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "limit_amount", "parent_i_d", "currency", "requires_review", "merchant_category_code", "account_number", "fee_amount", "approved_by", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            reference,
-            (memo ?? ""),
-            channel,
-            accountNumber,
-            notes.joined(separator: "|"),
-            tags.joined(separator: "|"),
+            customerID,
+            MoneyFormatter.format(limitAmount),
+            (parentID ?? ""),
+            currency.rawValue,
             (requiresReview ? "Y" : "N"),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(availableBalance),
+            String(merchantCategoryCode),
+            accountNumber,
             MoneyFormatter.format(feeAmount),
+            (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringPostingBatch \(id) [\(status.rawValue)] \(reference) · \(channel) · \(accountNumber) · \(MoneyFormatter.format(availableBalance))"
+        "RecurringPostingBatch \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(limitAmount)) · \(String(merchantCategoryCode)) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringPostingBatch {
         RecurringPostingBatch(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            channel: "\(prefix)-2-\(seed)",
-            accountNumber: "\(prefix)-3-\(seed)",
-            notes: ["4", "\(seed)"],
-            tags: ["5", "\(seed)"],
-            requiresReview: seed % 2 == 0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            isReconciled: seed % 4 == 0,
-            availableBalance: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-0-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            requiresReview: seed % 3 == 0,
+            merchantCategoryCode: Int64(seed &* 16),
+            accountNumber: "\(prefix)-6-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: RecurringPostingBatchStatus.allCases[seed % RecurringPostingBatchStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringPostingBatch) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringPostingBatch {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RecurringPostingBatch {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RecurringPostingBatch {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RecurringPostingBatch {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RecurringPostingBatch {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RecurringPostingBatch {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RecurringPostingBatch {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RecurringPostingBatch {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RecurringPostingBatch {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RecurringPostingBatch {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringPostingBatchStatus) -> RecurringPostingBatch {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case limitAmount
+        case merchantCategoryCode
+        case accountNumber
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [RecurringPostingBatch], by key: SortKey, ascending: Bool = true) -> [RecurringPostingBatch] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringPostingBatch]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

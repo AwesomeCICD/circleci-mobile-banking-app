@@ -6,126 +6,266 @@ import Cards
 import Limits
 
 public enum WholesaleFraudCaseStatus: String, Codable, CaseIterable, Sendable {
-    case cancelled
-    case expired
-    case active
-    case queued
-    case inReview
-    case approved
-    case pending
+    case failed
+    case submitted
+    case archived
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .expired: return true
+        case .failed, .archived, .settled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: WholesaleFraudCase.
-public struct WholesaleFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesaleFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var retryCount: Int64
-    public var feeAmount: Money
-    public var reference: String
-    public var riskScore: Double
-    public var notes: [String]
-    public var requiresReview: Bool
-    public var tags: [String]
-    public var limitAmount: Money
-    public var accountNumber: String
-    public var merchantCategoryCode: Int64
+    public var counterpartyIBAN: String
     public var availableBalance: Money
+    public var productCode: String
+    public var parentID: String?
+    public var externalID: String
+    public var closedAt: Date?
+    public var createdAt: Date
+    public var accountNumber: String
+    public var effectiveAt: Date
     public var status: WholesaleFraudCaseStatus
 
-    public init(id: String, retryCount: Int64, feeAmount: Money, reference: String, riskScore: Double, notes: [String], requiresReview: Bool, tags: [String], limitAmount: Money, accountNumber: String, merchantCategoryCode: Int64, availableBalance: Money, status: WholesaleFraudCaseStatus) {
+    public init(id: String, counterpartyIBAN: String, availableBalance: Money, productCode: String, parentID: String?, externalID: String, closedAt: Date?, createdAt: Date, accountNumber: String, effectiveAt: Date, status: WholesaleFraudCaseStatus) {
         self.id = id
-        self.retryCount = retryCount
-        self.feeAmount = feeAmount
-        self.reference = reference
-        self.riskScore = riskScore
-        self.notes = notes
-        self.requiresReview = requiresReview
-        self.tags = tags
-        self.limitAmount = limitAmount
-        self.accountNumber = accountNumber
-        self.merchantCategoryCode = merchantCategoryCode
+        self.counterpartyIBAN = counterpartyIBAN
         self.availableBalance = availableBalance
+        self.productCode = productCode
+        self.parentID = parentID
+        self.externalID = externalID
+        self.closedAt = closedAt
+        self.createdAt = createdAt
+        self.accountNumber = accountNumber
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case retryCount = "retry_count"
-        case feeAmount = "fee_amount"
-        case reference = "reference"
-        case riskScore = "risk_score"
-        case notes = "notes"
-        case requiresReview = "requires_review"
-        case tags = "tags"
-        case limitAmount = "limit_amount"
-        case accountNumber = "account_number"
-        case merchantCategoryCode = "merchant_category_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case availableBalance = "available_balance"
+        case productCode = "product_code"
+        case parentID = "parent_i_d"
+        case externalID = "external_i_d"
+        case closedAt = "closed_at"
+        case createdAt = "created_at"
+        case accountNumber = "account_number"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "retry_count", "fee_amount", "reference", "risk_score", "notes", "requires_review", "tags", "limit_amount", "account_number", "merchant_category_code", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "available_balance", "product_code", "parent_i_d", "external_i_d", "closed_at", "created_at", "account_number", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(retryCount),
-            MoneyFormatter.format(feeAmount),
-            reference,
-            String(riskScore),
-            notes.joined(separator: "|"),
-            (requiresReview ? "Y" : "N"),
-            tags.joined(separator: "|"),
-            MoneyFormatter.format(limitAmount),
-            accountNumber,
-            String(merchantCategoryCode),
+            counterpartyIBAN,
             MoneyFormatter.format(availableBalance),
+            productCode,
+            (parentID ?? ""),
+            externalID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(createdAt.timeIntervalSince1970)),
+            accountNumber,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "WholesaleFraudCase \(id) [\(status.rawValue)] \(String(retryCount)) · \(MoneyFormatter.format(feeAmount)) · \(reference) · \(MoneyFormatter.format(limitAmount))"
+        "WholesaleFraudCase \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(availableBalance)) · \(productCode) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "WHO") -> WholesaleFraudCase {
         WholesaleFraudCase(
             id: "\(prefix)-\(seed)",
-            retryCount: Int64(seed &* 11),
-            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-2-\(seed)",
-            riskScore: Double(seed % 103) / 100.0,
-            notes: ["4", "\(seed)"],
-            requiresReview: seed % 4 == 0,
-            tags: ["6", "\(seed)"],
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            accountNumber: "\(prefix)-8-\(seed)",
-            merchantCategoryCode: Int64(seed &* 20),
-            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-2-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            externalID: "\(prefix)-4-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            accountNumber: "\(prefix)-7-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             status: WholesaleFraudCaseStatus.allCases[seed % WholesaleFraudCaseStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesaleFraudCase) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesaleFraudCase {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> WholesaleFraudCase {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> WholesaleFraudCase {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> WholesaleFraudCase {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> WholesaleFraudCase {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> WholesaleFraudCase {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> WholesaleFraudCase {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> WholesaleFraudCase {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> WholesaleFraudCase {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> WholesaleFraudCase {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesaleFraudCaseStatus) -> WholesaleFraudCase {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case availableBalance
+        case productCode
+        case externalID
+        case createdAt
+        case accountNumber
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [WholesaleFraudCase], by key: SortKey, ascending: Bool = true) -> [WholesaleFraudCase] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [WholesaleFraudCase]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

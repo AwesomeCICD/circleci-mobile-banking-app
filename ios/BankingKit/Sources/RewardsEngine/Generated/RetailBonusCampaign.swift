@@ -5,125 +5,271 @@ import BankingCore
 import Payments
 
 public enum RetailBonusCampaignStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case settled
     case expired
-    case rejected
-    case archived
     case reversed
-    case cancelled
-    case inReview
+    case rejected
+    case pending
+    case onHold
+    case submitted
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .expired, .rejected, .archived, .reversed, .cancelled: return true
+        case .expired, .reversed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: RetailBonusCampaign.
-public struct RetailBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RetailBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
-    public var memo: String?
-    public var riskScore: Double
-    public var isPrimary: Bool
-    public var region: String
-    public var accountNumber: String
-    public var requiresReview: Bool
-    public var interestRate: Double
-    public var branchCode: String
     public var tags: [String]
-    public var customerID: String
+    public var postedAt: Date?
+    public var riskScore: Double
+    public var accountNumber: String
+    public var availableBalance: Money
+    public var isReconciled: Bool
+    public var productCode: String
+    public var region: String
+    public var externalID: String
     public var status: RetailBonusCampaignStatus
 
-    public init(id: String, effectiveAt: Date, memo: String?, riskScore: Double, isPrimary: Bool, region: String, accountNumber: String, requiresReview: Bool, interestRate: Double, branchCode: String, tags: [String], customerID: String, status: RetailBonusCampaignStatus) {
+    public init(id: String, tags: [String], postedAt: Date?, riskScore: Double, accountNumber: String, availableBalance: Money, isReconciled: Bool, productCode: String, region: String, externalID: String, status: RetailBonusCampaignStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
-        self.memo = memo
-        self.riskScore = riskScore
-        self.isPrimary = isPrimary
-        self.region = region
-        self.accountNumber = accountNumber
-        self.requiresReview = requiresReview
-        self.interestRate = interestRate
-        self.branchCode = branchCode
         self.tags = tags
-        self.customerID = customerID
+        self.postedAt = postedAt
+        self.riskScore = riskScore
+        self.accountNumber = accountNumber
+        self.availableBalance = availableBalance
+        self.isReconciled = isReconciled
+        self.productCode = productCode
+        self.region = region
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
-        case memo = "memo"
-        case riskScore = "risk_score"
-        case isPrimary = "is_primary"
-        case region = "region"
-        case accountNumber = "account_number"
-        case requiresReview = "requires_review"
-        case interestRate = "interest_rate"
-        case branchCode = "branch_code"
         case tags = "tags"
-        case customerID = "customer_i_d"
+        case postedAt = "posted_at"
+        case riskScore = "risk_score"
+        case accountNumber = "account_number"
+        case availableBalance = "available_balance"
+        case isReconciled = "is_reconciled"
+        case productCode = "product_code"
+        case region = "region"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "memo", "risk_score", "is_primary", "region", "account_number", "requires_review", "interest_rate", "branch_code", "tags", "customer_i_d", "status"]
+    public static let csvHeader: [String] = ["id", "tags", "posted_at", "risk_score", "account_number", "available_balance", "is_reconciled", "product_code", "region", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (memo ?? ""),
-            String(riskScore),
-            (isPrimary ? "Y" : "N"),
-            region,
-            accountNumber,
-            (requiresReview ? "Y" : "N"),
-            String(interestRate),
-            branchCode,
             tags.joined(separator: "|"),
-            customerID,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(riskScore),
+            accountNumber,
+            MoneyFormatter.format(availableBalance),
+            (isReconciled ? "Y" : "N"),
+            productCode,
+            region,
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RetailBonusCampaign \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region) · \(accountNumber) · \(branchCode)"
+        "RetailBonusCampaign \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(availableBalance)) · \(productCode) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "RET") -> RetailBonusCampaign {
         RetailBonusCampaign(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            tags: ["0", "\(seed)"],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
             riskScore: Double(seed % 102) / 100.0,
-            isPrimary: seed % 2 == 0,
-            region: "\(prefix)-4-\(seed)",
-            accountNumber: "\(prefix)-5-\(seed)",
-            requiresReview: seed % 2 == 0,
-            interestRate: Double(seed % 107) / 100.0,
-            branchCode: "\(prefix)-8-\(seed)",
-            tags: ["9", "\(seed)"],
-            customerID: "\(prefix)-10-\(seed)",
+            accountNumber: "\(prefix)-3-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            isReconciled: seed % 4 == 0,
+            productCode: "\(prefix)-6-\(seed)",
+            region: "\(prefix)-7-\(seed)",
+            externalID: "\(prefix)-8-\(seed)",
             status: RetailBonusCampaignStatus.allCases[seed % RetailBonusCampaignStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RetailBonusCampaign) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RetailBonusCampaign {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.productCode = Redaction.mask(productCode)
+        copy.region = Redaction.mask(region)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RetailBonusCampaign {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RetailBonusCampaign {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RetailBonusCampaign {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RetailBonusCampaign {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RetailBonusCampaign {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RetailBonusCampaign {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RetailBonusCampaign {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RetailBonusCampaign {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RetailBonusCampaign {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: RetailBonusCampaignStatus) -> RetailBonusCampaign {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case accountNumber
+        case availableBalance
+        case productCode
+        case region
+        case externalID
+    }
+
+    public static func sorted(_ records: [RetailBonusCampaign], by key: SortKey, ascending: Bool = true) -> [RetailBonusCampaign] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RetailBonusCampaign]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

@@ -5,136 +5,316 @@ import BankingCore
 import Fees
 
 public enum ConsumerPromotionTermStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case reversed
     case expired
+    case queued
+    case active
     case submitted
-    case pending
-    case rejected
-    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .expired, .rejected, .archived: return true
+        case .expired: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: ConsumerPromotionTerm.
-public struct ConsumerPromotionTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerPromotionTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var limitAmount: Money
+    public var isReconciled: Bool
     public var createdAt: Date
+    public var availableBalance: Money
+    public var channel: String
+    public var externalID: String
     public var accountNumber: String
-    public var settlementDate: Date
-    public var reference: String
-    public var requiresReview: Bool
-    public var region: String
-    public var retryCount: Int64
-    public var branchCode: String
-    public var sequence: Int64
-    public var productCode: String
-    public var tags: [String]
-    public var memo: String?
+    public var customerID: String
     public var closedAt: Date?
+    public var requiresReview: Bool
+    public var isPrimary: Bool
+    public var region: String
     public var status: ConsumerPromotionTermStatus
 
-    public init(id: String, createdAt: Date, accountNumber: String, settlementDate: Date, reference: String, requiresReview: Bool, region: String, retryCount: Int64, branchCode: String, sequence: Int64, productCode: String, tags: [String], memo: String?, closedAt: Date?, status: ConsumerPromotionTermStatus) {
+    public init(id: String, limitAmount: Money, isReconciled: Bool, createdAt: Date, availableBalance: Money, channel: String, externalID: String, accountNumber: String, customerID: String, closedAt: Date?, requiresReview: Bool, isPrimary: Bool, region: String, status: ConsumerPromotionTermStatus) {
         self.id = id
+        self.limitAmount = limitAmount
+        self.isReconciled = isReconciled
         self.createdAt = createdAt
+        self.availableBalance = availableBalance
+        self.channel = channel
+        self.externalID = externalID
         self.accountNumber = accountNumber
-        self.settlementDate = settlementDate
-        self.reference = reference
-        self.requiresReview = requiresReview
-        self.region = region
-        self.retryCount = retryCount
-        self.branchCode = branchCode
-        self.sequence = sequence
-        self.productCode = productCode
-        self.tags = tags
-        self.memo = memo
+        self.customerID = customerID
         self.closedAt = closedAt
+        self.requiresReview = requiresReview
+        self.isPrimary = isPrimary
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case limitAmount = "limit_amount"
+        case isReconciled = "is_reconciled"
         case createdAt = "created_at"
+        case availableBalance = "available_balance"
+        case channel = "channel"
+        case externalID = "external_i_d"
         case accountNumber = "account_number"
-        case settlementDate = "settlement_date"
-        case reference = "reference"
-        case requiresReview = "requires_review"
-        case region = "region"
-        case retryCount = "retry_count"
-        case branchCode = "branch_code"
-        case sequence = "sequence"
-        case productCode = "product_code"
-        case tags = "tags"
-        case memo = "memo"
+        case customerID = "customer_i_d"
         case closedAt = "closed_at"
+        case requiresReview = "requires_review"
+        case isPrimary = "is_primary"
+        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "created_at", "account_number", "settlement_date", "reference", "requires_review", "region", "retry_count", "branch_code", "sequence", "product_code", "tags", "memo", "closed_at", "status"]
+    public static let csvHeader: [String] = ["id", "limit_amount", "is_reconciled", "created_at", "available_balance", "channel", "external_i_d", "account_number", "customer_i_d", "closed_at", "requires_review", "is_primary", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            MoneyFormatter.format(limitAmount),
+            (isReconciled ? "Y" : "N"),
             String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(availableBalance),
+            channel,
+            externalID,
             accountNumber,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            reference,
-            (requiresReview ? "Y" : "N"),
-            region,
-            String(retryCount),
-            branchCode,
-            String(sequence),
-            productCode,
-            tags.joined(separator: "|"),
-            (memo ?? ""),
+            customerID,
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (requiresReview ? "Y" : "N"),
+            (isPrimary ? "Y" : "N"),
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerPromotionTerm \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(accountNumber) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(reference)"
+        "ConsumerPromotionTerm \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance)) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerPromotionTerm {
         ConsumerPromotionTerm(
             id: "\(prefix)-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            accountNumber: "\(prefix)-1-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            reference: "\(prefix)-3-\(seed)",
-            requiresReview: seed % 3 == 0,
-            region: "\(prefix)-5-\(seed)",
-            retryCount: Int64(seed &* 17),
-            branchCode: "\(prefix)-7-\(seed)",
-            sequence: Int64(seed &* 19),
-            productCode: "\(prefix)-9-\(seed)",
-            tags: ["10", "\(seed)"],
-            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            isReconciled: seed % 3 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-4-\(seed)",
+            externalID: "\(prefix)-5-\(seed)",
+            accountNumber: "\(prefix)-6-\(seed)",
+            customerID: "\(prefix)-7-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            requiresReview: seed % 2 == 0,
+            isPrimary: seed % 3 == 0,
+            region: "\(prefix)-11-\(seed)",
             status: ConsumerPromotionTermStatus.allCases[seed % ConsumerPromotionTermStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerPromotionTerm) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerPromotionTerm {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.externalID = Redaction.mask(externalID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerPromotionTermStatus) -> ConsumerPromotionTerm {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case createdAt
+        case availableBalance
+        case channel
+        case externalID
+        case accountNumber
+        case customerID
+        case region
+    }
+
+    public static func sorted(_ records: [ConsumerPromotionTerm], by key: SortKey, ascending: Bool = true) -> [ConsumerPromotionTerm] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerPromotionTerm]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

@@ -5,132 +5,313 @@ import BankingCore
 import Payments
 
 public enum AnnualExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case onHold
     case failed
     case archived
-    case pending
-    case active
+    case onHold
     case settled
-    case reversed
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .archived, .settled, .reversed: return true
+        case .failed, .archived, .settled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: AnnualExpiryNotice.
-public struct AnnualExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var limitAmount: Money
+    public var sequence: Int64
     public var notes: [String]
-    public var createdAt: Date
-    public var retryCount: Int64
-    public var availableBalance: Money
-    public var postedAt: Date?
-    public var externalID: String
-    public var isReconciled: Bool
-    public var feeAmount: Money
     public var interestRate: Double
-    public var channel: String
-    public var amount: Money
+    public var requiresReview: Bool
+    public var reference: String
+    public var postedAt: Date?
+    public var parentID: String?
+    public var isReconciled: Bool
+    public var currency: CurrencyCode
+    public var merchantCategoryCode: Int64
+    public var tags: [String]
+    public var productCode: String
     public var status: AnnualExpiryNoticeStatus
 
-    public init(id: String, limitAmount: Money, notes: [String], createdAt: Date, retryCount: Int64, availableBalance: Money, postedAt: Date?, externalID: String, isReconciled: Bool, feeAmount: Money, interestRate: Double, channel: String, amount: Money, status: AnnualExpiryNoticeStatus) {
+    public init(id: String, sequence: Int64, notes: [String], interestRate: Double, requiresReview: Bool, reference: String, postedAt: Date?, parentID: String?, isReconciled: Bool, currency: CurrencyCode, merchantCategoryCode: Int64, tags: [String], productCode: String, status: AnnualExpiryNoticeStatus) {
         self.id = id
-        self.limitAmount = limitAmount
+        self.sequence = sequence
         self.notes = notes
-        self.createdAt = createdAt
-        self.retryCount = retryCount
-        self.availableBalance = availableBalance
-        self.postedAt = postedAt
-        self.externalID = externalID
-        self.isReconciled = isReconciled
-        self.feeAmount = feeAmount
         self.interestRate = interestRate
-        self.channel = channel
-        self.amount = amount
+        self.requiresReview = requiresReview
+        self.reference = reference
+        self.postedAt = postedAt
+        self.parentID = parentID
+        self.isReconciled = isReconciled
+        self.currency = currency
+        self.merchantCategoryCode = merchantCategoryCode
+        self.tags = tags
+        self.productCode = productCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case limitAmount = "limit_amount"
+        case sequence = "sequence"
         case notes = "notes"
-        case createdAt = "created_at"
-        case retryCount = "retry_count"
-        case availableBalance = "available_balance"
-        case postedAt = "posted_at"
-        case externalID = "external_i_d"
-        case isReconciled = "is_reconciled"
-        case feeAmount = "fee_amount"
         case interestRate = "interest_rate"
-        case channel = "channel"
-        case amount = "amount"
+        case requiresReview = "requires_review"
+        case reference = "reference"
+        case postedAt = "posted_at"
+        case parentID = "parent_i_d"
+        case isReconciled = "is_reconciled"
+        case currency = "currency"
+        case merchantCategoryCode = "merchant_category_code"
+        case tags = "tags"
+        case productCode = "product_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "limit_amount", "notes", "created_at", "retry_count", "available_balance", "posted_at", "external_i_d", "is_reconciled", "fee_amount", "interest_rate", "channel", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "sequence", "notes", "interest_rate", "requires_review", "reference", "posted_at", "parent_i_d", "is_reconciled", "currency", "merchant_category_code", "tags", "product_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(limitAmount),
+            String(sequence),
             notes.joined(separator: "|"),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(retryCount),
-            MoneyFormatter.format(availableBalance),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            externalID,
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(feeAmount),
             String(interestRate),
-            channel,
-            MoneyFormatter.format(amount),
+            (requiresReview ? "Y" : "N"),
+            reference,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (parentID ?? ""),
+            (isReconciled ? "Y" : "N"),
+            currency.rawValue,
+            String(merchantCategoryCode),
+            tags.joined(separator: "|"),
+            productCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualExpiryNotice \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(retryCount)) · \(MoneyFormatter.format(availableBalance))"
+        "AnnualExpiryNotice \(id) [\(status.rawValue)] \(String(sequence)) · \(reference) · \(String(merchantCategoryCode)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualExpiryNotice {
         AnnualExpiryNotice(
             id: "\(prefix)-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 11),
             notes: ["1", "\(seed)"],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            retryCount: Int64(seed &* 14),
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            interestRate: Double(seed % 102) / 100.0,
+            requiresReview: seed % 2 == 0,
+            reference: "\(prefix)-4-\(seed)",
             postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            externalID: "\(prefix)-6-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
             isReconciled: seed % 3 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 109) / 100.0,
-            channel: "\(prefix)-10-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            merchantCategoryCode: Int64(seed &* 20),
+            tags: ["10", "\(seed)"],
+            productCode: "\(prefix)-11-\(seed)",
             status: AnnualExpiryNoticeStatus.allCases[seed % AnnualExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualExpiryNotice {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.reference = Redaction.mask(reference)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> AnnualExpiryNotice {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> AnnualExpiryNotice {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> AnnualExpiryNotice {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> AnnualExpiryNotice {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> AnnualExpiryNotice {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> AnnualExpiryNotice {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> AnnualExpiryNotice {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> AnnualExpiryNotice {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> AnnualExpiryNotice {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> AnnualExpiryNotice {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> AnnualExpiryNotice {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> AnnualExpiryNotice {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualExpiryNoticeStatus) -> AnnualExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case interestRate
+        case reference
+        case merchantCategoryCode
+        case productCode
+    }
+
+    public static func sorted(_ records: [AnnualExpiryNotice], by key: SortKey, ascending: Bool = true) -> [AnnualExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

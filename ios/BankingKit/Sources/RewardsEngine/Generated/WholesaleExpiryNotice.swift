@@ -5,73 +5,60 @@ import BankingCore
 import Payments
 
 public enum WholesaleExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case settled
-    case reversed
     case pending
-    case draft
     case cancelled
     case rejected
+    case onHold
+    case inReview
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed, .cancelled, .rejected: return true
+        case .cancelled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: WholesaleExpiryNotice.
-public struct WholesaleExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesaleExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isReconciled: Bool
     public var region: String
-    public var reference: String
-    public var effectiveAt: Date
-    public var approvedBy: String?
-    public var notes: [String]
-    public var createdAt: Date
-    public var memo: String?
-    public var sequence: Int64
-    public var amount: Money
-    public var channel: String
-    public var exchangeRate: Double
+    public var customerID: String
+    public var feeAmount: Money
+    public var requiresReview: Bool
     public var closedAt: Date?
+    public var channel: String
+    public var createdAt: Date
+    public var notes: [String]
+    public var approvedBy: String?
     public var status: WholesaleExpiryNoticeStatus
 
-    public init(id: String, isReconciled: Bool, region: String, reference: String, effectiveAt: Date, approvedBy: String?, notes: [String], createdAt: Date, memo: String?, sequence: Int64, amount: Money, channel: String, exchangeRate: Double, closedAt: Date?, status: WholesaleExpiryNoticeStatus) {
+    public init(id: String, region: String, customerID: String, feeAmount: Money, requiresReview: Bool, closedAt: Date?, channel: String, createdAt: Date, notes: [String], approvedBy: String?, status: WholesaleExpiryNoticeStatus) {
         self.id = id
-        self.isReconciled = isReconciled
         self.region = region
-        self.reference = reference
-        self.effectiveAt = effectiveAt
-        self.approvedBy = approvedBy
-        self.notes = notes
-        self.createdAt = createdAt
-        self.memo = memo
-        self.sequence = sequence
-        self.amount = amount
-        self.channel = channel
-        self.exchangeRate = exchangeRate
+        self.customerID = customerID
+        self.feeAmount = feeAmount
+        self.requiresReview = requiresReview
         self.closedAt = closedAt
+        self.channel = channel
+        self.createdAt = createdAt
+        self.notes = notes
+        self.approvedBy = approvedBy
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isReconciled = "is_reconciled"
         case region = "region"
-        case reference = "reference"
-        case effectiveAt = "effective_at"
-        case approvedBy = "approved_by"
-        case notes = "notes"
-        case createdAt = "created_at"
-        case memo = "memo"
-        case sequence = "sequence"
-        case amount = "amount"
-        case channel = "channel"
-        case exchangeRate = "exchange_rate"
+        case customerID = "customer_i_d"
+        case feeAmount = "fee_amount"
+        case requiresReview = "requires_review"
         case closedAt = "closed_at"
+        case channel = "channel"
+        case createdAt = "created_at"
+        case notes = "notes"
+        case approvedBy = "approved_by"
         case status = "status"
     }
 
@@ -79,62 +66,201 @@ public struct WholesaleExpiryNotice: Codable, Hashable, Sendable, Identifiable, 
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_reconciled", "region", "reference", "effective_at", "approved_by", "notes", "created_at", "memo", "sequence", "amount", "channel", "exchange_rate", "closed_at", "status"]
+    public static let csvHeader: [String] = ["id", "region", "customer_i_d", "fee_amount", "requires_review", "closed_at", "channel", "created_at", "notes", "approved_by", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isReconciled ? "Y" : "N"),
             region,
-            reference,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
-            notes.joined(separator: "|"),
-            String(Int(createdAt.timeIntervalSince1970)),
-            (memo ?? ""),
-            String(sequence),
-            MoneyFormatter.format(amount),
-            channel,
-            String(exchangeRate),
+            customerID,
+            MoneyFormatter.format(feeAmount),
+            (requiresReview ? "Y" : "N"),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            channel,
+            String(Int(createdAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
+            (approvedBy ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "WholesaleExpiryNotice \(id) [\(status.rawValue)] \(region) · \(reference) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "WholesaleExpiryNotice \(id) [\(status.rawValue)] \(region) · \(customerID) · \(MoneyFormatter.format(feeAmount)) · \(channel)"
     }
 
     public static func sample(seed: Int, prefix: String = "WHO") -> WholesaleExpiryNotice {
         WholesaleExpiryNotice(
             id: "\(prefix)-\(seed)",
-            isReconciled: seed % 2 == 0,
-            region: "\(prefix)-1-\(seed)",
-            reference: "\(prefix)-2-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            notes: ["5", "\(seed)"],
+            region: "\(prefix)-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            requiresReview: seed % 2 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            channel: "\(prefix)-5-\(seed)",
             createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            sequence: Int64(seed &* 19),
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-10-\(seed)",
-            exchangeRate: Double(seed % 111) / 100.0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
+            notes: ["7", "\(seed)"],
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: WholesaleExpiryNoticeStatus.allCases[seed % WholesaleExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesaleExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesaleExpiryNotice {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        copy.notes = Redaction.mask(notes)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> WholesaleExpiryNotice {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> WholesaleExpiryNotice {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> WholesaleExpiryNotice {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> WholesaleExpiryNotice {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> WholesaleExpiryNotice {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> WholesaleExpiryNotice {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> WholesaleExpiryNotice {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> WholesaleExpiryNotice {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> WholesaleExpiryNotice {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesaleExpiryNoticeStatus) -> WholesaleExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case customerID
+        case feeAmount
+        case channel
+        case createdAt
+    }
+
+    public static func sorted(_ records: [WholesaleExpiryNotice], by key: SortKey, ascending: Bool = true) -> [WholesaleExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [WholesaleExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

@@ -6,112 +6,315 @@ import IBAN
 import AccountLedger
 
 public enum WholesaleRegulatoryFilingStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case expired
-    case onHold
     case cancelled
-    case draft
     case archived
-    case reversed
-    case submitted
+    case settled
+    case expired
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .cancelled, .archived, .reversed: return true
+        case .cancelled, .archived, .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: WholesaleRegulatoryFiling.
-public struct WholesaleRegulatoryFiling: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesaleRegulatoryFiling: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var sequence: Int64
-    public var currency: CurrencyCode
-    public var customerID: String
-    public var merchantCategoryCode: Int64
-    public var createdAt: Date
-    public var accountNumber: String
+    public var region: String
+    public var channel: String
+    public var counterpartyIBAN: String
     public var effectiveAt: Date
-    public var settlementDate: Date
+    public var customerID: String
+    public var sequence: Int64
+    public var limitAmount: Money
+    public var approvedBy: String?
+    public var currency: CurrencyCode
+    public var amount: Money
+    public var exchangeRate: Double
     public var status: WholesaleRegulatoryFilingStatus
 
-    public init(id: String, amount: Money, sequence: Int64, currency: CurrencyCode, customerID: String, merchantCategoryCode: Int64, createdAt: Date, accountNumber: String, effectiveAt: Date, settlementDate: Date, status: WholesaleRegulatoryFilingStatus) {
+    public init(id: String, region: String, channel: String, counterpartyIBAN: String, effectiveAt: Date, customerID: String, sequence: Int64, limitAmount: Money, approvedBy: String?, currency: CurrencyCode, amount: Money, exchangeRate: Double, status: WholesaleRegulatoryFilingStatus) {
         self.id = id
-        self.amount = amount
-        self.sequence = sequence
-        self.currency = currency
-        self.customerID = customerID
-        self.merchantCategoryCode = merchantCategoryCode
-        self.createdAt = createdAt
-        self.accountNumber = accountNumber
+        self.region = region
+        self.channel = channel
+        self.counterpartyIBAN = counterpartyIBAN
         self.effectiveAt = effectiveAt
-        self.settlementDate = settlementDate
+        self.customerID = customerID
+        self.sequence = sequence
+        self.limitAmount = limitAmount
+        self.approvedBy = approvedBy
+        self.currency = currency
+        self.amount = amount
+        self.exchangeRate = exchangeRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case sequence = "sequence"
-        case currency = "currency"
-        case customerID = "customer_i_d"
-        case merchantCategoryCode = "merchant_category_code"
-        case createdAt = "created_at"
-        case accountNumber = "account_number"
+        case region = "region"
+        case channel = "channel"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case effectiveAt = "effective_at"
-        case settlementDate = "settlement_date"
+        case customerID = "customer_i_d"
+        case sequence = "sequence"
+        case limitAmount = "limit_amount"
+        case approvedBy = "approved_by"
+        case currency = "currency"
+        case amount = "amount"
+        case exchangeRate = "exchange_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "sequence", "currency", "customer_i_d", "merchant_category_code", "created_at", "account_number", "effective_at", "settlement_date", "status"]
+    public static let csvHeader: [String] = ["id", "region", "channel", "counterparty_i_b_a_n", "effective_at", "customer_i_d", "sequence", "limit_amount", "approved_by", "currency", "amount", "exchange_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            String(sequence),
-            currency.rawValue,
-            customerID,
-            String(merchantCategoryCode),
-            String(Int(createdAt.timeIntervalSince1970)),
-            accountNumber,
+            region,
+            channel,
+            counterpartyIBAN,
             String(Int(effectiveAt.timeIntervalSince1970)),
-            String(Int(settlementDate.timeIntervalSince1970)),
+            customerID,
+            String(sequence),
+            MoneyFormatter.format(limitAmount),
+            (approvedBy ?? ""),
+            currency.rawValue,
+            MoneyFormatter.format(amount),
+            String(exchangeRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "WholesaleRegulatoryFiling \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(String(sequence)) · \(customerID) · \(String(merchantCategoryCode))"
+        "WholesaleRegulatoryFiling \(id) [\(status.rawValue)] \(region) · \(channel) · \(counterpartyIBAN) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "WHO") -> WholesaleRegulatoryFiling {
         WholesaleRegulatoryFiling(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 12),
+            region: "\(prefix)-0-\(seed)",
+            channel: "\(prefix)-1-\(seed)",
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            customerID: "\(prefix)-4-\(seed)",
+            sequence: Int64(seed &* 16),
+            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            customerID: "\(prefix)-3-\(seed)",
-            merchantCategoryCode: Int64(seed &* 15),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            accountNumber: "\(prefix)-6-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 110) / 100.0,
             status: WholesaleRegulatoryFilingStatus.allCases[seed % WholesaleRegulatoryFilingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesaleRegulatoryFiling) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.customerID = Redaction.mask(customerID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesaleRegulatoryFilingStatus) -> WholesaleRegulatoryFiling {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case region
+        case channel
+        case counterpartyIBAN
+        case effectiveAt
+        case customerID
+        case sequence
+        case limitAmount
+        case amount
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [WholesaleRegulatoryFiling], by key: SortKey, ascending: Bool = true) -> [WholesaleRegulatoryFiling] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [WholesaleRegulatoryFiling]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

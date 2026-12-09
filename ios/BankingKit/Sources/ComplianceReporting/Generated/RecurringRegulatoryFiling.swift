@@ -6,143 +6,282 @@ import IBAN
 import AccountLedger
 
 public enum RecurringRegulatoryFilingStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
-    case queued
-    case cancelled
+    case archived
     case draft
-    case failed
-    case inReview
+    case active
+    case settled
+    case pending
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .failed: return true
+        case .archived, .settled: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: RecurringRegulatoryFiling.
-public struct RecurringRegulatoryFiling: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringRegulatoryFiling: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var riskScore: Double
-    public var customerID: String
-    public var amount: Money
-    public var accountNumber: String
+    public var externalID: String
     public var counterpartyIBAN: String
-    public var merchantCategoryCode: Int64
-    public var memo: String?
+    public var retryCount: Int64
+    public var productCode: String
+    public var channel: String
+    public var region: String
     public var limitAmount: Money
-    public var reference: String
-    public var parentID: String?
-    public var availableBalance: Money
-    public var isPrimary: Bool
-    public var feeAmount: Money
+    public var memo: String?
+    public var sequence: Int64
     public var status: RecurringRegulatoryFilingStatus
 
-    public init(id: String, exchangeRate: Double, riskScore: Double, customerID: String, amount: Money, accountNumber: String, counterpartyIBAN: String, merchantCategoryCode: Int64, memo: String?, limitAmount: Money, reference: String, parentID: String?, availableBalance: Money, isPrimary: Bool, feeAmount: Money, status: RecurringRegulatoryFilingStatus) {
+    public init(id: String, externalID: String, counterpartyIBAN: String, retryCount: Int64, productCode: String, channel: String, region: String, limitAmount: Money, memo: String?, sequence: Int64, status: RecurringRegulatoryFilingStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.riskScore = riskScore
-        self.customerID = customerID
-        self.amount = amount
-        self.accountNumber = accountNumber
+        self.externalID = externalID
         self.counterpartyIBAN = counterpartyIBAN
-        self.merchantCategoryCode = merchantCategoryCode
-        self.memo = memo
+        self.retryCount = retryCount
+        self.productCode = productCode
+        self.channel = channel
+        self.region = region
         self.limitAmount = limitAmount
-        self.reference = reference
-        self.parentID = parentID
-        self.availableBalance = availableBalance
-        self.isPrimary = isPrimary
-        self.feeAmount = feeAmount
+        self.memo = memo
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case riskScore = "risk_score"
-        case customerID = "customer_i_d"
-        case amount = "amount"
-        case accountNumber = "account_number"
+        case externalID = "external_i_d"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case merchantCategoryCode = "merchant_category_code"
-        case memo = "memo"
+        case retryCount = "retry_count"
+        case productCode = "product_code"
+        case channel = "channel"
+        case region = "region"
         case limitAmount = "limit_amount"
-        case reference = "reference"
-        case parentID = "parent_i_d"
-        case availableBalance = "available_balance"
-        case isPrimary = "is_primary"
-        case feeAmount = "fee_amount"
+        case memo = "memo"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "risk_score", "customer_i_d", "amount", "account_number", "counterparty_i_b_a_n", "merchant_category_code", "memo", "limit_amount", "reference", "parent_i_d", "available_balance", "is_primary", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "counterparty_i_b_a_n", "retry_count", "product_code", "channel", "region", "limit_amount", "memo", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            String(riskScore),
-            customerID,
-            MoneyFormatter.format(amount),
-            accountNumber,
+            externalID,
             counterpartyIBAN,
-            String(merchantCategoryCode),
-            (memo ?? ""),
+            String(retryCount),
+            productCode,
+            channel,
+            region,
             MoneyFormatter.format(limitAmount),
-            reference,
-            (parentID ?? ""),
-            MoneyFormatter.format(availableBalance),
-            (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(feeAmount),
+            (memo ?? ""),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringRegulatoryFiling \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(amount)) · \(accountNumber) · \(counterpartyIBAN)"
+        "RecurringRegulatoryFiling \(id) [\(status.rawValue)] \(externalID) · \(counterpartyIBAN) · \(String(retryCount)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringRegulatoryFiling {
         RecurringRegulatoryFiling(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            riskScore: Double(seed % 101) / 100.0,
-            customerID: "\(prefix)-2-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            accountNumber: "\(prefix)-4-\(seed)",
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            merchantCategoryCode: Int64(seed &* 17),
+            externalID: "\(prefix)-0-\(seed)",
+            counterpartyIBAN: "\(prefix)-1-\(seed)",
+            retryCount: Int64(seed &* 13),
+            productCode: "\(prefix)-3-\(seed)",
+            channel: "\(prefix)-4-\(seed)",
+            region: "\(prefix)-5-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
             memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-9-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            isPrimary: seed % 2 == 0,
-            feeAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 19),
             status: RecurringRegulatoryFilingStatus.allCases[seed % RecurringRegulatoryFilingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringRegulatoryFiling) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringRegulatoryFiling {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.productCode = Redaction.mask(productCode)
+        copy.channel = Redaction.mask(channel)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RecurringRegulatoryFiling {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RecurringRegulatoryFiling {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RecurringRegulatoryFiling {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RecurringRegulatoryFiling {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> RecurringRegulatoryFiling {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RecurringRegulatoryFiling {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> RecurringRegulatoryFiling {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RecurringRegulatoryFiling {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RecurringRegulatoryFiling {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringRegulatoryFilingStatus) -> RecurringRegulatoryFiling {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case counterpartyIBAN
+        case retryCount
+        case productCode
+        case channel
+        case region
+        case limitAmount
+        case sequence
+    }
+
+    public static func sorted(_ records: [RecurringRegulatoryFiling], by key: SortKey, ascending: Bool = true) -> [RecurringRegulatoryFiling] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringRegulatoryFiling]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

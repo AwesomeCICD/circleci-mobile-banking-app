@@ -5,130 +5,376 @@ import BankingCore
 import Payments
 
 public enum InstantBonusCampaignStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case failed
-    case cancelled
-    case queued
+    case submitted
+    case pending
+    case settled
     case draft
     case reversed
+    case queued
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .failed, .cancelled, .reversed: return true
+        case .settled, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: InstantBonusCampaign.
-public struct InstantBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
-    public var amount: Money
     public var tags: [String]
-    public var riskScore: Double
-    public var counterpartyIBAN: String
-    public var effectiveAt: Date
-    public var externalID: String
+    public var interestRate: Double
     public var parentID: String?
-    public var productCode: String
+    public var counterpartyIBAN: String
+    public var createdAt: Date
+    public var isReconciled: Bool
+    public var channel: String
     public var currency: CurrencyCode
-    public var limitAmount: Money
-    public var merchantCategoryCode: Int64
+    public var amount: Money
+    public var riskScore: Double
+    public var sequence: Int64
+    public var approvedBy: String?
+    public var isPrimary: Bool
+    public var postedAt: Date?
+    public var availableBalance: Money
     public var status: InstantBonusCampaignStatus
 
-    public init(id: String, channel: String, amount: Money, tags: [String], riskScore: Double, counterpartyIBAN: String, effectiveAt: Date, externalID: String, parentID: String?, productCode: String, currency: CurrencyCode, limitAmount: Money, merchantCategoryCode: Int64, status: InstantBonusCampaignStatus) {
+    public init(id: String, tags: [String], interestRate: Double, parentID: String?, counterpartyIBAN: String, createdAt: Date, isReconciled: Bool, channel: String, currency: CurrencyCode, amount: Money, riskScore: Double, sequence: Int64, approvedBy: String?, isPrimary: Bool, postedAt: Date?, availableBalance: Money, status: InstantBonusCampaignStatus) {
         self.id = id
-        self.channel = channel
-        self.amount = amount
         self.tags = tags
-        self.riskScore = riskScore
-        self.counterpartyIBAN = counterpartyIBAN
-        self.effectiveAt = effectiveAt
-        self.externalID = externalID
+        self.interestRate = interestRate
         self.parentID = parentID
-        self.productCode = productCode
+        self.counterpartyIBAN = counterpartyIBAN
+        self.createdAt = createdAt
+        self.isReconciled = isReconciled
+        self.channel = channel
         self.currency = currency
-        self.limitAmount = limitAmount
-        self.merchantCategoryCode = merchantCategoryCode
+        self.amount = amount
+        self.riskScore = riskScore
+        self.sequence = sequence
+        self.approvedBy = approvedBy
+        self.isPrimary = isPrimary
+        self.postedAt = postedAt
+        self.availableBalance = availableBalance
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
-        case amount = "amount"
         case tags = "tags"
-        case riskScore = "risk_score"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case effectiveAt = "effective_at"
-        case externalID = "external_i_d"
+        case interestRate = "interest_rate"
         case parentID = "parent_i_d"
-        case productCode = "product_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case createdAt = "created_at"
+        case isReconciled = "is_reconciled"
+        case channel = "channel"
         case currency = "currency"
-        case limitAmount = "limit_amount"
-        case merchantCategoryCode = "merchant_category_code"
+        case amount = "amount"
+        case riskScore = "risk_score"
+        case sequence = "sequence"
+        case approvedBy = "approved_by"
+        case isPrimary = "is_primary"
+        case postedAt = "posted_at"
+        case availableBalance = "available_balance"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "amount", "tags", "risk_score", "counterparty_i_b_a_n", "effective_at", "external_i_d", "parent_i_d", "product_code", "currency", "limit_amount", "merchant_category_code", "status"]
+    public static let csvHeader: [String] = ["id", "tags", "interest_rate", "parent_i_d", "counterparty_i_b_a_n", "created_at", "is_reconciled", "channel", "currency", "amount", "risk_score", "sequence", "approved_by", "is_primary", "posted_at", "available_balance", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
-            MoneyFormatter.format(amount),
             tags.joined(separator: "|"),
-            String(riskScore),
-            counterpartyIBAN,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            externalID,
+            String(interestRate),
             (parentID ?? ""),
-            productCode,
+            counterpartyIBAN,
+            String(Int(createdAt.timeIntervalSince1970)),
+            (isReconciled ? "Y" : "N"),
+            channel,
             currency.rawValue,
-            MoneyFormatter.format(limitAmount),
-            String(merchantCategoryCode),
+            MoneyFormatter.format(amount),
+            String(riskScore),
+            String(sequence),
+            (approvedBy ?? ""),
+            (isPrimary ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(availableBalance),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantBonusCampaign \(id) [\(status.rawValue)] \(channel) · \(MoneyFormatter.format(amount)) · \(counterpartyIBAN) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "InstantBonusCampaign \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(Int(createdAt.timeIntervalSince1970))) · \(channel) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantBonusCampaign {
         InstantBonusCampaign(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
-            tags: ["2", "\(seed)"],
-            riskScore: Double(seed % 103) / 100.0,
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            externalID: "\(prefix)-6-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            productCode: "\(prefix)-8-\(seed)",
+            tags: ["0", "\(seed)"],
+            interestRate: Double(seed % 101) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            counterpartyIBAN: "\(prefix)-3-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            isReconciled: seed % 4 == 0,
+            channel: "\(prefix)-6-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 22),
+            amount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 109) / 100.0,
+            sequence: Int64(seed &* 21),
+            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            isPrimary: seed % 2 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 103)) : nil,
+            availableBalance: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
             status: InstantBonusCampaignStatus.allCases[seed % InstantBonusCampaignStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantBonusCampaign) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantBonusCampaign {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.parentID = Redaction.mask(parentID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.channel = Redaction.mask(channel)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> InstantBonusCampaign {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InstantBonusCampaign {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InstantBonusCampaign {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> InstantBonusCampaign {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InstantBonusCampaign {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InstantBonusCampaign {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> InstantBonusCampaign {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantBonusCampaign {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InstantBonusCampaign {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> InstantBonusCampaign {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> InstantBonusCampaign {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> InstantBonusCampaign {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InstantBonusCampaign {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> InstantBonusCampaign {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> InstantBonusCampaign {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantBonusCampaignStatus) -> InstantBonusCampaign {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case counterpartyIBAN
+        case createdAt
+        case channel
+        case amount
+        case riskScore
+        case sequence
+        case availableBalance
+    }
+
+    public static func sorted(_ records: [InstantBonusCampaign], by key: SortKey, ascending: Bool = true) -> [InstantBonusCampaign] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantBonusCampaign]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

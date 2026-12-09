@@ -6,132 +6,362 @@ import AccountLedger
 
 public enum LegacyMessageInsertStatus: String, Codable, CaseIterable, Sendable {
     case draft
-    case settled
-    case approved
-    case pending
-    case archived
-    case reversed
+    case rejected
     case queued
-    case failed
+    case pending
+    case active
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived, .reversed, .failed: return true
+        case .rejected, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: LegacyMessageInsert.
-public struct LegacyMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct LegacyMessageInsert: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var parentID: String?
-    public var merchantCategoryCode: Int64
-    public var interestRate: Double
-    public var customerID: String
-    public var requiresReview: Bool
-    public var tags: [String]
+    public var amount: Money
+    public var externalID: String
+    public var retryCount: Int64
+    public var postedAt: Date?
     public var counterpartyIBAN: String
+    public var sequence: Int64
     public var notes: [String]
-    public var branchCode: String
-    public var exchangeRate: Double
-    public var reference: String
-    public var memo: String?
+    public var channel: String
+    public var availableBalance: Money
+    public var approvedBy: String?
+    public var feeAmount: Money
+    public var limitAmount: Money
+    public var riskScore: Double
     public var status: LegacyMessageInsertStatus
 
-    public init(id: String, parentID: String?, merchantCategoryCode: Int64, interestRate: Double, customerID: String, requiresReview: Bool, tags: [String], counterpartyIBAN: String, notes: [String], branchCode: String, exchangeRate: Double, reference: String, memo: String?, status: LegacyMessageInsertStatus) {
+    public init(id: String, amount: Money, externalID: String, retryCount: Int64, postedAt: Date?, counterpartyIBAN: String, sequence: Int64, notes: [String], channel: String, availableBalance: Money, approvedBy: String?, feeAmount: Money, limitAmount: Money, riskScore: Double, status: LegacyMessageInsertStatus) {
         self.id = id
-        self.parentID = parentID
-        self.merchantCategoryCode = merchantCategoryCode
-        self.interestRate = interestRate
-        self.customerID = customerID
-        self.requiresReview = requiresReview
-        self.tags = tags
+        self.amount = amount
+        self.externalID = externalID
+        self.retryCount = retryCount
+        self.postedAt = postedAt
         self.counterpartyIBAN = counterpartyIBAN
+        self.sequence = sequence
         self.notes = notes
-        self.branchCode = branchCode
-        self.exchangeRate = exchangeRate
-        self.reference = reference
-        self.memo = memo
+        self.channel = channel
+        self.availableBalance = availableBalance
+        self.approvedBy = approvedBy
+        self.feeAmount = feeAmount
+        self.limitAmount = limitAmount
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case parentID = "parent_i_d"
-        case merchantCategoryCode = "merchant_category_code"
-        case interestRate = "interest_rate"
-        case customerID = "customer_i_d"
-        case requiresReview = "requires_review"
-        case tags = "tags"
+        case amount = "amount"
+        case externalID = "external_i_d"
+        case retryCount = "retry_count"
+        case postedAt = "posted_at"
         case counterpartyIBAN = "counterparty_i_b_a_n"
+        case sequence = "sequence"
         case notes = "notes"
-        case branchCode = "branch_code"
-        case exchangeRate = "exchange_rate"
-        case reference = "reference"
-        case memo = "memo"
+        case channel = "channel"
+        case availableBalance = "available_balance"
+        case approvedBy = "approved_by"
+        case feeAmount = "fee_amount"
+        case limitAmount = "limit_amount"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "merchant_category_code", "interest_rate", "customer_i_d", "requires_review", "tags", "counterparty_i_b_a_n", "notes", "branch_code", "exchange_rate", "reference", "memo", "status"]
+    public static let csvHeader: [String] = ["id", "amount", "external_i_d", "retry_count", "posted_at", "counterparty_i_b_a_n", "sequence", "notes", "channel", "available_balance", "approved_by", "fee_amount", "limit_amount", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (parentID ?? ""),
-            String(merchantCategoryCode),
-            String(interestRate),
-            customerID,
-            (requiresReview ? "Y" : "N"),
-            tags.joined(separator: "|"),
+            MoneyFormatter.format(amount),
+            externalID,
+            String(retryCount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             counterpartyIBAN,
+            String(sequence),
             notes.joined(separator: "|"),
-            branchCode,
-            String(exchangeRate),
-            reference,
-            (memo ?? ""),
+            channel,
+            MoneyFormatter.format(availableBalance),
+            (approvedBy ?? ""),
+            MoneyFormatter.format(feeAmount),
+            MoneyFormatter.format(limitAmount),
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "LegacyMessageInsert \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(customerID) · \(counterpartyIBAN) · \(branchCode)"
+        "LegacyMessageInsert \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(externalID) · \(String(retryCount)) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "LEG") -> LegacyMessageInsert {
         LegacyMessageInsert(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            merchantCategoryCode: Int64(seed &* 12),
-            interestRate: Double(seed % 102) / 100.0,
-            customerID: "\(prefix)-3-\(seed)",
-            requiresReview: seed % 3 == 0,
-            tags: ["5", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-6-\(seed)",
-            notes: ["7", "\(seed)"],
-            branchCode: "\(prefix)-8-\(seed)",
-            exchangeRate: Double(seed % 109) / 100.0,
-            reference: "\(prefix)-10-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-1-\(seed)",
+            retryCount: Int64(seed &* 13),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
+            sequence: Int64(seed &* 16),
+            notes: ["6", "\(seed)"],
+            channel: "\(prefix)-7-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            limitAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 112) / 100.0,
             status: LegacyMessageInsertStatus.allCases[seed % LegacyMessageInsertStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: LegacyMessageInsert) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> LegacyMessageInsert {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.notes = Redaction.mask(notes)
+        copy.channel = Redaction.mask(channel)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> LegacyMessageInsert {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> LegacyMessageInsert {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> LegacyMessageInsert {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> LegacyMessageInsert {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> LegacyMessageInsert {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> LegacyMessageInsert {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> LegacyMessageInsert {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> LegacyMessageInsert {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> LegacyMessageInsert {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> LegacyMessageInsert {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> LegacyMessageInsert {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> LegacyMessageInsert {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> LegacyMessageInsert {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: LegacyMessageInsertStatus) -> LegacyMessageInsert {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case externalID
+        case retryCount
+        case counterpartyIBAN
+        case sequence
+        case channel
+        case availableBalance
+        case feeAmount
+        case limitAmount
+        case riskScore
+    }
+
+    public static func sorted(_ records: [LegacyMessageInsert], by key: SortKey, ascending: Bool = true) -> [LegacyMessageInsert] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [LegacyMessageInsert]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

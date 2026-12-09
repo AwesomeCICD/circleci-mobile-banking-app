@@ -5,125 +5,274 @@ import BankingCore
 import Cards
 
 public enum CrossBorderOnboardingStepStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case reversed
-    case rejected
+    case failed
+    case active
+    case settled
     case queued
+    case expired
     case approved
-    case draft
-    case onHold
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .rejected: return true
+        case .failed, .settled, .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: CrossBorderOnboardingStep.
-public struct CrossBorderOnboardingStep: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderOnboardingStep: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isReconciled: Bool
-    public var counterpartyIBAN: String
-    public var tags: [String]
-    public var riskScore: Double
-    public var limitAmount: Money
-    public var createdAt: Date
-    public var accountNumber: String
+    public var availableBalance: Money
     public var parentID: String?
-    public var memo: String?
-    public var channel: String
-    public var interestRate: Double
+    public var tags: [String]
+    public var customerID: String
+    public var closedAt: Date?
+    public var exchangeRate: Double
+    public var sequence: Int64
+    public var createdAt: Date
+    public var reference: String
     public var status: CrossBorderOnboardingStepStatus
 
-    public init(id: String, isReconciled: Bool, counterpartyIBAN: String, tags: [String], riskScore: Double, limitAmount: Money, createdAt: Date, accountNumber: String, parentID: String?, memo: String?, channel: String, interestRate: Double, status: CrossBorderOnboardingStepStatus) {
+    public init(id: String, availableBalance: Money, parentID: String?, tags: [String], customerID: String, closedAt: Date?, exchangeRate: Double, sequence: Int64, createdAt: Date, reference: String, status: CrossBorderOnboardingStepStatus) {
         self.id = id
-        self.isReconciled = isReconciled
-        self.counterpartyIBAN = counterpartyIBAN
-        self.tags = tags
-        self.riskScore = riskScore
-        self.limitAmount = limitAmount
-        self.createdAt = createdAt
-        self.accountNumber = accountNumber
+        self.availableBalance = availableBalance
         self.parentID = parentID
-        self.memo = memo
-        self.channel = channel
-        self.interestRate = interestRate
+        self.tags = tags
+        self.customerID = customerID
+        self.closedAt = closedAt
+        self.exchangeRate = exchangeRate
+        self.sequence = sequence
+        self.createdAt = createdAt
+        self.reference = reference
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isReconciled = "is_reconciled"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case tags = "tags"
-        case riskScore = "risk_score"
-        case limitAmount = "limit_amount"
-        case createdAt = "created_at"
-        case accountNumber = "account_number"
+        case availableBalance = "available_balance"
         case parentID = "parent_i_d"
-        case memo = "memo"
-        case channel = "channel"
-        case interestRate = "interest_rate"
+        case tags = "tags"
+        case customerID = "customer_i_d"
+        case closedAt = "closed_at"
+        case exchangeRate = "exchange_rate"
+        case sequence = "sequence"
+        case createdAt = "created_at"
+        case reference = "reference"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_reconciled", "counterparty_i_b_a_n", "tags", "risk_score", "limit_amount", "created_at", "account_number", "parent_i_d", "memo", "channel", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "available_balance", "parent_i_d", "tags", "customer_i_d", "closed_at", "exchange_rate", "sequence", "created_at", "reference", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isReconciled ? "Y" : "N"),
-            counterpartyIBAN,
-            tags.joined(separator: "|"),
-            String(riskScore),
-            MoneyFormatter.format(limitAmount),
-            String(Int(createdAt.timeIntervalSince1970)),
-            accountNumber,
+            MoneyFormatter.format(availableBalance),
             (parentID ?? ""),
-            (memo ?? ""),
-            channel,
-            String(interestRate),
+            tags.joined(separator: "|"),
+            customerID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
+            String(sequence),
+            String(Int(createdAt.timeIntervalSince1970)),
+            reference,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderOnboardingStep \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(accountNumber)"
+        "CrossBorderOnboardingStep \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(customerID) · \(String(sequence)) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderOnboardingStep {
         CrossBorderOnboardingStep(
             id: "\(prefix)-\(seed)",
-            isReconciled: seed % 2 == 0,
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
             tags: ["2", "\(seed)"],
-            riskScore: Double(seed % 103) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            accountNumber: "\(prefix)-6-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            channel: "\(prefix)-9-\(seed)",
-            interestRate: Double(seed % 110) / 100.0,
+            customerID: "\(prefix)-3-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            exchangeRate: Double(seed % 105) / 100.0,
+            sequence: Int64(seed &* 17),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            reference: "\(prefix)-8-\(seed)",
             status: CrossBorderOnboardingStepStatus.allCases[seed % CrossBorderOnboardingStepStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderOnboardingStep) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderOnboardingStep {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        copy.customerID = Redaction.mask(customerID)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> CrossBorderOnboardingStep {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CrossBorderOnboardingStep {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CrossBorderOnboardingStep {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderOnboardingStep {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CrossBorderOnboardingStep {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CrossBorderOnboardingStep {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CrossBorderOnboardingStep {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> CrossBorderOnboardingStep {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> CrossBorderOnboardingStep {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderOnboardingStepStatus) -> CrossBorderOnboardingStep {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case availableBalance
+        case customerID
+        case exchangeRate
+        case sequence
+        case createdAt
+        case reference
+    }
+
+    public static func sorted(_ records: [CrossBorderOnboardingStep], by key: SortKey, ascending: Bool = true) -> [CrossBorderOnboardingStep] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderOnboardingStep]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

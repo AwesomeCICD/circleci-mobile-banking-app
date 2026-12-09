@@ -5,117 +5,334 @@ import BankingCore
 import Cards
 
 public enum RegionalSettlementTermStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case cancelled
-    case expired
-    case approved
+    case archived
+    case reversed
+    case rejected
+    case inReview
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .expired: return true
+        case .archived, .reversed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: RegionalSettlementTerm.
-public struct RegionalSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var closedAt: Date?
     public var branchCode: String
-    public var tags: [String]
-    public var merchantCategoryCode: Int64
     public var interestRate: Double
-    public var exchangeRate: Double
-    public var productCode: String
-    public var accountNumber: String
-    public var externalID: String
-    public var isReconciled: Bool
+    public var sequence: Int64
+    public var feeAmount: Money
+    public var memo: String?
+    public var createdAt: Date
+    public var reference: String
+    public var merchantCategoryCode: Int64
+    public var approvedBy: String?
+    public var riskScore: Double
+    public var effectiveAt: Date
+    public var tags: [String]
     public var status: RegionalSettlementTermStatus
 
-    public init(id: String, closedAt: Date?, branchCode: String, tags: [String], merchantCategoryCode: Int64, interestRate: Double, exchangeRate: Double, productCode: String, accountNumber: String, externalID: String, isReconciled: Bool, status: RegionalSettlementTermStatus) {
+    public init(id: String, branchCode: String, interestRate: Double, sequence: Int64, feeAmount: Money, memo: String?, createdAt: Date, reference: String, merchantCategoryCode: Int64, approvedBy: String?, riskScore: Double, effectiveAt: Date, tags: [String], status: RegionalSettlementTermStatus) {
         self.id = id
-        self.closedAt = closedAt
         self.branchCode = branchCode
-        self.tags = tags
-        self.merchantCategoryCode = merchantCategoryCode
         self.interestRate = interestRate
-        self.exchangeRate = exchangeRate
-        self.productCode = productCode
-        self.accountNumber = accountNumber
-        self.externalID = externalID
-        self.isReconciled = isReconciled
+        self.sequence = sequence
+        self.feeAmount = feeAmount
+        self.memo = memo
+        self.createdAt = createdAt
+        self.reference = reference
+        self.merchantCategoryCode = merchantCategoryCode
+        self.approvedBy = approvedBy
+        self.riskScore = riskScore
+        self.effectiveAt = effectiveAt
+        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case closedAt = "closed_at"
         case branchCode = "branch_code"
-        case tags = "tags"
-        case merchantCategoryCode = "merchant_category_code"
         case interestRate = "interest_rate"
-        case exchangeRate = "exchange_rate"
-        case productCode = "product_code"
-        case accountNumber = "account_number"
-        case externalID = "external_i_d"
-        case isReconciled = "is_reconciled"
+        case sequence = "sequence"
+        case feeAmount = "fee_amount"
+        case memo = "memo"
+        case createdAt = "created_at"
+        case reference = "reference"
+        case merchantCategoryCode = "merchant_category_code"
+        case approvedBy = "approved_by"
+        case riskScore = "risk_score"
+        case effectiveAt = "effective_at"
+        case tags = "tags"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "branch_code", "tags", "merchant_category_code", "interest_rate", "exchange_rate", "product_code", "account_number", "external_i_d", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "branch_code", "interest_rate", "sequence", "fee_amount", "memo", "created_at", "reference", "merchant_category_code", "approved_by", "risk_score", "effective_at", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             branchCode,
-            tags.joined(separator: "|"),
-            String(merchantCategoryCode),
             String(interestRate),
-            String(exchangeRate),
-            productCode,
-            accountNumber,
-            externalID,
-            (isReconciled ? "Y" : "N"),
+            String(sequence),
+            MoneyFormatter.format(feeAmount),
+            (memo ?? ""),
+            String(Int(createdAt.timeIntervalSince1970)),
+            reference,
+            String(merchantCategoryCode),
+            (approvedBy ?? ""),
+            String(riskScore),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalSettlementTerm \(id) [\(status.rawValue)] \(branchCode) · \(String(merchantCategoryCode)) · \(productCode) · \(accountNumber)"
+        "RegionalSettlementTerm \(id) [\(status.rawValue)] \(branchCode) · \(String(sequence)) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalSettlementTerm {
         RegionalSettlementTerm(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            branchCode: "\(prefix)-1-\(seed)",
-            tags: ["2", "\(seed)"],
-            merchantCategoryCode: Int64(seed &* 14),
-            interestRate: Double(seed % 104) / 100.0,
-            exchangeRate: Double(seed % 105) / 100.0,
-            productCode: "\(prefix)-6-\(seed)",
-            accountNumber: "\(prefix)-7-\(seed)",
-            externalID: "\(prefix)-8-\(seed)",
-            isReconciled: seed % 2 == 0,
+            branchCode: "\(prefix)-0-\(seed)",
+            interestRate: Double(seed % 101) / 100.0,
+            sequence: Int64(seed &* 13),
+            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            reference: "\(prefix)-6-\(seed)",
+            merchantCategoryCode: Int64(seed &* 18),
+            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            riskScore: Double(seed % 109) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            tags: ["11", "\(seed)"],
             status: RegionalSettlementTermStatus.allCases[seed % RegionalSettlementTermStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalSettlementTerm) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalSettlementTerm {
+        var copy = self
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RegionalSettlementTerm {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RegionalSettlementTerm {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RegionalSettlementTerm {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RegionalSettlementTerm {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RegionalSettlementTerm {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RegionalSettlementTerm {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RegionalSettlementTerm {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RegionalSettlementTerm {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RegionalSettlementTerm {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RegionalSettlementTerm {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RegionalSettlementTerm {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RegionalSettlementTerm {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalSettlementTermStatus) -> RegionalSettlementTerm {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case branchCode
+        case interestRate
+        case sequence
+        case feeAmount
+        case createdAt
+        case reference
+        case merchantCategoryCode
+        case riskScore
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [RegionalSettlementTerm], by key: SortKey, ascending: Bool = true) -> [RegionalSettlementTerm] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalSettlementTerm]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

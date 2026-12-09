@@ -6,130 +6,307 @@ import IBAN
 import AccountLedger
 
 public enum ConsumerConsentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case archived
-    case inReview
-    case settled
-    case approved
-    case cancelled
+    case submitted
+    case rejected
     case onHold
+    case queued
+    case approved
     case pending
+    case cancelled
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .archived, .settled, .cancelled: return true
+        case .rejected, .cancelled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: ConsumerConsentRecord.
-public struct ConsumerConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var approvedBy: String?
+    public var tags: [String]
+    public var limitAmount: Money
+    public var region: String
+    public var feeAmount: Money
+    public var reference: String
     public var interestRate: Double
+    public var notes: [String]
+    public var createdAt: Date
+    public var memo: String?
     public var currency: CurrencyCode
     public var settlementDate: Date
-    public var riskScore: Double
-    public var parentID: String?
-    public var closedAt: Date?
-    public var isPrimary: Bool
-    public var effectiveAt: Date
-    public var branchCode: String
-    public var limitAmount: Money
-    public var postedAt: Date?
     public var status: ConsumerConsentRecordStatus
 
-    public init(id: String, approvedBy: String?, interestRate: Double, currency: CurrencyCode, settlementDate: Date, riskScore: Double, parentID: String?, closedAt: Date?, isPrimary: Bool, effectiveAt: Date, branchCode: String, limitAmount: Money, postedAt: Date?, status: ConsumerConsentRecordStatus) {
+    public init(id: String, tags: [String], limitAmount: Money, region: String, feeAmount: Money, reference: String, interestRate: Double, notes: [String], createdAt: Date, memo: String?, currency: CurrencyCode, settlementDate: Date, status: ConsumerConsentRecordStatus) {
         self.id = id
-        self.approvedBy = approvedBy
+        self.tags = tags
+        self.limitAmount = limitAmount
+        self.region = region
+        self.feeAmount = feeAmount
+        self.reference = reference
         self.interestRate = interestRate
+        self.notes = notes
+        self.createdAt = createdAt
+        self.memo = memo
         self.currency = currency
         self.settlementDate = settlementDate
-        self.riskScore = riskScore
-        self.parentID = parentID
-        self.closedAt = closedAt
-        self.isPrimary = isPrimary
-        self.effectiveAt = effectiveAt
-        self.branchCode = branchCode
-        self.limitAmount = limitAmount
-        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case approvedBy = "approved_by"
+        case tags = "tags"
+        case limitAmount = "limit_amount"
+        case region = "region"
+        case feeAmount = "fee_amount"
+        case reference = "reference"
         case interestRate = "interest_rate"
+        case notes = "notes"
+        case createdAt = "created_at"
+        case memo = "memo"
         case currency = "currency"
         case settlementDate = "settlement_date"
-        case riskScore = "risk_score"
-        case parentID = "parent_i_d"
-        case closedAt = "closed_at"
-        case isPrimary = "is_primary"
-        case effectiveAt = "effective_at"
-        case branchCode = "branch_code"
-        case limitAmount = "limit_amount"
-        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "approved_by", "interest_rate", "currency", "settlement_date", "risk_score", "parent_i_d", "closed_at", "is_primary", "effective_at", "branch_code", "limit_amount", "posted_at", "status"]
+    public static let csvHeader: [String] = ["id", "tags", "limit_amount", "region", "fee_amount", "reference", "interest_rate", "notes", "created_at", "memo", "currency", "settlement_date", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (approvedBy ?? ""),
+            tags.joined(separator: "|"),
+            MoneyFormatter.format(limitAmount),
+            region,
+            MoneyFormatter.format(feeAmount),
+            reference,
             String(interestRate),
+            notes.joined(separator: "|"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (memo ?? ""),
             currency.rawValue,
             String(Int(settlementDate.timeIntervalSince1970)),
-            String(riskScore),
-            (parentID ?? ""),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isPrimary ? "Y" : "N"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            branchCode,
-            MoneyFormatter.format(limitAmount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerConsentRecord \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(branchCode) · \(MoneyFormatter.format(limitAmount))"
+        "ConsumerConsentRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(region) · \(MoneyFormatter.format(feeAmount)) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerConsentRecord {
         ConsumerConsentRecord(
             id: "\(prefix)-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            interestRate: Double(seed % 101) / 100.0,
+            tags: ["0", "\(seed)"],
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            region: "\(prefix)-2-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-4-\(seed)",
+            interestRate: Double(seed % 105) / 100.0,
+            notes: ["6", "\(seed)"],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            riskScore: Double(seed % 104) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            isPrimary: seed % 3 == 0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            branchCode: "\(prefix)-9-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
             status: ConsumerConsentRecordStatus.allCases[seed % ConsumerConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerConsentRecord {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.region = Redaction.mask(region)
+        copy.reference = Redaction.mask(reference)
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> ConsumerConsentRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ConsumerConsentRecord {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> ConsumerConsentRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> ConsumerConsentRecord {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> ConsumerConsentRecord {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> ConsumerConsentRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ConsumerConsentRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ConsumerConsentRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ConsumerConsentRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> ConsumerConsentRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ConsumerConsentRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerConsentRecordStatus) -> ConsumerConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case region
+        case feeAmount
+        case reference
+        case interestRate
+        case createdAt
+        case settlementDate
+    }
+
+    public static func sorted(_ records: [ConsumerConsentRecord], by key: SortKey, ascending: Bool = true) -> [ConsumerConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

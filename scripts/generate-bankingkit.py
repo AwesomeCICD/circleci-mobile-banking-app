@@ -10,7 +10,7 @@ The output is deterministic for a given --types-per-module, so regenerating with
 same arguments produces no diff. The size knob exists so the clean build can be made
 long enough for a meaningful build-cache demo.
 
-    python3 scripts/generate-bankingkit.py --types-per-module 250
+    python3 scripts/generate-bankingkit.py --types-per-module 400
 """
 
 import argparse
@@ -26,6 +26,8 @@ QUALIFIERS = [
     "Scheduled", "Instant", "Batch", "Deferred", "Interim", "Regional", "Corporate", "Joint",
     "Business", "Student", "Premier", "Legacy", "Digital", "Branch", "Partner", "Escrow",
     "Treasury", "Merchant", "Consumer", "Sweep", "Overnight", "Quarterly", "Annual",
+    "Seasonal", "Offshore", "Secured", "Unsecured", "Prepaid", "Managed", "Institutional",
+    "Retirement", "Custodial", "Fiduciary",
 ]
 
 DOMAINS = {
@@ -60,6 +62,30 @@ DOMAINS = {
     "RewardsEngine": (["BankingCore", "Payments"], [
         "PointsAccrual", "RedemptionOption", "TierBenefit", "CashbackRule", "PartnerOffer",
         "BonusCampaign", "ExpiryNotice", "MilestoneReward", "ReferralCredit", "RewardsAdjustment",
+    ]),
+    "LoanServicing": (["BankingCore", "Payments"], [
+        "LoanAccount", "AmortizationLine", "InstallmentPlan", "DelinquencyNotice", "CollateralItem",
+        "PayoffQuote", "EscrowAnalysis", "RateReset", "ForbearancePlan", "ChargeOffRecord",
+    ]),
+    "TreasuryOperations": (["BankingCore", "Transfers"], [
+        "CashPosition", "LiquidityBucket", "SweepInstruction", "FxDeal", "NostroEntry",
+        "FundingRequest", "SettlementInstruction", "IntradayLimit", "CutoffWindow", "PositionAdjustment",
+    ]),
+    "Onboarding": (["BankingCore", "CustomerProfile"], [
+        "AccountApplication", "DocumentRequest", "IdentityCheck", "AddressCheck", "FundingSource",
+        "AccountOpening", "DisclosureAcceptance", "ReferralSource", "SignatureCard", "ApplicationReview",
+    ]),
+    "NotificationCenter": (["BankingCore"], [
+        "AlertRule", "PushMessage", "EmailTemplate", "SmsMessage", "DeliveryReceipt",
+        "QuietHoursWindow", "DigestSchedule", "InboxItem", "AlertEscalation", "OptOutRecord",
+    ]),
+    "DisputeManagement": (["BankingCore", "Cards", "Payments"], [
+        "DisputeClaim", "ProvisionalCredit", "EvidenceItem", "Representment", "ArbitrationCase",
+        "ReasonCodeMapping", "ClaimNote", "MerchantResponse", "ResolutionLetter", "DisputeWriteOff",
+    ]),
+    "BillPay": (["BankingCore", "Payments", "IBAN"], [
+        "Payee", "BillerAccount", "EBill", "PaymentRule", "DeliveryOption",
+        "PaymentReminder", "BillerAddress", "RecurringBill", "BillPaymentRecord", "AutopayEnrollment",
     ]),
 }
 
@@ -152,7 +178,7 @@ def record_source(module, deps, type_name, rng):
     out.append("}")
     out.append("")
     out.append(f"/// {module} record: {type_name}.")
-    out.append(f"public struct {type_name}: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {{")
+    out.append(f"public struct {type_name}: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {{")
     for name, typ, _ in all_fields:
         out.append(f"    public var {name}: {typ}")
     out.append("")
@@ -201,6 +227,7 @@ def record_source(module, deps, type_name, rng):
     out.append(",\n".join("            " + a for a in args))
     out.append("        )")
     out.append("    }")
+    out += extra_members(type_name, all_fields)
     out.append("}")
     out.append("")
     out.append(f"public struct {type_name}Formatter: Sendable {{")
@@ -234,6 +261,82 @@ def record_source(module, deps, type_name, rng):
     return "\n".join(out) + "\n"
 
 
+SORTABLE = ("str", "money", "date", "int", "double")
+NUMERIC = {"money": ("Int64", "{}.minorUnits"), "int": ("Int64", "{}"), "double": ("Double", "{}")}
+MASKED = {"str", "optstr", "strs"}
+
+
+def extra_members(type_name, all_fields):
+    """Audit trail, redaction, copy-modifiers, sorting and aggregation for a record type."""
+    out = [""]
+    out.append(f"    public func changes(from previous: {type_name}) -> [FieldChange] {{")
+    out.append("        var changes: [FieldChange] = []")
+    for name, _, kind in all_fields:
+        old = f"previous.{name}.rawValue" if kind == "status" else display(f"previous.{name}", kind)
+        new = f"{name}.rawValue" if kind == "status" else display(name, kind)
+        out.append(f"        if {name} != previous.{name} {{")
+        out.append(f'            changes.append(FieldChange(field: "{snake(name)}", oldValue: {old}, newValue: {new}))')
+        out.append("        }")
+    out.append("        return changes")
+    out.append("    }")
+    out.append("")
+    out.append(f"    public func redacted() -> {type_name} {{")
+    out.append("        var copy = self")
+    for name, _, kind in all_fields:
+        if kind in MASKED and name != "id":
+            out.append(f"        copy.{name} = Redaction.mask({name})")
+    out.append("        return copy")
+    out.append("    }")
+    for name, typ, _ in all_fields:
+        if name == "id":
+            continue
+        cap = name[0].upper() + name[1:]
+        out.append("")
+        out.append(f"    public func with{cap}(_ value: {typ}) -> {type_name} {{")
+        out.append("        var copy = self")
+        out.append(f"        copy.{name} = value")
+        out.append("        return copy")
+        out.append("    }")
+
+    sortable = [(n, k) for n, _, k in all_fields if k in SORTABLE]
+    out.append("")
+    out.append("    public enum SortKey: String, CaseIterable, Sendable {")
+    out += [f"        case {n}" for n, _ in sortable]
+    out.append("    }")
+    out.append("")
+    out.append(f"    public static func sorted(_ records: [{type_name}], by key: SortKey, ascending: Bool = true) -> [{type_name}] {{")
+    out.append("        switch key {")
+    for n, k in sortable:
+        v = f"{n}.minorUnits" if k == "money" else n
+        out.append(f"        case .{n}:")
+        out.append(f"            return records.sorted {{ ascending ? $0.{v} < $1.{v} : $0.{v} > $1.{v} }}")
+    out.append("        }")
+    out.append("    }")
+
+    numeric = [(n, k) for n, _, k in all_fields if k in NUMERIC]
+    out.append("")
+    out.append("    public struct Aggregate: Hashable, Sendable {")
+    out.append("        public var count: Int = 0")
+    out.append("        public var byStatus: [String: Int] = [:]")
+    for n, k in numeric:
+        t = NUMERIC[k][0]
+        out.append(f"        public var {n}Total: {t} = 0")
+        out.append(f"        public var {n}Max: {t}? = nil")
+    out.append("    }")
+    out.append("")
+    out.append(f"    public static func aggregate(_ records: [{type_name}]) -> Aggregate {{")
+    out.append("        records.reduce(into: Aggregate()) { acc, record in")
+    out.append("            acc.count += 1")
+    out.append("            acc.byStatus[record.status.rawValue, default: 0] += 1")
+    for n, k in numeric:
+        expr = NUMERIC[k][1].format(f"record.{n}")
+        out.append(f"            acc.{n}Total += {expr}")
+        out.append(f"            acc.{n}Max = Swift.max(acc.{n}Max ?? {expr}, {expr})")
+    out.append("        }")
+    out.append("    }")
+    return out
+
+
 def snake(name):
     return "".join("_" + c.lower() if c.isupper() else c for c in name).lstrip("_")
 
@@ -252,6 +355,14 @@ def test_source(module, types):
         out.append("        XCTAssertEqual(decoded, record)")
         out.append(f"        XCTAssertEqual(record.csvRow.count, {t}.csvHeader.count)")
         out.append(f"        XCTAssertFalse({t}Formatter().format([record, {t}.sample(seed: 8)]).isEmpty)")
+        out.append(f"        let other = {t}.sample(seed: 8)")
+        out.append("        XCTAssertTrue(record.changes(from: record).isEmpty)")
+        out.append("        XCTAssertFalse(other.changes(from: record).isEmpty)")
+        out.append("        XCTAssertEqual(record.redacted().id, record.id)")
+        out.append(f"        XCTAssertEqual({t}.aggregate([record, other]).count, 2)")
+        out.append(f"        for key in {t}.SortKey.allCases {{")
+        out.append(f"            XCTAssertEqual({t}.sorted([other, record], by: key).count, 2)")
+        out.append("        }")
         out.append("    }")
     out.append("}")
     return "\n".join(out) + "\n"
@@ -259,7 +370,7 @@ def test_source(module, types):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--types-per-module", type=int, default=250)
+    parser.add_argument("--types-per-module", type=int, default=400)
     parser.add_argument("--tests-every", type=int, default=6, help="emit a round-trip test for every Nth type")
     args = parser.parse_args()
 

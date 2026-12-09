@@ -5,144 +5,261 @@ import BankingCore
 import Fees
 
 public enum ScheduledRateTierStatus: String, Codable, CaseIterable, Sendable {
-    case archived
     case reversed
-    case active
+    case failed
+    case submitted
+    case draft
+    case settled
+    case pending
     case inReview
-    case approved
-    case queued
-    case expired
-    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .reversed, .expired, .cancelled: return true
+        case .reversed, .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: ScheduledRateTier.
-public struct ScheduledRateTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledRateTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var channel: String
-    public var externalID: String
-    public var region: String
-    public var interestRate: Double
-    public var merchantCategoryCode: Int64
-    public var tags: [String]
-    public var branchCode: String
-    public var reference: String
-    public var memo: String?
-    public var exchangeRate: Double
-    public var approvedBy: String?
-    public var effectiveAt: Date
     public var isReconciled: Bool
+    public var interestRate: Double
+    public var parentID: String?
+    public var approvedBy: String?
+    public var counterpartyIBAN: String
+    public var accountNumber: String
+    public var region: String
+    public var isPrimary: Bool
+    public var notes: [String]
     public var status: ScheduledRateTierStatus
 
-    public init(id: String, accountNumber: String, channel: String, externalID: String, region: String, interestRate: Double, merchantCategoryCode: Int64, tags: [String], branchCode: String, reference: String, memo: String?, exchangeRate: Double, approvedBy: String?, effectiveAt: Date, isReconciled: Bool, status: ScheduledRateTierStatus) {
+    public init(id: String, isReconciled: Bool, interestRate: Double, parentID: String?, approvedBy: String?, counterpartyIBAN: String, accountNumber: String, region: String, isPrimary: Bool, notes: [String], status: ScheduledRateTierStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.channel = channel
-        self.externalID = externalID
-        self.region = region
-        self.interestRate = interestRate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.tags = tags
-        self.branchCode = branchCode
-        self.reference = reference
-        self.memo = memo
-        self.exchangeRate = exchangeRate
-        self.approvedBy = approvedBy
-        self.effectiveAt = effectiveAt
         self.isReconciled = isReconciled
+        self.interestRate = interestRate
+        self.parentID = parentID
+        self.approvedBy = approvedBy
+        self.counterpartyIBAN = counterpartyIBAN
+        self.accountNumber = accountNumber
+        self.region = region
+        self.isPrimary = isPrimary
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case channel = "channel"
-        case externalID = "external_i_d"
-        case region = "region"
-        case interestRate = "interest_rate"
-        case merchantCategoryCode = "merchant_category_code"
-        case tags = "tags"
-        case branchCode = "branch_code"
-        case reference = "reference"
-        case memo = "memo"
-        case exchangeRate = "exchange_rate"
-        case approvedBy = "approved_by"
-        case effectiveAt = "effective_at"
         case isReconciled = "is_reconciled"
+        case interestRate = "interest_rate"
+        case parentID = "parent_i_d"
+        case approvedBy = "approved_by"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case accountNumber = "account_number"
+        case region = "region"
+        case isPrimary = "is_primary"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "channel", "external_i_d", "region", "interest_rate", "merchant_category_code", "tags", "branch_code", "reference", "memo", "exchange_rate", "approved_by", "effective_at", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "is_reconciled", "interest_rate", "parent_i_d", "approved_by", "counterparty_i_b_a_n", "account_number", "region", "is_primary", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            channel,
-            externalID,
-            region,
-            String(interestRate),
-            String(merchantCategoryCode),
-            tags.joined(separator: "|"),
-            branchCode,
-            reference,
-            (memo ?? ""),
-            String(exchangeRate),
-            (approvedBy ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
             (isReconciled ? "Y" : "N"),
+            String(interestRate),
+            (parentID ?? ""),
+            (approvedBy ?? ""),
+            counterpartyIBAN,
+            accountNumber,
+            region,
+            (isPrimary ? "Y" : "N"),
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledRateTier \(id) [\(status.rawValue)] \(accountNumber) · \(channel) · \(externalID) · \(region)"
+        "ScheduledRateTier \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(accountNumber) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledRateTier {
         ScheduledRateTier(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            channel: "\(prefix)-1-\(seed)",
-            externalID: "\(prefix)-2-\(seed)",
-            region: "\(prefix)-3-\(seed)",
-            interestRate: Double(seed % 104) / 100.0,
-            merchantCategoryCode: Int64(seed &* 16),
-            tags: ["6", "\(seed)"],
-            branchCode: "\(prefix)-7-\(seed)",
-            reference: "\(prefix)-8-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            exchangeRate: Double(seed % 110) / 100.0,
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            isReconciled: seed % 3 == 0,
+            isReconciled: seed % 2 == 0,
+            interestRate: Double(seed % 101) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
+            accountNumber: "\(prefix)-5-\(seed)",
+            region: "\(prefix)-6-\(seed)",
+            isPrimary: seed % 3 == 0,
+            notes: ["8", "\(seed)"],
             status: ScheduledRateTierStatus.allCases[seed % ScheduledRateTierStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledRateTier) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledRateTier {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.region = Redaction.mask(region)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ScheduledRateTier {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> ScheduledRateTier {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> ScheduledRateTier {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> ScheduledRateTier {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledRateTier {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ScheduledRateTier {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> ScheduledRateTier {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ScheduledRateTier {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ScheduledRateTier {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledRateTierStatus) -> ScheduledRateTier {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case counterpartyIBAN
+        case accountNumber
+        case region
+    }
+
+    public static func sorted(_ records: [ScheduledRateTier], by key: SortKey, ascending: Bool = true) -> [ScheduledRateTier] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledRateTier]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

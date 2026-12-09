@@ -5,136 +5,268 @@ import BankingCore
 import Fees
 
 public enum RecurringRateTierStatus: String, Codable, CaseIterable, Sendable {
+    case archived
+    case failed
+    case queued
+    case expired
     case draft
     case settled
-    case rejected
-    case inReview
-    case cancelled
-    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .rejected, .cancelled, .failed: return true
+        case .archived, .failed, .expired, .settled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: RecurringRateTier.
-public struct RecurringRateTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringRateTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var feeAmount: Money
-    public var isReconciled: Bool
-    public var limitAmount: Money
-    public var sequence: Int64
-    public var counterpartyIBAN: String
-    public var region: String
-    public var tags: [String]
-    public var retryCount: Int64
-    public var postedAt: Date?
+    public var riskScore: Double
+    public var amount: Money
     public var currency: CurrencyCode
-    public var notes: [String]
-    public var branchCode: String
-    public var approvedBy: String?
+    public var reference: String
+    public var memo: String?
+    public var postedAt: Date?
+    public var requiresReview: Bool
+    public var retryCount: Int64
+    public var accountNumber: String
     public var status: RecurringRateTierStatus
 
-    public init(id: String, feeAmount: Money, isReconciled: Bool, limitAmount: Money, sequence: Int64, counterpartyIBAN: String, region: String, tags: [String], retryCount: Int64, postedAt: Date?, currency: CurrencyCode, notes: [String], branchCode: String, approvedBy: String?, status: RecurringRateTierStatus) {
+    public init(id: String, riskScore: Double, amount: Money, currency: CurrencyCode, reference: String, memo: String?, postedAt: Date?, requiresReview: Bool, retryCount: Int64, accountNumber: String, status: RecurringRateTierStatus) {
         self.id = id
-        self.feeAmount = feeAmount
-        self.isReconciled = isReconciled
-        self.limitAmount = limitAmount
-        self.sequence = sequence
-        self.counterpartyIBAN = counterpartyIBAN
-        self.region = region
-        self.tags = tags
-        self.retryCount = retryCount
-        self.postedAt = postedAt
+        self.riskScore = riskScore
+        self.amount = amount
         self.currency = currency
-        self.notes = notes
-        self.branchCode = branchCode
-        self.approvedBy = approvedBy
+        self.reference = reference
+        self.memo = memo
+        self.postedAt = postedAt
+        self.requiresReview = requiresReview
+        self.retryCount = retryCount
+        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case feeAmount = "fee_amount"
-        case isReconciled = "is_reconciled"
-        case limitAmount = "limit_amount"
-        case sequence = "sequence"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case region = "region"
-        case tags = "tags"
-        case retryCount = "retry_count"
-        case postedAt = "posted_at"
+        case riskScore = "risk_score"
+        case amount = "amount"
         case currency = "currency"
-        case notes = "notes"
-        case branchCode = "branch_code"
-        case approvedBy = "approved_by"
+        case reference = "reference"
+        case memo = "memo"
+        case postedAt = "posted_at"
+        case requiresReview = "requires_review"
+        case retryCount = "retry_count"
+        case accountNumber = "account_number"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "fee_amount", "is_reconciled", "limit_amount", "sequence", "counterparty_i_b_a_n", "region", "tags", "retry_count", "posted_at", "currency", "notes", "branch_code", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "risk_score", "amount", "currency", "reference", "memo", "posted_at", "requires_review", "retry_count", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(feeAmount),
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(limitAmount),
-            String(sequence),
-            counterpartyIBAN,
-            region,
-            tags.joined(separator: "|"),
-            String(retryCount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(riskScore),
+            MoneyFormatter.format(amount),
             currency.rawValue,
-            notes.joined(separator: "|"),
-            branchCode,
-            (approvedBy ?? ""),
+            reference,
+            (memo ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (requiresReview ? "Y" : "N"),
+            String(retryCount),
+            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringRateTier \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(limitAmount)) · \(String(sequence)) · \(counterpartyIBAN)"
+        "RecurringRateTier \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(reference) · \(String(retryCount)) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringRateTier {
         RecurringRateTier(
             id: "\(prefix)-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            isReconciled: seed % 3 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 14),
-            counterpartyIBAN: "\(prefix)-4-\(seed)",
-            region: "\(prefix)-5-\(seed)",
-            tags: ["6", "\(seed)"],
-            retryCount: Int64(seed &* 18),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            riskScore: Double(seed % 100) / 100.0,
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            notes: ["10", "\(seed)"],
-            branchCode: "\(prefix)-11-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            reference: "\(prefix)-3-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            requiresReview: seed % 2 == 0,
+            retryCount: Int64(seed &* 18),
+            accountNumber: "\(prefix)-8-\(seed)",
             status: RecurringRateTierStatus.allCases[seed % RecurringRateTierStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringRateTier) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringRateTier {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RecurringRateTier {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RecurringRateTier {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RecurringRateTier {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RecurringRateTier {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RecurringRateTier {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RecurringRateTier {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RecurringRateTier {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RecurringRateTier {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RecurringRateTier {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringRateTierStatus) -> RecurringRateTier {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case amount
+        case reference
+        case retryCount
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [RecurringRateTier], by key: SortKey, ascending: Bool = true) -> [RecurringRateTier] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringRateTier]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

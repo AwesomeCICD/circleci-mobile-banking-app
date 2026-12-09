@@ -5,117 +5,368 @@ import BankingCore
 import Fees
 
 public enum PrivateOverdraftPlanStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case draft
-    case pending
-    case failed
+    case archived
     case cancelled
+    case inReview
+    case pending
+    case submitted
+    case rejected
+    case approved
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed, .cancelled: return true
+        case .archived, .cancelled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: PrivateOverdraftPlan.
-public struct PrivateOverdraftPlan: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateOverdraftPlan: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var channel: String
-    public var amount: Money
-    public var effectiveAt: Date
-    public var availableBalance: Money
-    public var closedAt: Date?
-    public var branchCode: String
+    public var limitAmount: Money
     public var approvedBy: String?
-    public var accountNumber: String
-    public var sequence: Int64
+    public var branchCode: String
+    public var memo: String?
+    public var riskScore: Double
+    public var postedAt: Date?
+    public var feeAmount: Money
+    public var isPrimary: Bool
+    public var parentID: String?
+    public var reference: String
+    public var availableBalance: Money
+    public var retryCount: Int64
+    public var amount: Money
+    public var requiresReview: Bool
     public var status: PrivateOverdraftPlanStatus
 
-    public init(id: String, isPrimary: Bool, channel: String, amount: Money, effectiveAt: Date, availableBalance: Money, closedAt: Date?, branchCode: String, approvedBy: String?, accountNumber: String, sequence: Int64, status: PrivateOverdraftPlanStatus) {
+    public init(id: String, limitAmount: Money, approvedBy: String?, branchCode: String, memo: String?, riskScore: Double, postedAt: Date?, feeAmount: Money, isPrimary: Bool, parentID: String?, reference: String, availableBalance: Money, retryCount: Int64, amount: Money, requiresReview: Bool, status: PrivateOverdraftPlanStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.channel = channel
-        self.amount = amount
-        self.effectiveAt = effectiveAt
-        self.availableBalance = availableBalance
-        self.closedAt = closedAt
-        self.branchCode = branchCode
+        self.limitAmount = limitAmount
         self.approvedBy = approvedBy
-        self.accountNumber = accountNumber
-        self.sequence = sequence
+        self.branchCode = branchCode
+        self.memo = memo
+        self.riskScore = riskScore
+        self.postedAt = postedAt
+        self.feeAmount = feeAmount
+        self.isPrimary = isPrimary
+        self.parentID = parentID
+        self.reference = reference
+        self.availableBalance = availableBalance
+        self.retryCount = retryCount
+        self.amount = amount
+        self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case channel = "channel"
-        case amount = "amount"
-        case effectiveAt = "effective_at"
-        case availableBalance = "available_balance"
-        case closedAt = "closed_at"
-        case branchCode = "branch_code"
+        case limitAmount = "limit_amount"
         case approvedBy = "approved_by"
-        case accountNumber = "account_number"
-        case sequence = "sequence"
+        case branchCode = "branch_code"
+        case memo = "memo"
+        case riskScore = "risk_score"
+        case postedAt = "posted_at"
+        case feeAmount = "fee_amount"
+        case isPrimary = "is_primary"
+        case parentID = "parent_i_d"
+        case reference = "reference"
+        case availableBalance = "available_balance"
+        case retryCount = "retry_count"
+        case amount = "amount"
+        case requiresReview = "requires_review"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "channel", "amount", "effective_at", "available_balance", "closed_at", "branch_code", "approved_by", "account_number", "sequence", "status"]
+    public static let csvHeader: [String] = ["id", "limit_amount", "approved_by", "branch_code", "memo", "risk_score", "posted_at", "fee_amount", "is_primary", "parent_i_d", "reference", "available_balance", "retry_count", "amount", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            channel,
-            MoneyFormatter.format(amount),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            branchCode,
+            MoneyFormatter.format(limitAmount),
             (approvedBy ?? ""),
-            accountNumber,
-            String(sequence),
+            branchCode,
+            (memo ?? ""),
+            String(riskScore),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(feeAmount),
+            (isPrimary ? "Y" : "N"),
+            (parentID ?? ""),
+            reference,
+            MoneyFormatter.format(availableBalance),
+            String(retryCount),
+            MoneyFormatter.format(amount),
+            (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateOverdraftPlan \(id) [\(status.rawValue)] \(channel) · \(MoneyFormatter.format(amount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance))"
+        "PrivateOverdraftPlan \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(branchCode) · \(MoneyFormatter.format(feeAmount)) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateOverdraftPlan {
         PrivateOverdraftPlan(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            channel: "\(prefix)-1-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
-            branchCode: "\(prefix)-6-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            accountNumber: "\(prefix)-8-\(seed)",
-            sequence: Int64(seed &* 20),
+            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            branchCode: "\(prefix)-2-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            riskScore: Double(seed % 104) / 100.0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            isPrimary: seed % 3 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            reference: "\(prefix)-9-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            retryCount: Int64(seed &* 22),
+            amount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            requiresReview: seed % 3 == 0,
             status: PrivateOverdraftPlanStatus.allCases[seed % PrivateOverdraftPlanStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateOverdraftPlan) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateOverdraftPlan {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.parentID = Redaction.mask(parentID)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateOverdraftPlanStatus) -> PrivateOverdraftPlan {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case branchCode
+        case riskScore
+        case feeAmount
+        case reference
+        case availableBalance
+        case retryCount
+        case amount
+    }
+
+    public static func sorted(_ records: [PrivateOverdraftPlan], by key: SortKey, ascending: Bool = true) -> [PrivateOverdraftPlan] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateOverdraftPlan]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

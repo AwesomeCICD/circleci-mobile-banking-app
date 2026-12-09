@@ -7,112 +7,345 @@ import AccountLedger
 
 public enum DomesticSuspiciousActivityStatus: String, Codable, CaseIterable, Sendable {
     case rejected
-    case approved
-    case settled
+    case pending
     case expired
-    case reversed
-    case draft
-    case onHold
+    case submitted
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .settled, .expired, .reversed: return true
+        case .rejected, .expired, .archived: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: DomesticSuspiciousActivity.
-public struct DomesticSuspiciousActivity: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DomesticSuspiciousActivity: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var limitAmount: Money
+    public var riskScore: Double
+    public var retryCount: Int64
     public var productCode: String
-    public var channel: String
-    public var settlementDate: Date
-    public var parentID: String?
-    public var isPrimary: Bool
     public var closedAt: Date?
-    public var approvedBy: String?
+    public var parentID: String?
+    public var tags: [String]
+    public var limitAmount: Money
+    public var isPrimary: Bool
+    public var counterpartyIBAN: String
+    public var accountNumber: String
+    public var exchangeRate: Double
+    public var reference: String
+    public var effectiveAt: Date
     public var status: DomesticSuspiciousActivityStatus
 
-    public init(id: String, interestRate: Double, limitAmount: Money, productCode: String, channel: String, settlementDate: Date, parentID: String?, isPrimary: Bool, closedAt: Date?, approvedBy: String?, status: DomesticSuspiciousActivityStatus) {
+    public init(id: String, riskScore: Double, retryCount: Int64, productCode: String, closedAt: Date?, parentID: String?, tags: [String], limitAmount: Money, isPrimary: Bool, counterpartyIBAN: String, accountNumber: String, exchangeRate: Double, reference: String, effectiveAt: Date, status: DomesticSuspiciousActivityStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.limitAmount = limitAmount
+        self.riskScore = riskScore
+        self.retryCount = retryCount
         self.productCode = productCode
-        self.channel = channel
-        self.settlementDate = settlementDate
-        self.parentID = parentID
-        self.isPrimary = isPrimary
         self.closedAt = closedAt
-        self.approvedBy = approvedBy
+        self.parentID = parentID
+        self.tags = tags
+        self.limitAmount = limitAmount
+        self.isPrimary = isPrimary
+        self.counterpartyIBAN = counterpartyIBAN
+        self.accountNumber = accountNumber
+        self.exchangeRate = exchangeRate
+        self.reference = reference
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case limitAmount = "limit_amount"
+        case riskScore = "risk_score"
+        case retryCount = "retry_count"
         case productCode = "product_code"
-        case channel = "channel"
-        case settlementDate = "settlement_date"
-        case parentID = "parent_i_d"
-        case isPrimary = "is_primary"
         case closedAt = "closed_at"
-        case approvedBy = "approved_by"
+        case parentID = "parent_i_d"
+        case tags = "tags"
+        case limitAmount = "limit_amount"
+        case isPrimary = "is_primary"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case accountNumber = "account_number"
+        case exchangeRate = "exchange_rate"
+        case reference = "reference"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "limit_amount", "product_code", "channel", "settlement_date", "parent_i_d", "is_primary", "closed_at", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "risk_score", "retry_count", "product_code", "closed_at", "parent_i_d", "tags", "limit_amount", "is_primary", "counterparty_i_b_a_n", "account_number", "exchange_rate", "reference", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            MoneyFormatter.format(limitAmount),
+            String(riskScore),
+            String(retryCount),
             productCode,
-            channel,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (parentID ?? ""),
-            (isPrimary ? "Y" : "N"),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (approvedBy ?? ""),
+            (parentID ?? ""),
+            tags.joined(separator: "|"),
+            MoneyFormatter.format(limitAmount),
+            (isPrimary ? "Y" : "N"),
+            counterpartyIBAN,
+            accountNumber,
+            String(exchangeRate),
+            reference,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DomesticSuspiciousActivity \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(productCode) · \(channel) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "DomesticSuspiciousActivity \(id) [\(status.rawValue)] \(String(retryCount)) · \(productCode) · \(MoneyFormatter.format(limitAmount)) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "DOM") -> DomesticSuspiciousActivity {
         DomesticSuspiciousActivity(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 100) / 100.0,
+            retryCount: Int64(seed &* 12),
             productCode: "\(prefix)-2-\(seed)",
-            channel: "\(prefix)-3-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            isPrimary: seed % 2 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            tags: ["5", "\(seed)"],
+            limitAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            isPrimary: seed % 3 == 0,
+            counterpartyIBAN: "\(prefix)-8-\(seed)",
+            accountNumber: "\(prefix)-9-\(seed)",
+            exchangeRate: Double(seed % 110) / 100.0,
+            reference: "\(prefix)-11-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
             status: DomesticSuspiciousActivityStatus.allCases[seed % DomesticSuspiciousActivityStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DomesticSuspiciousActivity) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: DomesticSuspiciousActivityStatus) -> DomesticSuspiciousActivity {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case retryCount
+        case productCode
+        case limitAmount
+        case counterpartyIBAN
+        case accountNumber
+        case exchangeRate
+        case reference
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [DomesticSuspiciousActivity], by key: SortKey, ascending: Bool = true) -> [DomesticSuspiciousActivity] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DomesticSuspiciousActivity]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

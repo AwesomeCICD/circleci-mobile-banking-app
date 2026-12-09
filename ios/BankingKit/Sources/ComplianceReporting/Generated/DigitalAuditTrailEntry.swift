@@ -6,130 +6,309 @@ import IBAN
 import AccountLedger
 
 public enum DigitalAuditTrailEntryStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case pending
-    case submitted
-    case cancelled
+    case draft
+    case expired
     case inReview
-    case failed
-    case queued
+    case reversed
+    case active
+    case submitted
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .cancelled, .failed: return true
+        case .expired, .reversed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: DigitalAuditTrailEntry.
-public struct DigitalAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var notes: [String]
-    public var retryCount: Int64
-    public var postedAt: Date?
-    public var productCode: String
-    public var branchCode: String
-    public var feeAmount: Money
-    public var customerID: String
-    public var merchantCategoryCode: Int64
-    public var isPrimary: Bool
     public var settlementDate: Date
-    public var closedAt: Date?
+    public var exchangeRate: Double
+    public var riskScore: Double
+    public var availableBalance: Money
+    public var effectiveAt: Date
+    public var interestRate: Double
+    public var postedAt: Date?
+    public var requiresReview: Bool
     public var isReconciled: Bool
+    public var productCode: String
+    public var channel: String
     public var status: DigitalAuditTrailEntryStatus
 
-    public init(id: String, notes: [String], retryCount: Int64, postedAt: Date?, productCode: String, branchCode: String, feeAmount: Money, customerID: String, merchantCategoryCode: Int64, isPrimary: Bool, settlementDate: Date, closedAt: Date?, isReconciled: Bool, status: DigitalAuditTrailEntryStatus) {
+    public init(id: String, settlementDate: Date, exchangeRate: Double, riskScore: Double, availableBalance: Money, effectiveAt: Date, interestRate: Double, postedAt: Date?, requiresReview: Bool, isReconciled: Bool, productCode: String, channel: String, status: DigitalAuditTrailEntryStatus) {
         self.id = id
-        self.notes = notes
-        self.retryCount = retryCount
-        self.postedAt = postedAt
-        self.productCode = productCode
-        self.branchCode = branchCode
-        self.feeAmount = feeAmount
-        self.customerID = customerID
-        self.merchantCategoryCode = merchantCategoryCode
-        self.isPrimary = isPrimary
         self.settlementDate = settlementDate
-        self.closedAt = closedAt
+        self.exchangeRate = exchangeRate
+        self.riskScore = riskScore
+        self.availableBalance = availableBalance
+        self.effectiveAt = effectiveAt
+        self.interestRate = interestRate
+        self.postedAt = postedAt
+        self.requiresReview = requiresReview
         self.isReconciled = isReconciled
+        self.productCode = productCode
+        self.channel = channel
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case notes = "notes"
-        case retryCount = "retry_count"
-        case postedAt = "posted_at"
-        case productCode = "product_code"
-        case branchCode = "branch_code"
-        case feeAmount = "fee_amount"
-        case customerID = "customer_i_d"
-        case merchantCategoryCode = "merchant_category_code"
-        case isPrimary = "is_primary"
         case settlementDate = "settlement_date"
-        case closedAt = "closed_at"
+        case exchangeRate = "exchange_rate"
+        case riskScore = "risk_score"
+        case availableBalance = "available_balance"
+        case effectiveAt = "effective_at"
+        case interestRate = "interest_rate"
+        case postedAt = "posted_at"
+        case requiresReview = "requires_review"
         case isReconciled = "is_reconciled"
+        case productCode = "product_code"
+        case channel = "channel"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "notes", "retry_count", "posted_at", "product_code", "branch_code", "fee_amount", "customer_i_d", "merchant_category_code", "is_primary", "settlement_date", "closed_at", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "exchange_rate", "risk_score", "available_balance", "effective_at", "interest_rate", "posted_at", "requires_review", "is_reconciled", "product_code", "channel", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            notes.joined(separator: "|"),
-            String(retryCount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            productCode,
-            branchCode,
-            MoneyFormatter.format(feeAmount),
-            customerID,
-            String(merchantCategoryCode),
-            (isPrimary ? "Y" : "N"),
             String(Int(settlementDate.timeIntervalSince1970)),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
+            String(riskScore),
+            MoneyFormatter.format(availableBalance),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(interestRate),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (requiresReview ? "Y" : "N"),
             (isReconciled ? "Y" : "N"),
+            productCode,
+            channel,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalAuditTrailEntry \(id) [\(status.rawValue)] \(String(retryCount)) · \(productCode) · \(branchCode) · \(MoneyFormatter.format(feeAmount))"
+        "DigitalAuditTrailEntry \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalAuditTrailEntry {
         DigitalAuditTrailEntry(
             id: "\(prefix)-\(seed)",
-            notes: ["0", "\(seed)"],
-            retryCount: Int64(seed &* 12),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            productCode: "\(prefix)-3-\(seed)",
-            branchCode: "\(prefix)-4-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            customerID: "\(prefix)-6-\(seed)",
-            merchantCategoryCode: Int64(seed &* 18),
-            isPrimary: seed % 4 == 0,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            exchangeRate: Double(seed % 101) / 100.0,
+            riskScore: Double(seed % 102) / 100.0,
+            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            interestRate: Double(seed % 105) / 100.0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            requiresReview: seed % 3 == 0,
             isReconciled: seed % 4 == 0,
+            productCode: "\(prefix)-9-\(seed)",
+            channel: "\(prefix)-10-\(seed)",
             status: DigitalAuditTrailEntryStatus.allCases[seed % DigitalAuditTrailEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalAuditTrailEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalAuditTrailEntryStatus) -> DigitalAuditTrailEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case exchangeRate
+        case riskScore
+        case availableBalance
+        case effectiveAt
+        case interestRate
+        case productCode
+        case channel
+    }
+
+    public static func sorted(_ records: [DigitalAuditTrailEntry], by key: SortKey, ascending: Bool = true) -> [DigitalAuditTrailEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalAuditTrailEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

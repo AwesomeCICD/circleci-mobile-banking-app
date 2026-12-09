@@ -5,113 +5,262 @@ import BankingCore
 import Payments
 
 public enum JointRedemptionOptionStatus: String, Codable, CaseIterable, Sendable {
+    case draft
     case onHold
-    case reversed
-    case active
     case queued
-    case failed
-    case archived
+    case cancelled
+    case active
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .failed, .archived: return true
+        case .cancelled: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: JointRedemptionOption.
-public struct JointRedemptionOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointRedemptionOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var counterpartyIBAN: String
-    public var memo: String?
-    public var tags: [String]
-    public var branchCode: String
-    public var availableBalance: Money
-    public var retryCount: Int64
-    public var interestRate: Double
+    public var effectiveAt: Date
+    public var sequence: Int64
+    public var amount: Money
     public var closedAt: Date?
-    public var requiresReview: Bool
+    public var createdAt: Date
+    public var settlementDate: Date
+    public var region: String
+    public var currency: CurrencyCode
+    public var isPrimary: Bool
     public var status: JointRedemptionOptionStatus
 
-    public init(id: String, counterpartyIBAN: String, memo: String?, tags: [String], branchCode: String, availableBalance: Money, retryCount: Int64, interestRate: Double, closedAt: Date?, requiresReview: Bool, status: JointRedemptionOptionStatus) {
+    public init(id: String, effectiveAt: Date, sequence: Int64, amount: Money, closedAt: Date?, createdAt: Date, settlementDate: Date, region: String, currency: CurrencyCode, isPrimary: Bool, status: JointRedemptionOptionStatus) {
         self.id = id
-        self.counterpartyIBAN = counterpartyIBAN
-        self.memo = memo
-        self.tags = tags
-        self.branchCode = branchCode
-        self.availableBalance = availableBalance
-        self.retryCount = retryCount
-        self.interestRate = interestRate
+        self.effectiveAt = effectiveAt
+        self.sequence = sequence
+        self.amount = amount
         self.closedAt = closedAt
-        self.requiresReview = requiresReview
+        self.createdAt = createdAt
+        self.settlementDate = settlementDate
+        self.region = region
+        self.currency = currency
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case memo = "memo"
-        case tags = "tags"
-        case branchCode = "branch_code"
-        case availableBalance = "available_balance"
-        case retryCount = "retry_count"
-        case interestRate = "interest_rate"
+        case effectiveAt = "effective_at"
+        case sequence = "sequence"
+        case amount = "amount"
         case closedAt = "closed_at"
-        case requiresReview = "requires_review"
+        case createdAt = "created_at"
+        case settlementDate = "settlement_date"
+        case region = "region"
+        case currency = "currency"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "memo", "tags", "branch_code", "available_balance", "retry_count", "interest_rate", "closed_at", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "sequence", "amount", "closed_at", "created_at", "settlement_date", "region", "currency", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            counterpartyIBAN,
-            (memo ?? ""),
-            tags.joined(separator: "|"),
-            branchCode,
-            MoneyFormatter.format(availableBalance),
-            String(retryCount),
-            String(interestRate),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(sequence),
+            MoneyFormatter.format(amount),
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (requiresReview ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            region,
+            currency.rawValue,
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointRedemptionOption \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(branchCode) · \(MoneyFormatter.format(availableBalance)) · \(String(retryCount))"
+        "JointRedemptionOption \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(sequence)) · \(MoneyFormatter.format(amount)) · \(String(Int(createdAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointRedemptionOption {
         JointRedemptionOption(
             id: "\(prefix)-\(seed)",
-            counterpartyIBAN: "\(prefix)-0-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            tags: ["2", "\(seed)"],
-            branchCode: "\(prefix)-3-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 16),
-            interestRate: Double(seed % 106) / 100.0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            requiresReview: seed % 4 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            sequence: Int64(seed &* 12),
+            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            region: "\(prefix)-6-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            isPrimary: seed % 4 == 0,
             status: JointRedemptionOptionStatus.allCases[seed % JointRedemptionOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointRedemptionOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointRedemptionOption {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> JointRedemptionOption {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> JointRedemptionOption {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> JointRedemptionOption {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> JointRedemptionOption {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> JointRedemptionOption {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> JointRedemptionOption {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> JointRedemptionOption {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> JointRedemptionOption {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> JointRedemptionOption {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointRedemptionOptionStatus) -> JointRedemptionOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case sequence
+        case amount
+        case createdAt
+        case settlementDate
+        case region
+    }
+
+    public static func sorted(_ records: [JointRedemptionOption], by key: SortKey, ascending: Bool = true) -> [JointRedemptionOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointRedemptionOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

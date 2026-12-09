@@ -5,124 +5,302 @@ import BankingCore
 import Fees
 
 public enum AnnualSavingsTierStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case onHold
-    case reversed
     case inReview
-    case approved
-    case cancelled
-    case expired
-    case pending
+    case queued
+    case reversed
+    case archived
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed, .cancelled, .expired: return true
+        case .reversed, .archived: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: AnnualSavingsTier.
-public struct AnnualSavingsTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualSavingsTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var region: String
-    public var reference: String
+    public var settlementDate: Date
+    public var isPrimary: Bool
+    public var requiresReview: Bool
+    public var riskScore: Double
+    public var limitAmount: Money
     public var isReconciled: Bool
-    public var exchangeRate: Double
-    public var availableBalance: Money
-    public var createdAt: Date
-    public var closedAt: Date?
-    public var approvedBy: String?
-    public var effectiveAt: Date
-    public var currency: CurrencyCode
+    public var region: String
+    public var externalID: String
+    public var tags: [String]
+    public var channel: String
+    public var feeAmount: Money
     public var status: AnnualSavingsTierStatus
 
-    public init(id: String, amount: Money, region: String, reference: String, isReconciled: Bool, exchangeRate: Double, availableBalance: Money, createdAt: Date, closedAt: Date?, approvedBy: String?, effectiveAt: Date, currency: CurrencyCode, status: AnnualSavingsTierStatus) {
+    public init(id: String, settlementDate: Date, isPrimary: Bool, requiresReview: Bool, riskScore: Double, limitAmount: Money, isReconciled: Bool, region: String, externalID: String, tags: [String], channel: String, feeAmount: Money, status: AnnualSavingsTierStatus) {
         self.id = id
-        self.amount = amount
-        self.region = region
-        self.reference = reference
+        self.settlementDate = settlementDate
+        self.isPrimary = isPrimary
+        self.requiresReview = requiresReview
+        self.riskScore = riskScore
+        self.limitAmount = limitAmount
         self.isReconciled = isReconciled
-        self.exchangeRate = exchangeRate
-        self.availableBalance = availableBalance
-        self.createdAt = createdAt
-        self.closedAt = closedAt
-        self.approvedBy = approvedBy
-        self.effectiveAt = effectiveAt
-        self.currency = currency
+        self.region = region
+        self.externalID = externalID
+        self.tags = tags
+        self.channel = channel
+        self.feeAmount = feeAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case region = "region"
-        case reference = "reference"
+        case settlementDate = "settlement_date"
+        case isPrimary = "is_primary"
+        case requiresReview = "requires_review"
+        case riskScore = "risk_score"
+        case limitAmount = "limit_amount"
         case isReconciled = "is_reconciled"
-        case exchangeRate = "exchange_rate"
-        case availableBalance = "available_balance"
-        case createdAt = "created_at"
-        case closedAt = "closed_at"
-        case approvedBy = "approved_by"
-        case effectiveAt = "effective_at"
-        case currency = "currency"
+        case region = "region"
+        case externalID = "external_i_d"
+        case tags = "tags"
+        case channel = "channel"
+        case feeAmount = "fee_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "region", "reference", "is_reconciled", "exchange_rate", "available_balance", "created_at", "closed_at", "approved_by", "effective_at", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "is_primary", "requires_review", "risk_score", "limit_amount", "is_reconciled", "region", "external_i_d", "tags", "channel", "fee_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            region,
-            reference,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (isPrimary ? "Y" : "N"),
+            (requiresReview ? "Y" : "N"),
+            String(riskScore),
+            MoneyFormatter.format(limitAmount),
             (isReconciled ? "Y" : "N"),
-            String(exchangeRate),
-            MoneyFormatter.format(availableBalance),
-            String(Int(createdAt.timeIntervalSince1970)),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (approvedBy ?? ""),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            currency.rawValue,
+            region,
+            externalID,
+            tags.joined(separator: "|"),
+            channel,
+            MoneyFormatter.format(feeAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualSavingsTier \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(region) · \(reference) · \(MoneyFormatter.format(availableBalance))"
+        "AnnualSavingsTier \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(region) · \(externalID)"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualSavingsTier {
         AnnualSavingsTier(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            region: "\(prefix)-1-\(seed)",
-            reference: "\(prefix)-2-\(seed)",
-            isReconciled: seed % 2 == 0,
-            exchangeRate: Double(seed % 104) / 100.0,
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            approvedBy: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            isPrimary: seed % 3 == 0,
+            requiresReview: seed % 4 == 0,
+            riskScore: Double(seed % 103) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            isReconciled: seed % 4 == 0,
+            region: "\(prefix)-6-\(seed)",
+            externalID: "\(prefix)-7-\(seed)",
+            tags: ["8", "\(seed)"],
+            channel: "\(prefix)-9-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
             status: AnnualSavingsTierStatus.allCases[seed % AnnualSavingsTierStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualSavingsTier) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualSavingsTier {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.externalID = Redaction.mask(externalID)
+        copy.tags = Redaction.mask(tags)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> AnnualSavingsTier {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> AnnualSavingsTier {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> AnnualSavingsTier {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> AnnualSavingsTier {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> AnnualSavingsTier {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> AnnualSavingsTier {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> AnnualSavingsTier {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> AnnualSavingsTier {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> AnnualSavingsTier {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> AnnualSavingsTier {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> AnnualSavingsTier {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualSavingsTierStatus) -> AnnualSavingsTier {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case riskScore
+        case limitAmount
+        case region
+        case externalID
+        case channel
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [AnnualSavingsTier], by key: SortKey, ascending: Bool = true) -> [AnnualSavingsTier] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualSavingsTier]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

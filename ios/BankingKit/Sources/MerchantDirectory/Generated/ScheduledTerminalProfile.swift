@@ -5,134 +5,333 @@ import BankingCore
 import Cards
 
 public enum ScheduledTerminalProfileStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
+    case approved
+    case queued
+    case active
     case settled
-    case archived
-    case onHold
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled, .archived: return true
+        case .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: ScheduledTerminalProfile.
-public struct ScheduledTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var reference: String
-    public var exchangeRate: Double
-    public var branchCode: String
     public var limitAmount: Money
-    public var postedAt: Date?
-    public var channel: String
-    public var notes: [String]
-    public var customerID: String
-    public var requiresReview: Bool
-    public var accountNumber: String
-    public var createdAt: Date
     public var approvedBy: String?
-    public var interestRate: Double
+    public var settlementDate: Date
+    public var accountNumber: String
+    public var merchantCategoryCode: Int64
+    public var counterpartyIBAN: String
+    public var amount: Money
+    public var externalID: String
+    public var closedAt: Date?
+    public var createdAt: Date
+    public var feeAmount: Money
+    public var channel: String
     public var status: ScheduledTerminalProfileStatus
 
-    public init(id: String, reference: String, exchangeRate: Double, branchCode: String, limitAmount: Money, postedAt: Date?, channel: String, notes: [String], customerID: String, requiresReview: Bool, accountNumber: String, createdAt: Date, approvedBy: String?, interestRate: Double, status: ScheduledTerminalProfileStatus) {
+    public init(id: String, limitAmount: Money, approvedBy: String?, settlementDate: Date, accountNumber: String, merchantCategoryCode: Int64, counterpartyIBAN: String, amount: Money, externalID: String, closedAt: Date?, createdAt: Date, feeAmount: Money, channel: String, status: ScheduledTerminalProfileStatus) {
         self.id = id
-        self.reference = reference
-        self.exchangeRate = exchangeRate
-        self.branchCode = branchCode
         self.limitAmount = limitAmount
-        self.postedAt = postedAt
-        self.channel = channel
-        self.notes = notes
-        self.customerID = customerID
-        self.requiresReview = requiresReview
-        self.accountNumber = accountNumber
-        self.createdAt = createdAt
         self.approvedBy = approvedBy
-        self.interestRate = interestRate
+        self.settlementDate = settlementDate
+        self.accountNumber = accountNumber
+        self.merchantCategoryCode = merchantCategoryCode
+        self.counterpartyIBAN = counterpartyIBAN
+        self.amount = amount
+        self.externalID = externalID
+        self.closedAt = closedAt
+        self.createdAt = createdAt
+        self.feeAmount = feeAmount
+        self.channel = channel
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case reference = "reference"
-        case exchangeRate = "exchange_rate"
-        case branchCode = "branch_code"
         case limitAmount = "limit_amount"
-        case postedAt = "posted_at"
-        case channel = "channel"
-        case notes = "notes"
-        case customerID = "customer_i_d"
-        case requiresReview = "requires_review"
-        case accountNumber = "account_number"
-        case createdAt = "created_at"
         case approvedBy = "approved_by"
-        case interestRate = "interest_rate"
+        case settlementDate = "settlement_date"
+        case accountNumber = "account_number"
+        case merchantCategoryCode = "merchant_category_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case amount = "amount"
+        case externalID = "external_i_d"
+        case closedAt = "closed_at"
+        case createdAt = "created_at"
+        case feeAmount = "fee_amount"
+        case channel = "channel"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "reference", "exchange_rate", "branch_code", "limit_amount", "posted_at", "channel", "notes", "customer_i_d", "requires_review", "account_number", "created_at", "approved_by", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "limit_amount", "approved_by", "settlement_date", "account_number", "merchant_category_code", "counterparty_i_b_a_n", "amount", "external_i_d", "closed_at", "created_at", "fee_amount", "channel", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            reference,
-            String(exchangeRate),
-            branchCode,
             MoneyFormatter.format(limitAmount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            channel,
-            notes.joined(separator: "|"),
-            customerID,
-            (requiresReview ? "Y" : "N"),
-            accountNumber,
-            String(Int(createdAt.timeIntervalSince1970)),
             (approvedBy ?? ""),
-            String(interestRate),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            accountNumber,
+            String(merchantCategoryCode),
+            counterpartyIBAN,
+            MoneyFormatter.format(amount),
+            externalID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(feeAmount),
+            channel,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledTerminalProfile \(id) [\(status.rawValue)] \(reference) · \(branchCode) · \(MoneyFormatter.format(limitAmount)) · \(channel)"
+        "ScheduledTerminalProfile \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(accountNumber) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledTerminalProfile {
         ScheduledTerminalProfile(
             id: "\(prefix)-\(seed)",
-            reference: "\(prefix)-0-\(seed)",
-            exchangeRate: Double(seed % 101) / 100.0,
-            branchCode: "\(prefix)-2-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            channel: "\(prefix)-5-\(seed)",
-            notes: ["6", "\(seed)"],
-            customerID: "\(prefix)-7-\(seed)",
-            requiresReview: seed % 4 == 0,
-            accountNumber: "\(prefix)-9-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            interestRate: Double(seed % 112) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            accountNumber: "\(prefix)-3-\(seed)",
+            merchantCategoryCode: Int64(seed &* 15),
+            counterpartyIBAN: "\(prefix)-5-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-7-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            channel: "\(prefix)-11-\(seed)",
             status: ScheduledTerminalProfileStatus.allCases[seed % ScheduledTerminalProfileStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledTerminalProfile) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledTerminalProfile {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.externalID = Redaction.mask(externalID)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledTerminalProfileStatus) -> ScheduledTerminalProfile {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case settlementDate
+        case accountNumber
+        case merchantCategoryCode
+        case counterpartyIBAN
+        case amount
+        case externalID
+        case createdAt
+        case feeAmount
+        case channel
+    }
+
+    public static func sorted(_ records: [ScheduledTerminalProfile], by key: SortKey, ascending: Bool = true) -> [ScheduledTerminalProfile] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledTerminalProfile]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

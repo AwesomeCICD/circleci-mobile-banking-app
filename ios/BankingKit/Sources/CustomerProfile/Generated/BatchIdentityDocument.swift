@@ -4,134 +4,277 @@ import Foundation
 import BankingCore
 
 public enum BatchIdentityDocumentStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case cancelled
-    case archived
-    case submitted
+    case onHold
+    case expired
     case settled
+    case failed
+    case archived
+    case approved
+    case inReview
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .archived, .settled: return true
+        case .expired, .settled, .failed, .archived: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: BatchIdentityDocument.
-public struct BatchIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchIdentityDocument: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var createdAt: Date
-    public var externalID: String
-    public var productCode: String
-    public var limitAmount: Money
     public var isPrimary: Bool
-    public var isReconciled: Bool
+    public var approvedBy: String?
     public var channel: String
-    public var customerID: String
-    public var counterpartyIBAN: String
+    public var parentID: String?
+    public var settlementDate: Date
     public var amount: Money
-    public var sequence: Int64
-    public var accountNumber: String
-    public var feeAmount: Money
+    public var exchangeRate: Double
+    public var merchantCategoryCode: Int64
+    public var retryCount: Int64
     public var status: BatchIdentityDocumentStatus
 
-    public init(id: String, createdAt: Date, externalID: String, productCode: String, limitAmount: Money, isPrimary: Bool, isReconciled: Bool, channel: String, customerID: String, counterpartyIBAN: String, amount: Money, sequence: Int64, accountNumber: String, feeAmount: Money, status: BatchIdentityDocumentStatus) {
+    public init(id: String, isPrimary: Bool, approvedBy: String?, channel: String, parentID: String?, settlementDate: Date, amount: Money, exchangeRate: Double, merchantCategoryCode: Int64, retryCount: Int64, status: BatchIdentityDocumentStatus) {
         self.id = id
-        self.createdAt = createdAt
-        self.externalID = externalID
-        self.productCode = productCode
-        self.limitAmount = limitAmount
         self.isPrimary = isPrimary
-        self.isReconciled = isReconciled
+        self.approvedBy = approvedBy
         self.channel = channel
-        self.customerID = customerID
-        self.counterpartyIBAN = counterpartyIBAN
+        self.parentID = parentID
+        self.settlementDate = settlementDate
         self.amount = amount
-        self.sequence = sequence
-        self.accountNumber = accountNumber
-        self.feeAmount = feeAmount
+        self.exchangeRate = exchangeRate
+        self.merchantCategoryCode = merchantCategoryCode
+        self.retryCount = retryCount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case createdAt = "created_at"
-        case externalID = "external_i_d"
-        case productCode = "product_code"
-        case limitAmount = "limit_amount"
         case isPrimary = "is_primary"
-        case isReconciled = "is_reconciled"
+        case approvedBy = "approved_by"
         case channel = "channel"
-        case customerID = "customer_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case parentID = "parent_i_d"
+        case settlementDate = "settlement_date"
         case amount = "amount"
-        case sequence = "sequence"
-        case accountNumber = "account_number"
-        case feeAmount = "fee_amount"
+        case exchangeRate = "exchange_rate"
+        case merchantCategoryCode = "merchant_category_code"
+        case retryCount = "retry_count"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "created_at", "external_i_d", "product_code", "limit_amount", "is_primary", "is_reconciled", "channel", "customer_i_d", "counterparty_i_b_a_n", "amount", "sequence", "account_number", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "approved_by", "channel", "parent_i_d", "settlement_date", "amount", "exchange_rate", "merchant_category_code", "retry_count", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(createdAt.timeIntervalSince1970)),
-            externalID,
-            productCode,
-            MoneyFormatter.format(limitAmount),
             (isPrimary ? "Y" : "N"),
-            (isReconciled ? "Y" : "N"),
+            (approvedBy ?? ""),
             channel,
-            customerID,
-            counterpartyIBAN,
+            (parentID ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
             MoneyFormatter.format(amount),
-            String(sequence),
-            accountNumber,
-            MoneyFormatter.format(feeAmount),
+            String(exchangeRate),
+            String(merchantCategoryCode),
+            String(retryCount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchIdentityDocument \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(externalID) · \(productCode) · \(MoneyFormatter.format(limitAmount))"
+        "BatchIdentityDocument \(id) [\(status.rawValue)] \(channel) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchIdentityDocument {
         BatchIdentityDocument(
             id: "\(prefix)-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            externalID: "\(prefix)-1-\(seed)",
-            productCode: "\(prefix)-2-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
-            isPrimary: seed % 3 == 0,
-            isReconciled: seed % 4 == 0,
-            channel: "\(prefix)-6-\(seed)",
-            customerID: "\(prefix)-7-\(seed)",
-            counterpartyIBAN: "\(prefix)-8-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 21),
-            accountNumber: "\(prefix)-11-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
+            isPrimary: seed % 2 == 0,
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            channel: "\(prefix)-2-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 106) / 100.0,
+            merchantCategoryCode: Int64(seed &* 18),
+            retryCount: Int64(seed &* 19),
             status: BatchIdentityDocumentStatus.allCases[seed % BatchIdentityDocumentStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchIdentityDocument) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchIdentityDocument {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> BatchIdentityDocument {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> BatchIdentityDocument {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BatchIdentityDocument {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> BatchIdentityDocument {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchIdentityDocument {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> BatchIdentityDocument {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> BatchIdentityDocument {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchIdentityDocument {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BatchIdentityDocument {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchIdentityDocumentStatus) -> BatchIdentityDocument {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case settlementDate
+        case amount
+        case exchangeRate
+        case merchantCategoryCode
+        case retryCount
+    }
+
+    public static func sorted(_ records: [BatchIdentityDocument], by key: SortKey, ascending: Bool = true) -> [BatchIdentityDocument] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchIdentityDocument]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

@@ -5,132 +5,306 @@ import BankingCore
 import Cards
 
 public enum DigitalTerminalProfileStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case expired
-    case archived
-    case settled
+    case submitted
+    case draft
+    case onHold
+    case pending
+    case queued
+    case cancelled
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .expired, .archived, .settled: return true
+        case .cancelled: return true
+        default: return false
         }
     }
 }
 
 /// MerchantDirectory record: DigitalTerminalProfile.
-public struct DigitalTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalTerminalProfile: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var counterpartyIBAN: String
-    public var isPrimary: Bool
     public var channel: String
-    public var riskScore: Double
-    public var notes: [String]
-    public var isReconciled: Bool
-    public var branchCode: String
-    public var accountNumber: String
-    public var interestRate: Double
-    public var retryCount: Int64
-    public var customerID: String
-    public var approvedBy: String?
     public var currency: CurrencyCode
+    public var sequence: Int64
+    public var interestRate: Double
+    public var region: String
+    public var productCode: String
+    public var isReconciled: Bool
+    public var customerID: String
+    public var createdAt: Date
+    public var externalID: String
+    public var tags: [String]
     public var status: DigitalTerminalProfileStatus
 
-    public init(id: String, counterpartyIBAN: String, isPrimary: Bool, channel: String, riskScore: Double, notes: [String], isReconciled: Bool, branchCode: String, accountNumber: String, interestRate: Double, retryCount: Int64, customerID: String, approvedBy: String?, currency: CurrencyCode, status: DigitalTerminalProfileStatus) {
+    public init(id: String, channel: String, currency: CurrencyCode, sequence: Int64, interestRate: Double, region: String, productCode: String, isReconciled: Bool, customerID: String, createdAt: Date, externalID: String, tags: [String], status: DigitalTerminalProfileStatus) {
         self.id = id
-        self.counterpartyIBAN = counterpartyIBAN
-        self.isPrimary = isPrimary
         self.channel = channel
-        self.riskScore = riskScore
-        self.notes = notes
-        self.isReconciled = isReconciled
-        self.branchCode = branchCode
-        self.accountNumber = accountNumber
-        self.interestRate = interestRate
-        self.retryCount = retryCount
-        self.customerID = customerID
-        self.approvedBy = approvedBy
         self.currency = currency
+        self.sequence = sequence
+        self.interestRate = interestRate
+        self.region = region
+        self.productCode = productCode
+        self.isReconciled = isReconciled
+        self.customerID = customerID
+        self.createdAt = createdAt
+        self.externalID = externalID
+        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case isPrimary = "is_primary"
         case channel = "channel"
-        case riskScore = "risk_score"
-        case notes = "notes"
-        case isReconciled = "is_reconciled"
-        case branchCode = "branch_code"
-        case accountNumber = "account_number"
-        case interestRate = "interest_rate"
-        case retryCount = "retry_count"
-        case customerID = "customer_i_d"
-        case approvedBy = "approved_by"
         case currency = "currency"
+        case sequence = "sequence"
+        case interestRate = "interest_rate"
+        case region = "region"
+        case productCode = "product_code"
+        case isReconciled = "is_reconciled"
+        case customerID = "customer_i_d"
+        case createdAt = "created_at"
+        case externalID = "external_i_d"
+        case tags = "tags"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "is_primary", "channel", "risk_score", "notes", "is_reconciled", "branch_code", "account_number", "interest_rate", "retry_count", "customer_i_d", "approved_by", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "currency", "sequence", "interest_rate", "region", "product_code", "is_reconciled", "customer_i_d", "created_at", "external_i_d", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            counterpartyIBAN,
-            (isPrimary ? "Y" : "N"),
             channel,
-            String(riskScore),
-            notes.joined(separator: "|"),
-            (isReconciled ? "Y" : "N"),
-            branchCode,
-            accountNumber,
-            String(interestRate),
-            String(retryCount),
-            customerID,
-            (approvedBy ?? ""),
             currency.rawValue,
+            String(sequence),
+            String(interestRate),
+            region,
+            productCode,
+            (isReconciled ? "Y" : "N"),
+            customerID,
+            String(Int(createdAt.timeIntervalSince1970)),
+            externalID,
+            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalTerminalProfile \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(channel) · \(branchCode) · \(accountNumber)"
+        "DigitalTerminalProfile \(id) [\(status.rawValue)] \(channel) · \(String(sequence)) · \(region) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalTerminalProfile {
         DigitalTerminalProfile(
             id: "\(prefix)-\(seed)",
-            counterpartyIBAN: "\(prefix)-0-\(seed)",
-            isPrimary: seed % 3 == 0,
-            channel: "\(prefix)-2-\(seed)",
-            riskScore: Double(seed % 103) / 100.0,
-            notes: ["4", "\(seed)"],
-            isReconciled: seed % 4 == 0,
-            branchCode: "\(prefix)-6-\(seed)",
-            accountNumber: "\(prefix)-7-\(seed)",
-            interestRate: Double(seed % 108) / 100.0,
-            retryCount: Int64(seed &* 20),
-            customerID: "\(prefix)-10-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-11-\(seed)",
+            channel: "\(prefix)-0-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            sequence: Int64(seed &* 13),
+            interestRate: Double(seed % 103) / 100.0,
+            region: "\(prefix)-4-\(seed)",
+            productCode: "\(prefix)-5-\(seed)",
+            isReconciled: seed % 2 == 0,
+            customerID: "\(prefix)-7-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            externalID: "\(prefix)-9-\(seed)",
+            tags: ["10", "\(seed)"],
             status: DigitalTerminalProfileStatus.allCases[seed % DigitalTerminalProfileStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalTerminalProfile) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalTerminalProfile {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.region = Redaction.mask(region)
+        copy.productCode = Redaction.mask(productCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DigitalTerminalProfile {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DigitalTerminalProfile {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> DigitalTerminalProfile {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DigitalTerminalProfile {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DigitalTerminalProfile {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DigitalTerminalProfile {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DigitalTerminalProfile {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DigitalTerminalProfile {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DigitalTerminalProfile {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DigitalTerminalProfile {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DigitalTerminalProfile {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalTerminalProfileStatus) -> DigitalTerminalProfile {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case sequence
+        case interestRate
+        case region
+        case productCode
+        case customerID
+        case createdAt
+        case externalID
+    }
+
+    public static func sorted(_ records: [DigitalTerminalProfile], by key: SortKey, ascending: Bool = true) -> [DigitalTerminalProfile] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalTerminalProfile]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

@@ -5,128 +5,380 @@ import BankingCore
 import AccountLedger
 
 public enum SweepInterestSummaryStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case failed
-    case expired
-    case submitted
-    case active
+    case rejected
+    case archived
+    case inReview
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .expired: return true
+        case .rejected, .archived: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: SweepInterestSummary.
-public struct SweepInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var reference: String
     public var parentID: String?
-    public var exchangeRate: Double
-    public var effectiveAt: Date
-    public var externalID: String
-    public var amount: Money
-    public var requiresReview: Bool
     public var customerID: String
+    public var retryCount: Int64
+    public var settlementDate: Date
+    public var approvedBy: String?
+    public var isReconciled: Bool
+    public var region: String
+    public var reference: String
+    public var channel: String
     public var postedAt: Date?
-    public var isPrimary: Bool
-    public var counterpartyIBAN: String
+    public var tags: [String]
+    public var amount: Money
+    public var externalID: String
+    public var exchangeRate: Double
+    public var limitAmount: Money
     public var status: SweepInterestSummaryStatus
 
-    public init(id: String, interestRate: Double, reference: String, parentID: String?, exchangeRate: Double, effectiveAt: Date, externalID: String, amount: Money, requiresReview: Bool, customerID: String, postedAt: Date?, isPrimary: Bool, counterpartyIBAN: String, status: SweepInterestSummaryStatus) {
+    public init(id: String, parentID: String?, customerID: String, retryCount: Int64, settlementDate: Date, approvedBy: String?, isReconciled: Bool, region: String, reference: String, channel: String, postedAt: Date?, tags: [String], amount: Money, externalID: String, exchangeRate: Double, limitAmount: Money, status: SweepInterestSummaryStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.reference = reference
         self.parentID = parentID
-        self.exchangeRate = exchangeRate
-        self.effectiveAt = effectiveAt
-        self.externalID = externalID
-        self.amount = amount
-        self.requiresReview = requiresReview
         self.customerID = customerID
+        self.retryCount = retryCount
+        self.settlementDate = settlementDate
+        self.approvedBy = approvedBy
+        self.isReconciled = isReconciled
+        self.region = region
+        self.reference = reference
+        self.channel = channel
         self.postedAt = postedAt
-        self.isPrimary = isPrimary
-        self.counterpartyIBAN = counterpartyIBAN
+        self.tags = tags
+        self.amount = amount
+        self.externalID = externalID
+        self.exchangeRate = exchangeRate
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case reference = "reference"
         case parentID = "parent_i_d"
-        case exchangeRate = "exchange_rate"
-        case effectiveAt = "effective_at"
-        case externalID = "external_i_d"
-        case amount = "amount"
-        case requiresReview = "requires_review"
         case customerID = "customer_i_d"
+        case retryCount = "retry_count"
+        case settlementDate = "settlement_date"
+        case approvedBy = "approved_by"
+        case isReconciled = "is_reconciled"
+        case region = "region"
+        case reference = "reference"
+        case channel = "channel"
         case postedAt = "posted_at"
-        case isPrimary = "is_primary"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case tags = "tags"
+        case amount = "amount"
+        case externalID = "external_i_d"
+        case exchangeRate = "exchange_rate"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "reference", "parent_i_d", "exchange_rate", "effective_at", "external_i_d", "amount", "requires_review", "customer_i_d", "posted_at", "is_primary", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "customer_i_d", "retry_count", "settlement_date", "approved_by", "is_reconciled", "region", "reference", "channel", "posted_at", "tags", "amount", "external_i_d", "exchange_rate", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            reference,
             (parentID ?? ""),
-            String(exchangeRate),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            externalID,
-            MoneyFormatter.format(amount),
-            (requiresReview ? "Y" : "N"),
             customerID,
+            String(retryCount),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (approvedBy ?? ""),
+            (isReconciled ? "Y" : "N"),
+            region,
+            reference,
+            channel,
             postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (isPrimary ? "Y" : "N"),
-            counterpartyIBAN,
+            tags.joined(separator: "|"),
+            MoneyFormatter.format(amount),
+            externalID,
+            String(exchangeRate),
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepInterestSummary \(id) [\(status.rawValue)] \(reference) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(externalID) · \(MoneyFormatter.format(amount))"
+        "SweepInterestSummary \(id) [\(status.rawValue)] \(customerID) · \(String(retryCount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepInterestSummary {
         SweepInterestSummary(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            reference: "\(prefix)-1-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
-            exchangeRate: Double(seed % 103) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            externalID: "\(prefix)-5-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            requiresReview: seed % 3 == 0,
-            customerID: "\(prefix)-8-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            retryCount: Int64(seed &* 13),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            isReconciled: seed % 4 == 0,
+            region: "\(prefix)-6-\(seed)",
+            reference: "\(prefix)-7-\(seed)",
+            channel: "\(prefix)-8-\(seed)",
             postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            isPrimary: seed % 3 == 0,
-            counterpartyIBAN: "\(prefix)-11-\(seed)",
+            tags: ["10", "\(seed)"],
+            amount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-12-\(seed)",
+            exchangeRate: Double(seed % 113) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
             status: SweepInterestSummaryStatus.allCases[seed % SweepInterestSummaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepInterestSummary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepInterestSummary {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.region = Redaction.mask(region)
+        copy.reference = Redaction.mask(reference)
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> SweepInterestSummary {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> SweepInterestSummary {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> SweepInterestSummary {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> SweepInterestSummary {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> SweepInterestSummary {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> SweepInterestSummary {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> SweepInterestSummary {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> SweepInterestSummary {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> SweepInterestSummary {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> SweepInterestSummary {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> SweepInterestSummary {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> SweepInterestSummary {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> SweepInterestSummary {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> SweepInterestSummary {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> SweepInterestSummary {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepInterestSummaryStatus) -> SweepInterestSummary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case retryCount
+        case settlementDate
+        case region
+        case reference
+        case channel
+        case amount
+        case externalID
+        case exchangeRate
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [SweepInterestSummary], by key: SortKey, ascending: Bool = true) -> [SweepInterestSummary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [SweepInterestSummary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

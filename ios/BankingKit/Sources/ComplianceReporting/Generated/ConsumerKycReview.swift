@@ -6,142 +6,330 @@ import IBAN
 import AccountLedger
 
 public enum ConsumerKycReviewStatus: String, Codable, CaseIterable, Sendable {
-    case approved
+    case onHold
+    case queued
+    case failed
+    case settled
     case expired
-    case submitted
-    case active
-    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived: return true
+        case .failed, .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: ConsumerKycReview.
-public struct ConsumerKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ConsumerKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var parentID: String?
-    public var closedAt: Date?
+    public var memo: String?
+    public var customerID: String
+    public var externalID: String
+    public var notes: [String]
+    public var requiresReview: Bool
+    public var region: String
+    public var accountNumber: String
+    public var merchantCategoryCode: Int64
+    public var productCode: String
     public var reference: String
     public var retryCount: Int64
-    public var merchantCategoryCode: Int64
-    public var tags: [String]
-    public var branchCode: String
-    public var exchangeRate: Double
-    public var createdAt: Date
-    public var productCode: String
-    public var counterpartyIBAN: String
-    public var interestRate: Double
-    public var customerID: String
-    public var limitAmount: Money
+    public var riskScore: Double
     public var status: ConsumerKycReviewStatus
 
-    public init(id: String, parentID: String?, closedAt: Date?, reference: String, retryCount: Int64, merchantCategoryCode: Int64, tags: [String], branchCode: String, exchangeRate: Double, createdAt: Date, productCode: String, counterpartyIBAN: String, interestRate: Double, customerID: String, limitAmount: Money, status: ConsumerKycReviewStatus) {
+    public init(id: String, memo: String?, customerID: String, externalID: String, notes: [String], requiresReview: Bool, region: String, accountNumber: String, merchantCategoryCode: Int64, productCode: String, reference: String, retryCount: Int64, riskScore: Double, status: ConsumerKycReviewStatus) {
         self.id = id
-        self.parentID = parentID
-        self.closedAt = closedAt
+        self.memo = memo
+        self.customerID = customerID
+        self.externalID = externalID
+        self.notes = notes
+        self.requiresReview = requiresReview
+        self.region = region
+        self.accountNumber = accountNumber
+        self.merchantCategoryCode = merchantCategoryCode
+        self.productCode = productCode
         self.reference = reference
         self.retryCount = retryCount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.tags = tags
-        self.branchCode = branchCode
-        self.exchangeRate = exchangeRate
-        self.createdAt = createdAt
-        self.productCode = productCode
-        self.counterpartyIBAN = counterpartyIBAN
-        self.interestRate = interestRate
-        self.customerID = customerID
-        self.limitAmount = limitAmount
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case parentID = "parent_i_d"
-        case closedAt = "closed_at"
+        case memo = "memo"
+        case customerID = "customer_i_d"
+        case externalID = "external_i_d"
+        case notes = "notes"
+        case requiresReview = "requires_review"
+        case region = "region"
+        case accountNumber = "account_number"
+        case merchantCategoryCode = "merchant_category_code"
+        case productCode = "product_code"
         case reference = "reference"
         case retryCount = "retry_count"
-        case merchantCategoryCode = "merchant_category_code"
-        case tags = "tags"
-        case branchCode = "branch_code"
-        case exchangeRate = "exchange_rate"
-        case createdAt = "created_at"
-        case productCode = "product_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case interestRate = "interest_rate"
-        case customerID = "customer_i_d"
-        case limitAmount = "limit_amount"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "closed_at", "reference", "retry_count", "merchant_category_code", "tags", "branch_code", "exchange_rate", "created_at", "product_code", "counterparty_i_b_a_n", "interest_rate", "customer_i_d", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "customer_i_d", "external_i_d", "notes", "requires_review", "region", "account_number", "merchant_category_code", "product_code", "reference", "retry_count", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (parentID ?? ""),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (memo ?? ""),
+            customerID,
+            externalID,
+            notes.joined(separator: "|"),
+            (requiresReview ? "Y" : "N"),
+            region,
+            accountNumber,
+            String(merchantCategoryCode),
+            productCode,
             reference,
             String(retryCount),
-            String(merchantCategoryCode),
-            tags.joined(separator: "|"),
-            branchCode,
-            String(exchangeRate),
-            String(Int(createdAt.timeIntervalSince1970)),
-            productCode,
-            counterpartyIBAN,
-            String(interestRate),
-            customerID,
-            MoneyFormatter.format(limitAmount),
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ConsumerKycReview \(id) [\(status.rawValue)] \(reference) · \(String(retryCount)) · \(String(merchantCategoryCode)) · \(branchCode)"
+        "ConsumerKycReview \(id) [\(status.rawValue)] \(customerID) · \(externalID) · \(region) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "CON") -> ConsumerKycReview {
         ConsumerKycReview(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
-            reference: "\(prefix)-2-\(seed)",
-            retryCount: Int64(seed &* 14),
-            merchantCategoryCode: Int64(seed &* 15),
-            tags: ["5", "\(seed)"],
-            branchCode: "\(prefix)-6-\(seed)",
-            exchangeRate: Double(seed % 107) / 100.0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            productCode: "\(prefix)-9-\(seed)",
-            counterpartyIBAN: "\(prefix)-10-\(seed)",
-            interestRate: Double(seed % 111) / 100.0,
-            customerID: "\(prefix)-12-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            customerID: "\(prefix)-1-\(seed)",
+            externalID: "\(prefix)-2-\(seed)",
+            notes: ["3", "\(seed)"],
+            requiresReview: seed % 3 == 0,
+            region: "\(prefix)-5-\(seed)",
+            accountNumber: "\(prefix)-6-\(seed)",
+            merchantCategoryCode: Int64(seed &* 18),
+            productCode: "\(prefix)-8-\(seed)",
+            reference: "\(prefix)-9-\(seed)",
+            retryCount: Int64(seed &* 21),
+            riskScore: Double(seed % 111) / 100.0,
             status: ConsumerKycReviewStatus.allCases[seed % ConsumerKycReviewStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ConsumerKycReview) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ConsumerKycReview {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.customerID = Redaction.mask(customerID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        copy.region = Redaction.mask(region)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.productCode = Redaction.mask(productCode)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ConsumerKycReview {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> ConsumerKycReview {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> ConsumerKycReview {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ConsumerKycReview {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> ConsumerKycReview {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> ConsumerKycReview {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ConsumerKycReview {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> ConsumerKycReview {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> ConsumerKycReview {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> ConsumerKycReview {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> ConsumerKycReview {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> ConsumerKycReview {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: ConsumerKycReviewStatus) -> ConsumerKycReview {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case externalID
+        case region
+        case accountNumber
+        case merchantCategoryCode
+        case productCode
+        case reference
+        case retryCount
+        case riskScore
+    }
+
+    public static func sorted(_ records: [ConsumerKycReview], by key: SortKey, ascending: Bool = true) -> [ConsumerKycReview] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [ConsumerKycReview]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

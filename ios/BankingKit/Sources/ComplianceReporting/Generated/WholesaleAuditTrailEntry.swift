@@ -6,109 +6,333 @@ import IBAN
 import AccountLedger
 
 public enum WholesaleAuditTrailEntryStatus: String, Codable, CaseIterable, Sendable {
+    case cancelled
+    case rejected
+    case reversed
+    case inReview
     case onHold
-    case pending
     case active
     case approved
 
     public var isTerminal: Bool {
         switch self {
+        case .cancelled, .rejected, .reversed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: WholesaleAuditTrailEntry.
-public struct WholesaleAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct WholesaleAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var customerID: String
-    public var settlementDate: Date
+    public var counterpartyIBAN: String
     public var merchantCategoryCode: Int64
-    public var approvedBy: String?
-    public var tags: [String]
-    public var retryCount: Int64
+    public var customerID: String
+    public var requiresReview: Bool
+    public var parentID: String?
+    public var exchangeRate: Double
+    public var notes: [String]
     public var accountNumber: String
+    public var settlementDate: Date
+    public var approvedBy: String?
     public var effectiveAt: Date
-    public var feeAmount: Money
+    public var isPrimary: Bool
+    public var tags: [String]
     public var status: WholesaleAuditTrailEntryStatus
 
-    public init(id: String, customerID: String, settlementDate: Date, merchantCategoryCode: Int64, approvedBy: String?, tags: [String], retryCount: Int64, accountNumber: String, effectiveAt: Date, feeAmount: Money, status: WholesaleAuditTrailEntryStatus) {
+    public init(id: String, counterpartyIBAN: String, merchantCategoryCode: Int64, customerID: String, requiresReview: Bool, parentID: String?, exchangeRate: Double, notes: [String], accountNumber: String, settlementDate: Date, approvedBy: String?, effectiveAt: Date, isPrimary: Bool, tags: [String], status: WholesaleAuditTrailEntryStatus) {
         self.id = id
-        self.customerID = customerID
-        self.settlementDate = settlementDate
+        self.counterpartyIBAN = counterpartyIBAN
         self.merchantCategoryCode = merchantCategoryCode
-        self.approvedBy = approvedBy
-        self.tags = tags
-        self.retryCount = retryCount
+        self.customerID = customerID
+        self.requiresReview = requiresReview
+        self.parentID = parentID
+        self.exchangeRate = exchangeRate
+        self.notes = notes
         self.accountNumber = accountNumber
+        self.settlementDate = settlementDate
+        self.approvedBy = approvedBy
         self.effectiveAt = effectiveAt
-        self.feeAmount = feeAmount
+        self.isPrimary = isPrimary
+        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case customerID = "customer_i_d"
-        case settlementDate = "settlement_date"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case merchantCategoryCode = "merchant_category_code"
-        case approvedBy = "approved_by"
-        case tags = "tags"
-        case retryCount = "retry_count"
+        case customerID = "customer_i_d"
+        case requiresReview = "requires_review"
+        case parentID = "parent_i_d"
+        case exchangeRate = "exchange_rate"
+        case notes = "notes"
         case accountNumber = "account_number"
+        case settlementDate = "settlement_date"
+        case approvedBy = "approved_by"
         case effectiveAt = "effective_at"
-        case feeAmount = "fee_amount"
+        case isPrimary = "is_primary"
+        case tags = "tags"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "settlement_date", "merchant_category_code", "approved_by", "tags", "retry_count", "account_number", "effective_at", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "merchant_category_code", "customer_i_d", "requires_review", "parent_i_d", "exchange_rate", "notes", "account_number", "settlement_date", "approved_by", "effective_at", "is_primary", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            customerID,
-            String(Int(settlementDate.timeIntervalSince1970)),
+            counterpartyIBAN,
             String(merchantCategoryCode),
-            (approvedBy ?? ""),
-            tags.joined(separator: "|"),
-            String(retryCount),
+            customerID,
+            (requiresReview ? "Y" : "N"),
+            (parentID ?? ""),
+            String(exchangeRate),
+            notes.joined(separator: "|"),
             accountNumber,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (approvedBy ?? ""),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(feeAmount),
+            (isPrimary ? "Y" : "N"),
+            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "WholesaleAuditTrailEntry \(id) [\(status.rawValue)] \(customerID) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(merchantCategoryCode)) · \(String(retryCount))"
+        "WholesaleAuditTrailEntry \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(merchantCategoryCode)) · \(customerID) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "WHO") -> WholesaleAuditTrailEntry {
         WholesaleAuditTrailEntry(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            merchantCategoryCode: Int64(seed &* 13),
-            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            tags: ["4", "\(seed)"],
-            retryCount: Int64(seed &* 16),
-            accountNumber: "\(prefix)-6-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            merchantCategoryCode: Int64(seed &* 12),
+            customerID: "\(prefix)-2-\(seed)",
+            requiresReview: seed % 2 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            exchangeRate: Double(seed % 105) / 100.0,
+            notes: ["6", "\(seed)"],
+            accountNumber: "\(prefix)-7-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            approvedBy: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            isPrimary: seed % 4 == 0,
+            tags: ["12", "\(seed)"],
             status: WholesaleAuditTrailEntryStatus.allCases[seed % WholesaleAuditTrailEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: WholesaleAuditTrailEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        copy.notes = Redaction.mask(notes)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: WholesaleAuditTrailEntryStatus) -> WholesaleAuditTrailEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case merchantCategoryCode
+        case customerID
+        case exchangeRate
+        case accountNumber
+        case settlementDate
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [WholesaleAuditTrailEntry], by key: SortKey, ascending: Bool = true) -> [WholesaleAuditTrailEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [WholesaleAuditTrailEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

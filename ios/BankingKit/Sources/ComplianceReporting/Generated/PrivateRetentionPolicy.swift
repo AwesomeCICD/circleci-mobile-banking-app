@@ -6,137 +6,307 @@ import IBAN
 import AccountLedger
 
 public enum PrivateRetentionPolicyStatus: String, Codable, CaseIterable, Sendable {
-    case archived
-    case pending
-    case onHold
-    case inReview
-    case settled
-    case active
-    case failed
+    case approved
+    case reversed
+    case submitted
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled, .failed: return true
+        case .reversed, .rejected: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: PrivateRetentionPolicy.
-public struct PrivateRetentionPolicy: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateRetentionPolicy: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var approvedBy: String?
+    public var settlementDate: Date
+    public var createdAt: Date
+    public var isPrimary: Bool
     public var productCode: String
-    public var notes: [String]
-    public var currency: CurrencyCode
+    public var accountNumber: String
+    public var feeAmount: Money
     public var effectiveAt: Date
-    public var riskScore: Double
-    public var memo: String?
-    public var limitAmount: Money
-    public var parentID: String?
+    public var retryCount: Int64
     public var region: String
-    public var externalID: String
-    public var customerID: String
-    public var interestRate: Double
+    public var memo: String?
+    public var sequence: Int64
     public var status: PrivateRetentionPolicyStatus
 
-    public init(id: String, approvedBy: String?, productCode: String, notes: [String], currency: CurrencyCode, effectiveAt: Date, riskScore: Double, memo: String?, limitAmount: Money, parentID: String?, region: String, externalID: String, customerID: String, interestRate: Double, status: PrivateRetentionPolicyStatus) {
+    public init(id: String, settlementDate: Date, createdAt: Date, isPrimary: Bool, productCode: String, accountNumber: String, feeAmount: Money, effectiveAt: Date, retryCount: Int64, region: String, memo: String?, sequence: Int64, status: PrivateRetentionPolicyStatus) {
         self.id = id
-        self.approvedBy = approvedBy
+        self.settlementDate = settlementDate
+        self.createdAt = createdAt
+        self.isPrimary = isPrimary
         self.productCode = productCode
-        self.notes = notes
-        self.currency = currency
+        self.accountNumber = accountNumber
+        self.feeAmount = feeAmount
         self.effectiveAt = effectiveAt
-        self.riskScore = riskScore
-        self.memo = memo
-        self.limitAmount = limitAmount
-        self.parentID = parentID
+        self.retryCount = retryCount
         self.region = region
-        self.externalID = externalID
-        self.customerID = customerID
-        self.interestRate = interestRate
+        self.memo = memo
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case approvedBy = "approved_by"
+        case settlementDate = "settlement_date"
+        case createdAt = "created_at"
+        case isPrimary = "is_primary"
         case productCode = "product_code"
-        case notes = "notes"
-        case currency = "currency"
+        case accountNumber = "account_number"
+        case feeAmount = "fee_amount"
         case effectiveAt = "effective_at"
-        case riskScore = "risk_score"
-        case memo = "memo"
-        case limitAmount = "limit_amount"
-        case parentID = "parent_i_d"
+        case retryCount = "retry_count"
         case region = "region"
-        case externalID = "external_i_d"
-        case customerID = "customer_i_d"
-        case interestRate = "interest_rate"
+        case memo = "memo"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "approved_by", "product_code", "notes", "currency", "effective_at", "risk_score", "memo", "limit_amount", "parent_i_d", "region", "external_i_d", "customer_i_d", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "settlement_date", "created_at", "is_primary", "product_code", "account_number", "fee_amount", "effective_at", "retry_count", "region", "memo", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (approvedBy ?? ""),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(Int(createdAt.timeIntervalSince1970)),
+            (isPrimary ? "Y" : "N"),
             productCode,
-            notes.joined(separator: "|"),
-            currency.rawValue,
+            accountNumber,
+            MoneyFormatter.format(feeAmount),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            String(riskScore),
-            (memo ?? ""),
-            MoneyFormatter.format(limitAmount),
-            (parentID ?? ""),
+            String(retryCount),
             region,
-            externalID,
-            customerID,
-            String(interestRate),
+            (memo ?? ""),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateRetentionPolicy \(id) [\(status.rawValue)] \(productCode) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(limitAmount)) · \(region)"
+        "PrivateRetentionPolicy \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(productCode) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateRetentionPolicy {
         PrivateRetentionPolicy(
             id: "\(prefix)-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            productCode: "\(prefix)-1-\(seed)",
-            notes: ["2", "\(seed)"],
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            riskScore: Double(seed % 105) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            region: "\(prefix)-9-\(seed)",
-            externalID: "\(prefix)-10-\(seed)",
-            customerID: "\(prefix)-11-\(seed)",
-            interestRate: Double(seed % 112) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            isPrimary: seed % 4 == 0,
+            productCode: "\(prefix)-3-\(seed)",
+            accountNumber: "\(prefix)-4-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            retryCount: Int64(seed &* 18),
+            region: "\(prefix)-8-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            sequence: Int64(seed &* 21),
             status: PrivateRetentionPolicyStatus.allCases[seed % PrivateRetentionPolicyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateRetentionPolicy) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateRetentionPolicy {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateRetentionPolicyStatus) -> PrivateRetentionPolicy {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case createdAt
+        case productCode
+        case accountNumber
+        case feeAmount
+        case effectiveAt
+        case retryCount
+        case region
+        case sequence
+    }
+
+    public static func sorted(_ records: [PrivateRetentionPolicy], by key: SortKey, ascending: Bool = true) -> [PrivateRetentionPolicy] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateRetentionPolicy]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

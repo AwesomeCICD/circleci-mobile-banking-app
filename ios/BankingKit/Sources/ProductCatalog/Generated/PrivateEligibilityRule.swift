@@ -5,149 +5,272 @@ import BankingCore
 import Fees
 
 public enum PrivateEligibilityRuleStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case onHold
-    case cancelled
-    case draft
-    case settled
-    case queued
+    case failed
     case archived
+    case expired
+    case onHold
+    case active
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .settled, .archived: return true
+        case .failed, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: PrivateEligibilityRule.
-public struct PrivateEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PrivateEligibilityRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var customerID: String
-    public var interestRate: Double
-    public var accountNumber: String
-    public var memo: String?
-    public var merchantCategoryCode: Int64
-    public var isReconciled: Bool
-    public var retryCount: Int64
-    public var notes: [String]
-    public var parentID: String?
     public var exchangeRate: Double
-    public var reference: String
-    public var postedAt: Date?
-    public var createdAt: Date
-    public var feeAmount: Money
+    public var requiresReview: Bool
+    public var externalID: String
+    public var riskScore: Double
+    public var limitAmount: Money
+    public var tags: [String]
+    public var isPrimary: Bool
+    public var interestRate: Double
+    public var parentID: String?
     public var status: PrivateEligibilityRuleStatus
 
-    public init(id: String, branchCode: String, customerID: String, interestRate: Double, accountNumber: String, memo: String?, merchantCategoryCode: Int64, isReconciled: Bool, retryCount: Int64, notes: [String], parentID: String?, exchangeRate: Double, reference: String, postedAt: Date?, createdAt: Date, feeAmount: Money, status: PrivateEligibilityRuleStatus) {
+    public init(id: String, exchangeRate: Double, requiresReview: Bool, externalID: String, riskScore: Double, limitAmount: Money, tags: [String], isPrimary: Bool, interestRate: Double, parentID: String?, status: PrivateEligibilityRuleStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.customerID = customerID
-        self.interestRate = interestRate
-        self.accountNumber = accountNumber
-        self.memo = memo
-        self.merchantCategoryCode = merchantCategoryCode
-        self.isReconciled = isReconciled
-        self.retryCount = retryCount
-        self.notes = notes
-        self.parentID = parentID
         self.exchangeRate = exchangeRate
-        self.reference = reference
-        self.postedAt = postedAt
-        self.createdAt = createdAt
-        self.feeAmount = feeAmount
+        self.requiresReview = requiresReview
+        self.externalID = externalID
+        self.riskScore = riskScore
+        self.limitAmount = limitAmount
+        self.tags = tags
+        self.isPrimary = isPrimary
+        self.interestRate = interestRate
+        self.parentID = parentID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case customerID = "customer_i_d"
-        case interestRate = "interest_rate"
-        case accountNumber = "account_number"
-        case memo = "memo"
-        case merchantCategoryCode = "merchant_category_code"
-        case isReconciled = "is_reconciled"
-        case retryCount = "retry_count"
-        case notes = "notes"
-        case parentID = "parent_i_d"
         case exchangeRate = "exchange_rate"
-        case reference = "reference"
-        case postedAt = "posted_at"
-        case createdAt = "created_at"
-        case feeAmount = "fee_amount"
+        case requiresReview = "requires_review"
+        case externalID = "external_i_d"
+        case riskScore = "risk_score"
+        case limitAmount = "limit_amount"
+        case tags = "tags"
+        case isPrimary = "is_primary"
+        case interestRate = "interest_rate"
+        case parentID = "parent_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "customer_i_d", "interest_rate", "account_number", "memo", "merchant_category_code", "is_reconciled", "retry_count", "notes", "parent_i_d", "exchange_rate", "reference", "posted_at", "created_at", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "exchange_rate", "requires_review", "external_i_d", "risk_score", "limit_amount", "tags", "is_primary", "interest_rate", "parent_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            customerID,
-            String(interestRate),
-            accountNumber,
-            (memo ?? ""),
-            String(merchantCategoryCode),
-            (isReconciled ? "Y" : "N"),
-            String(retryCount),
-            notes.joined(separator: "|"),
-            (parentID ?? ""),
             String(exchangeRate),
-            reference,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(createdAt.timeIntervalSince1970)),
-            MoneyFormatter.format(feeAmount),
+            (requiresReview ? "Y" : "N"),
+            externalID,
+            String(riskScore),
+            MoneyFormatter.format(limitAmount),
+            tags.joined(separator: "|"),
+            (isPrimary ? "Y" : "N"),
+            String(interestRate),
+            (parentID ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PrivateEligibilityRule \(id) [\(status.rawValue)] \(branchCode) · \(customerID) · \(accountNumber) · \(String(merchantCategoryCode))"
+        "PrivateEligibilityRule \(id) [\(status.rawValue)] \(externalID) · \(MoneyFormatter.format(limitAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRI") -> PrivateEligibilityRule {
         PrivateEligibilityRule(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            customerID: "\(prefix)-1-\(seed)",
-            interestRate: Double(seed % 102) / 100.0,
-            accountNumber: "\(prefix)-3-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            merchantCategoryCode: Int64(seed &* 16),
-            isReconciled: seed % 2 == 0,
-            retryCount: Int64(seed &* 18),
-            notes: ["8", "\(seed)"],
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            exchangeRate: Double(seed % 110) / 100.0,
-            reference: "\(prefix)-11-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
-            feeAmount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
+            exchangeRate: Double(seed % 100) / 100.0,
+            requiresReview: seed % 3 == 0,
+            externalID: "\(prefix)-2-\(seed)",
+            riskScore: Double(seed % 103) / 100.0,
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            tags: ["5", "\(seed)"],
+            isPrimary: seed % 2 == 0,
+            interestRate: Double(seed % 107) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: PrivateEligibilityRuleStatus.allCases[seed % PrivateEligibilityRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PrivateEligibilityRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PrivateEligibilityRule {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.tags = Redaction.mask(tags)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> PrivateEligibilityRule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PrivateEligibilityRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> PrivateEligibilityRule {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> PrivateEligibilityRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> PrivateEligibilityRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> PrivateEligibilityRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> PrivateEligibilityRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PrivateEligibilityRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PrivateEligibilityRule {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withStatus(_ value: PrivateEligibilityRuleStatus) -> PrivateEligibilityRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case exchangeRate
+        case externalID
+        case riskScore
+        case limitAmount
+        case interestRate
+    }
+
+    public static func sorted(_ records: [PrivateEligibilityRule], by key: SortKey, ascending: Bool = true) -> [PrivateEligibilityRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [PrivateEligibilityRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

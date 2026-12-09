@@ -6,123 +6,310 @@ import Cards
 import Limits
 
 public enum ScheduledFraudCaseStatus: String, Codable, CaseIterable, Sendable {
-    case pending
+    case cancelled
+    case rejected
     case settled
-    case reversed
-    case approved
+    case inReview
+    case expired
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .reversed: return true
+        case .cancelled, .rejected, .settled, .expired, .archived: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: ScheduledFraudCase.
-public struct ScheduledFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledFraudCase: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var customerID: String
+    public var closedAt: Date?
     public var memo: String?
+    public var counterpartyIBAN: String
+    public var createdAt: Date
+    public var customerID: String
+    public var feeAmount: Money
     public var amount: Money
     public var sequence: Int64
-    public var closedAt: Date?
-    public var requiresReview: Bool
-    public var accountNumber: String
-    public var availableBalance: Money
-    public var riskScore: Double
-    public var externalID: String
-    public var interestRate: Double
+    public var effectiveAt: Date
+    public var exchangeRate: Double
+    public var isPrimary: Bool
     public var status: ScheduledFraudCaseStatus
 
-    public init(id: String, customerID: String, memo: String?, amount: Money, sequence: Int64, closedAt: Date?, requiresReview: Bool, accountNumber: String, availableBalance: Money, riskScore: Double, externalID: String, interestRate: Double, status: ScheduledFraudCaseStatus) {
+    public init(id: String, closedAt: Date?, memo: String?, counterpartyIBAN: String, createdAt: Date, customerID: String, feeAmount: Money, amount: Money, sequence: Int64, effectiveAt: Date, exchangeRate: Double, isPrimary: Bool, status: ScheduledFraudCaseStatus) {
         self.id = id
-        self.customerID = customerID
+        self.closedAt = closedAt
         self.memo = memo
+        self.counterpartyIBAN = counterpartyIBAN
+        self.createdAt = createdAt
+        self.customerID = customerID
+        self.feeAmount = feeAmount
         self.amount = amount
         self.sequence = sequence
-        self.closedAt = closedAt
-        self.requiresReview = requiresReview
-        self.accountNumber = accountNumber
-        self.availableBalance = availableBalance
-        self.riskScore = riskScore
-        self.externalID = externalID
-        self.interestRate = interestRate
+        self.effectiveAt = effectiveAt
+        self.exchangeRate = exchangeRate
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case customerID = "customer_i_d"
+        case closedAt = "closed_at"
         case memo = "memo"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case createdAt = "created_at"
+        case customerID = "customer_i_d"
+        case feeAmount = "fee_amount"
         case amount = "amount"
         case sequence = "sequence"
-        case closedAt = "closed_at"
-        case requiresReview = "requires_review"
-        case accountNumber = "account_number"
-        case availableBalance = "available_balance"
-        case riskScore = "risk_score"
-        case externalID = "external_i_d"
-        case interestRate = "interest_rate"
+        case effectiveAt = "effective_at"
+        case exchangeRate = "exchange_rate"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "memo", "amount", "sequence", "closed_at", "requires_review", "account_number", "available_balance", "risk_score", "external_i_d", "interest_rate", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "memo", "counterparty_i_b_a_n", "created_at", "customer_i_d", "fee_amount", "amount", "sequence", "effective_at", "exchange_rate", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            customerID,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             (memo ?? ""),
+            counterpartyIBAN,
+            String(Int(createdAt.timeIntervalSince1970)),
+            customerID,
+            MoneyFormatter.format(feeAmount),
             MoneyFormatter.format(amount),
             String(sequence),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (requiresReview ? "Y" : "N"),
-            accountNumber,
-            MoneyFormatter.format(availableBalance),
-            String(riskScore),
-            externalID,
-            String(interestRate),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(exchangeRate),
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledFraudCase \(id) [\(status.rawValue)] \(customerID) · \(MoneyFormatter.format(amount)) · \(String(sequence)) · \(accountNumber)"
+        "ScheduledFraudCase \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledFraudCase {
         ScheduledFraudCase(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
             memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 14),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            requiresReview: seed % 4 == 0,
-            accountNumber: "\(prefix)-6-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            riskScore: Double(seed % 108) / 100.0,
-            externalID: "\(prefix)-9-\(seed)",
-            interestRate: Double(seed % 110) / 100.0,
+            counterpartyIBAN: "\(prefix)-2-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            customerID: "\(prefix)-4-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            sequence: Int64(seed &* 18),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            exchangeRate: Double(seed % 109) / 100.0,
+            isPrimary: seed % 3 == 0,
             status: ScheduledFraudCaseStatus.allCases[seed % ScheduledFraudCaseStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledFraudCase) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledFraudCase {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> ScheduledFraudCase {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> ScheduledFraudCase {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledFraudCase {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> ScheduledFraudCase {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> ScheduledFraudCase {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> ScheduledFraudCase {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> ScheduledFraudCase {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> ScheduledFraudCase {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> ScheduledFraudCase {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ScheduledFraudCase {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ScheduledFraudCase {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledFraudCaseStatus) -> ScheduledFraudCase {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case createdAt
+        case customerID
+        case feeAmount
+        case amount
+        case sequence
+        case effectiveAt
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [ScheduledFraudCase], by key: SortKey, ascending: Bool = true) -> [ScheduledFraudCase] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledFraudCase]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

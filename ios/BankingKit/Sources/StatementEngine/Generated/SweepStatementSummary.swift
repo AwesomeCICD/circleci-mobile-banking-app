@@ -5,144 +5,366 @@ import BankingCore
 import AccountLedger
 
 public enum SweepStatementSummaryStatus: String, Codable, CaseIterable, Sendable {
-    case queued
+    case onHold
     case submitted
+    case queued
+    case inReview
     case archived
-    case draft
-    case cancelled
+    case reversed
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled: return true
+        case .archived, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: SweepStatementSummary.
-public struct SweepStatementSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct SweepStatementSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var createdAt: Date
-    public var customerID: String
-    public var retryCount: Int64
-    public var reference: String
-    public var settlementDate: Date
-    public var productCode: String
-    public var isReconciled: Bool
-    public var effectiveAt: Date
+    public var sequence: Int64
     public var channel: String
-    public var closedAt: Date?
-    public var region: String
-    public var notes: [String]
+    public var riskScore: Double
+    public var feeAmount: Money
+    public var approvedBy: String?
     public var memo: String?
-    public var parentID: String?
-    public var requiresReview: Bool
+    public var isReconciled: Bool
+    public var settlementDate: Date
+    public var retryCount: Int64
+    public var tags: [String]
+    public var externalID: String
+    public var branchCode: String
+    public var currency: CurrencyCode
+    public var limitAmount: Money
     public var status: SweepStatementSummaryStatus
 
-    public init(id: String, createdAt: Date, customerID: String, retryCount: Int64, reference: String, settlementDate: Date, productCode: String, isReconciled: Bool, effectiveAt: Date, channel: String, closedAt: Date?, region: String, notes: [String], memo: String?, parentID: String?, requiresReview: Bool, status: SweepStatementSummaryStatus) {
+    public init(id: String, sequence: Int64, channel: String, riskScore: Double, feeAmount: Money, approvedBy: String?, memo: String?, isReconciled: Bool, settlementDate: Date, retryCount: Int64, tags: [String], externalID: String, branchCode: String, currency: CurrencyCode, limitAmount: Money, status: SweepStatementSummaryStatus) {
         self.id = id
-        self.createdAt = createdAt
-        self.customerID = customerID
-        self.retryCount = retryCount
-        self.reference = reference
-        self.settlementDate = settlementDate
-        self.productCode = productCode
-        self.isReconciled = isReconciled
-        self.effectiveAt = effectiveAt
+        self.sequence = sequence
         self.channel = channel
-        self.closedAt = closedAt
-        self.region = region
-        self.notes = notes
+        self.riskScore = riskScore
+        self.feeAmount = feeAmount
+        self.approvedBy = approvedBy
         self.memo = memo
-        self.parentID = parentID
-        self.requiresReview = requiresReview
+        self.isReconciled = isReconciled
+        self.settlementDate = settlementDate
+        self.retryCount = retryCount
+        self.tags = tags
+        self.externalID = externalID
+        self.branchCode = branchCode
+        self.currency = currency
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case createdAt = "created_at"
-        case customerID = "customer_i_d"
-        case retryCount = "retry_count"
-        case reference = "reference"
-        case settlementDate = "settlement_date"
-        case productCode = "product_code"
-        case isReconciled = "is_reconciled"
-        case effectiveAt = "effective_at"
+        case sequence = "sequence"
         case channel = "channel"
-        case closedAt = "closed_at"
-        case region = "region"
-        case notes = "notes"
+        case riskScore = "risk_score"
+        case feeAmount = "fee_amount"
+        case approvedBy = "approved_by"
         case memo = "memo"
-        case parentID = "parent_i_d"
-        case requiresReview = "requires_review"
+        case isReconciled = "is_reconciled"
+        case settlementDate = "settlement_date"
+        case retryCount = "retry_count"
+        case tags = "tags"
+        case externalID = "external_i_d"
+        case branchCode = "branch_code"
+        case currency = "currency"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "created_at", "customer_i_d", "retry_count", "reference", "settlement_date", "product_code", "is_reconciled", "effective_at", "channel", "closed_at", "region", "notes", "memo", "parent_i_d", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "sequence", "channel", "risk_score", "fee_amount", "approved_by", "memo", "is_reconciled", "settlement_date", "retry_count", "tags", "external_i_d", "branch_code", "currency", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(createdAt.timeIntervalSince1970)),
-            customerID,
-            String(retryCount),
-            reference,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            productCode,
-            (isReconciled ? "Y" : "N"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(sequence),
             channel,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            region,
-            notes.joined(separator: "|"),
+            String(riskScore),
+            MoneyFormatter.format(feeAmount),
+            (approvedBy ?? ""),
             (memo ?? ""),
-            (parentID ?? ""),
-            (requiresReview ? "Y" : "N"),
+            (isReconciled ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(retryCount),
+            tags.joined(separator: "|"),
+            externalID,
+            branchCode,
+            currency.rawValue,
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "SweepStatementSummary \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(customerID) · \(String(retryCount)) · \(reference)"
+        "SweepStatementSummary \(id) [\(status.rawValue)] \(String(sequence)) · \(channel) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "SWE") -> SweepStatementSummary {
         SweepStatementSummary(
             id: "\(prefix)-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            customerID: "\(prefix)-1-\(seed)",
-            retryCount: Int64(seed &* 13),
-            reference: "\(prefix)-3-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            productCode: "\(prefix)-5-\(seed)",
+            sequence: Int64(seed &* 11),
+            channel: "\(prefix)-1-\(seed)",
+            riskScore: Double(seed % 102) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
             isReconciled: seed % 2 == 0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            channel: "\(prefix)-8-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            region: "\(prefix)-10-\(seed)",
-            notes: ["11", "\(seed)"],
-            memo: seed % 3 == 0 ? nil : "note-12-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-13-\(seed)",
-            requiresReview: seed % 4 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            retryCount: Int64(seed &* 19),
+            tags: ["9", "\(seed)"],
+            externalID: "\(prefix)-10-\(seed)",
+            branchCode: "\(prefix)-11-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            limitAmount: Money(minorUnits: Int64((seed &* 50) % 1_000_000), currency: .usd),
             status: SweepStatementSummaryStatus.allCases[seed % SweepStatementSummaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: SweepStatementSummary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> SweepStatementSummary {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> SweepStatementSummary {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> SweepStatementSummary {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> SweepStatementSummary {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> SweepStatementSummary {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> SweepStatementSummary {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> SweepStatementSummary {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> SweepStatementSummary {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> SweepStatementSummary {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> SweepStatementSummary {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> SweepStatementSummary {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> SweepStatementSummary {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> SweepStatementSummary {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> SweepStatementSummary {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> SweepStatementSummary {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: SweepStatementSummaryStatus) -> SweepStatementSummary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case channel
+        case riskScore
+        case feeAmount
+        case settlementDate
+        case retryCount
+        case externalID
+        case branchCode
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [SweepStatementSummary], by key: SortKey, ascending: Bool = true) -> [SweepStatementSummary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [SweepStatementSummary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

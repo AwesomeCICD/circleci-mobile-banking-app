@@ -5,144 +5,291 @@ import BankingCore
 import Fees
 
 public enum PremierBundleOptionStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
+    case active
     case rejected
-    case onHold
-    case queued
+    case reversed
+    case failed
+    case draft
+    case cancelled
+    case pending
+    case archived
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .rejected: return true
+        case .rejected, .reversed, .failed, .cancelled, .archived: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: PremierBundleOption.
-public struct PremierBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var productCode: String
-    public var requiresReview: Bool
-    public var merchantCategoryCode: Int64
-    public var region: String
-    public var availableBalance: Money
+    public var sequence: Int64
+    public var closedAt: Date?
     public var customerID: String
-    public var isPrimary: Bool
-    public var reference: String
-    public var tags: [String]
-    public var parentID: String?
-    public var feeAmount: Money
-    public var interestRate: Double
-    public var channel: String
-    public var currency: CurrencyCode
-    public var createdAt: Date
+    public var availableBalance: Money
+    public var counterpartyIBAN: String
+    public var approvedBy: String?
+    public var memo: String?
+    public var accountNumber: String
+    public var productCode: String
+    public var effectiveAt: Date
     public var status: PremierBundleOptionStatus
 
-    public init(id: String, productCode: String, requiresReview: Bool, merchantCategoryCode: Int64, region: String, availableBalance: Money, customerID: String, isPrimary: Bool, reference: String, tags: [String], parentID: String?, feeAmount: Money, interestRate: Double, channel: String, currency: CurrencyCode, createdAt: Date, status: PremierBundleOptionStatus) {
+    public init(id: String, sequence: Int64, closedAt: Date?, customerID: String, availableBalance: Money, counterpartyIBAN: String, approvedBy: String?, memo: String?, accountNumber: String, productCode: String, effectiveAt: Date, status: PremierBundleOptionStatus) {
         self.id = id
-        self.productCode = productCode
-        self.requiresReview = requiresReview
-        self.merchantCategoryCode = merchantCategoryCode
-        self.region = region
-        self.availableBalance = availableBalance
+        self.sequence = sequence
+        self.closedAt = closedAt
         self.customerID = customerID
-        self.isPrimary = isPrimary
-        self.reference = reference
-        self.tags = tags
-        self.parentID = parentID
-        self.feeAmount = feeAmount
-        self.interestRate = interestRate
-        self.channel = channel
-        self.currency = currency
-        self.createdAt = createdAt
+        self.availableBalance = availableBalance
+        self.counterpartyIBAN = counterpartyIBAN
+        self.approvedBy = approvedBy
+        self.memo = memo
+        self.accountNumber = accountNumber
+        self.productCode = productCode
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case productCode = "product_code"
-        case requiresReview = "requires_review"
-        case merchantCategoryCode = "merchant_category_code"
-        case region = "region"
-        case availableBalance = "available_balance"
+        case sequence = "sequence"
+        case closedAt = "closed_at"
         case customerID = "customer_i_d"
-        case isPrimary = "is_primary"
-        case reference = "reference"
-        case tags = "tags"
-        case parentID = "parent_i_d"
-        case feeAmount = "fee_amount"
-        case interestRate = "interest_rate"
-        case channel = "channel"
-        case currency = "currency"
-        case createdAt = "created_at"
+        case availableBalance = "available_balance"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case approvedBy = "approved_by"
+        case memo = "memo"
+        case accountNumber = "account_number"
+        case productCode = "product_code"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "product_code", "requires_review", "merchant_category_code", "region", "available_balance", "customer_i_d", "is_primary", "reference", "tags", "parent_i_d", "fee_amount", "interest_rate", "channel", "currency", "created_at", "status"]
+    public static let csvHeader: [String] = ["id", "sequence", "closed_at", "customer_i_d", "available_balance", "counterparty_i_b_a_n", "approved_by", "memo", "account_number", "product_code", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            productCode,
-            (requiresReview ? "Y" : "N"),
-            String(merchantCategoryCode),
-            region,
-            MoneyFormatter.format(availableBalance),
+            String(sequence),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             customerID,
-            (isPrimary ? "Y" : "N"),
-            reference,
-            tags.joined(separator: "|"),
-            (parentID ?? ""),
-            MoneyFormatter.format(feeAmount),
-            String(interestRate),
-            channel,
-            currency.rawValue,
-            String(Int(createdAt.timeIntervalSince1970)),
+            MoneyFormatter.format(availableBalance),
+            counterpartyIBAN,
+            (approvedBy ?? ""),
+            (memo ?? ""),
+            accountNumber,
+            productCode,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierBundleOption \(id) [\(status.rawValue)] \(productCode) · \(String(merchantCategoryCode)) · \(region) · \(MoneyFormatter.format(availableBalance))"
+        "PremierBundleOption \(id) [\(status.rawValue)] \(String(sequence)) · \(customerID) · \(MoneyFormatter.format(availableBalance)) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierBundleOption {
         PremierBundleOption(
             id: "\(prefix)-\(seed)",
-            productCode: "\(prefix)-0-\(seed)",
-            requiresReview: seed % 3 == 0,
-            merchantCategoryCode: Int64(seed &* 13),
-            region: "\(prefix)-3-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            customerID: "\(prefix)-5-\(seed)",
-            isPrimary: seed % 2 == 0,
-            reference: "\(prefix)-7-\(seed)",
-            tags: ["8", "\(seed)"],
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 111) / 100.0,
-            channel: "\(prefix)-12-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 74)),
+            sequence: Int64(seed &* 11),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            customerID: "\(prefix)-2-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            counterpartyIBAN: "\(prefix)-4-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
+            accountNumber: "\(prefix)-7-\(seed)",
+            productCode: "\(prefix)-8-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
             status: PremierBundleOptionStatus.allCases[seed % PremierBundleOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierBundleOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierBundleOption {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> PremierBundleOption {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> PremierBundleOption {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> PremierBundleOption {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> PremierBundleOption {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PremierBundleOption {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> PremierBundleOption {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> PremierBundleOption {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> PremierBundleOption {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> PremierBundleOption {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> PremierBundleOption {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierBundleOptionStatus) -> PremierBundleOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case customerID
+        case availableBalance
+        case counterpartyIBAN
+        case accountNumber
+        case productCode
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [PremierBundleOption], by key: SortKey, ascending: Bool = true) -> [PremierBundleOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PremierBundleOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+        }
     }
 }
 

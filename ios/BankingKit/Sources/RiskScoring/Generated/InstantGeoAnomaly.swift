@@ -6,70 +6,61 @@ import Cards
 import Limits
 
 public enum InstantGeoAnomalyStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case archived
+    case failed
     case queued
-    case submitted
-    case onHold
-    case reversed
-    case inReview
-    case active
+    case expired
+    case draft
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived, .reversed: return true
+        case .failed, .expired, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: InstantGeoAnomaly.
-public struct InstantGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var approvedBy: String?
-    public var postedAt: Date?
     public var closedAt: Date?
-    public var amount: Money
+    public var memo: String?
+    public var limitAmount: Money
+    public var currency: CurrencyCode
+    public var isPrimary: Bool
+    public var accountNumber: String
+    public var requiresReview: Bool
     public var createdAt: Date
-    public var sequence: Int64
-    public var parentID: String?
-    public var counterpartyIBAN: String
-    public var notes: [String]
-    public var externalID: String
+    public var branchCode: String
     public var isReconciled: Bool
     public var status: InstantGeoAnomalyStatus
 
-    public init(id: String, accountNumber: String, approvedBy: String?, postedAt: Date?, closedAt: Date?, amount: Money, createdAt: Date, sequence: Int64, parentID: String?, counterpartyIBAN: String, notes: [String], externalID: String, isReconciled: Bool, status: InstantGeoAnomalyStatus) {
+    public init(id: String, closedAt: Date?, memo: String?, limitAmount: Money, currency: CurrencyCode, isPrimary: Bool, accountNumber: String, requiresReview: Bool, createdAt: Date, branchCode: String, isReconciled: Bool, status: InstantGeoAnomalyStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.approvedBy = approvedBy
-        self.postedAt = postedAt
         self.closedAt = closedAt
-        self.amount = amount
+        self.memo = memo
+        self.limitAmount = limitAmount
+        self.currency = currency
+        self.isPrimary = isPrimary
+        self.accountNumber = accountNumber
+        self.requiresReview = requiresReview
         self.createdAt = createdAt
-        self.sequence = sequence
-        self.parentID = parentID
-        self.counterpartyIBAN = counterpartyIBAN
-        self.notes = notes
-        self.externalID = externalID
+        self.branchCode = branchCode
         self.isReconciled = isReconciled
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case approvedBy = "approved_by"
-        case postedAt = "posted_at"
         case closedAt = "closed_at"
-        case amount = "amount"
+        case memo = "memo"
+        case limitAmount = "limit_amount"
+        case currency = "currency"
+        case isPrimary = "is_primary"
+        case accountNumber = "account_number"
+        case requiresReview = "requires_review"
         case createdAt = "created_at"
-        case sequence = "sequence"
-        case parentID = "parent_i_d"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case notes = "notes"
-        case externalID = "external_i_d"
+        case branchCode = "branch_code"
         case isReconciled = "is_reconciled"
         case status = "status"
     }
@@ -77,61 +68,206 @@ public struct InstantGeoAnomaly: Codable, Hashable, Sendable, Identifiable, Vali
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "approved_by", "posted_at", "closed_at", "amount", "created_at", "sequence", "parent_i_d", "counterparty_i_b_a_n", "notes", "external_i_d", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "memo", "limit_amount", "currency", "is_primary", "account_number", "requires_review", "created_at", "branch_code", "is_reconciled", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            (approvedBy ?? ""),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(amount),
+            (memo ?? ""),
+            MoneyFormatter.format(limitAmount),
+            currency.rawValue,
+            (isPrimary ? "Y" : "N"),
+            accountNumber,
+            (requiresReview ? "Y" : "N"),
             String(Int(createdAt.timeIntervalSince1970)),
-            String(sequence),
-            (parentID ?? ""),
-            counterpartyIBAN,
-            notes.joined(separator: "|"),
-            externalID,
+            branchCode,
             (isReconciled ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantGeoAnomaly \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(amount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(sequence))"
+        "InstantGeoAnomaly \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(accountNumber) · \(String(Int(createdAt.timeIntervalSince1970))) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantGeoAnomaly {
         InstantGeoAnomaly(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            sequence: Int64(seed &* 17),
-            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            counterpartyIBAN: "\(prefix)-8-\(seed)",
-            notes: ["9", "\(seed)"],
-            externalID: "\(prefix)-10-\(seed)",
-            isReconciled: seed % 4 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            memo: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            isPrimary: seed % 3 == 0,
+            accountNumber: "\(prefix)-5-\(seed)",
+            requiresReview: seed % 2 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            branchCode: "\(prefix)-8-\(seed)",
+            isReconciled: seed % 2 == 0,
             status: InstantGeoAnomalyStatus.allCases[seed % InstantGeoAnomalyStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantGeoAnomaly) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantGeoAnomaly {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> InstantGeoAnomaly {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InstantGeoAnomaly {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> InstantGeoAnomaly {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> InstantGeoAnomaly {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InstantGeoAnomaly {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InstantGeoAnomaly {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> InstantGeoAnomaly {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> InstantGeoAnomaly {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> InstantGeoAnomaly {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InstantGeoAnomaly {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantGeoAnomalyStatus) -> InstantGeoAnomaly {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case accountNumber
+        case createdAt
+        case branchCode
+    }
+
+    public static func sorted(_ records: [InstantGeoAnomaly], by key: SortKey, ascending: Bool = true) -> [InstantGeoAnomaly] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [InstantGeoAnomaly]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

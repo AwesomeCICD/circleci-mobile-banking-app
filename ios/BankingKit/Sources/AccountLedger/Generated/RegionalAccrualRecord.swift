@@ -4,145 +4,326 @@ import Foundation
 import BankingCore
 
 public enum RegionalAccrualRecordStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case pending
-    case failed
+    case cancelled
+    case active
     case inReview
+    case settled
+    case approved
+    case archived
+    case queued
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .failed: return true
+        case .cancelled, .settled, .archived, .rejected: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: RegionalAccrualRecord.
-public struct RegionalAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalAccrualRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
     public var notes: [String]
-    public var feeAmount: Money
-    public var sequence: Int64
-    public var region: String
-    public var settlementDate: Date
-    public var availableBalance: Money
-    public var currency: CurrencyCode
-    public var retryCount: Int64
-    public var exchangeRate: Double
-    public var requiresReview: Bool
-    public var channel: String
-    public var parentID: String?
-    public var customerID: String
     public var amount: Money
+    public var riskScore: Double
+    public var tags: [String]
+    public var availableBalance: Money
+    public var isPrimary: Bool
+    public var createdAt: Date
+    public var retryCount: Int64
+    public var branchCode: String
+    public var memo: String?
+    public var externalID: String
+    public var currency: CurrencyCode
     public var status: RegionalAccrualRecordStatus
 
-    public init(id: String, interestRate: Double, notes: [String], feeAmount: Money, sequence: Int64, region: String, settlementDate: Date, availableBalance: Money, currency: CurrencyCode, retryCount: Int64, exchangeRate: Double, requiresReview: Bool, channel: String, parentID: String?, customerID: String, amount: Money, status: RegionalAccrualRecordStatus) {
+    public init(id: String, notes: [String], amount: Money, riskScore: Double, tags: [String], availableBalance: Money, isPrimary: Bool, createdAt: Date, retryCount: Int64, branchCode: String, memo: String?, externalID: String, currency: CurrencyCode, status: RegionalAccrualRecordStatus) {
         self.id = id
-        self.interestRate = interestRate
         self.notes = notes
-        self.feeAmount = feeAmount
-        self.sequence = sequence
-        self.region = region
-        self.settlementDate = settlementDate
-        self.availableBalance = availableBalance
-        self.currency = currency
-        self.retryCount = retryCount
-        self.exchangeRate = exchangeRate
-        self.requiresReview = requiresReview
-        self.channel = channel
-        self.parentID = parentID
-        self.customerID = customerID
         self.amount = amount
+        self.riskScore = riskScore
+        self.tags = tags
+        self.availableBalance = availableBalance
+        self.isPrimary = isPrimary
+        self.createdAt = createdAt
+        self.retryCount = retryCount
+        self.branchCode = branchCode
+        self.memo = memo
+        self.externalID = externalID
+        self.currency = currency
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
         case notes = "notes"
-        case feeAmount = "fee_amount"
-        case sequence = "sequence"
-        case region = "region"
-        case settlementDate = "settlement_date"
-        case availableBalance = "available_balance"
-        case currency = "currency"
-        case retryCount = "retry_count"
-        case exchangeRate = "exchange_rate"
-        case requiresReview = "requires_review"
-        case channel = "channel"
-        case parentID = "parent_i_d"
-        case customerID = "customer_i_d"
         case amount = "amount"
+        case riskScore = "risk_score"
+        case tags = "tags"
+        case availableBalance = "available_balance"
+        case isPrimary = "is_primary"
+        case createdAt = "created_at"
+        case retryCount = "retry_count"
+        case branchCode = "branch_code"
+        case memo = "memo"
+        case externalID = "external_i_d"
+        case currency = "currency"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "notes", "fee_amount", "sequence", "region", "settlement_date", "available_balance", "currency", "retry_count", "exchange_rate", "requires_review", "channel", "parent_i_d", "customer_i_d", "amount", "status"]
+    public static let csvHeader: [String] = ["id", "notes", "amount", "risk_score", "tags", "available_balance", "is_primary", "created_at", "retry_count", "branch_code", "memo", "external_i_d", "currency", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
             notes.joined(separator: "|"),
-            MoneyFormatter.format(feeAmount),
-            String(sequence),
-            region,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            MoneyFormatter.format(availableBalance),
-            currency.rawValue,
-            String(retryCount),
-            String(exchangeRate),
-            (requiresReview ? "Y" : "N"),
-            channel,
-            (parentID ?? ""),
-            customerID,
             MoneyFormatter.format(amount),
+            String(riskScore),
+            tags.joined(separator: "|"),
+            MoneyFormatter.format(availableBalance),
+            (isPrimary ? "Y" : "N"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(retryCount),
+            branchCode,
+            (memo ?? ""),
+            externalID,
+            currency.rawValue,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalAccrualRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(String(sequence)) · \(region) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "RegionalAccrualRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalAccrualRecord {
         RegionalAccrualRecord(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            notes: ["1", "\(seed)"],
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 14),
-            region: "\(prefix)-4-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            notes: ["0", "\(seed)"],
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            riskScore: Double(seed % 102) / 100.0,
+            tags: ["3", "\(seed)"],
+            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            isPrimary: seed % 4 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            retryCount: Int64(seed &* 18),
+            branchCode: "\(prefix)-8-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            externalID: "\(prefix)-10-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            retryCount: Int64(seed &* 19),
-            exchangeRate: Double(seed % 109) / 100.0,
-            requiresReview: seed % 3 == 0,
-            channel: "\(prefix)-11-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-12-\(seed)",
-            customerID: "\(prefix)-13-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
             status: RegionalAccrualRecordStatus.allCases[seed % RegionalAccrualRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalAccrualRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalAccrualRecord {
+        var copy = self
+        copy.notes = Redaction.mask(notes)
+        copy.tags = Redaction.mask(tags)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.memo = Redaction.mask(memo)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> RegionalAccrualRecord {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RegionalAccrualRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RegionalAccrualRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RegionalAccrualRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RegionalAccrualRecord {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RegionalAccrualRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> RegionalAccrualRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RegionalAccrualRecord {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RegionalAccrualRecord {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> RegionalAccrualRecord {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RegionalAccrualRecord {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RegionalAccrualRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalAccrualRecordStatus) -> RegionalAccrualRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case riskScore
+        case availableBalance
+        case createdAt
+        case retryCount
+        case branchCode
+        case externalID
+    }
+
+    public static func sorted(_ records: [RegionalAccrualRecord], by key: SortKey, ascending: Bool = true) -> [RegionalAccrualRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalAccrualRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

@@ -5,143 +5,272 @@ import BankingCore
 import Payments
 
 public enum RetailExpiryNoticeStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
+    case active
+    case failed
     case settled
     case onHold
-    case failed
-    case approved
-    case queued
-    case cancelled
-    case expired
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .failed, .cancelled, .expired: return true
+        case .failed, .settled, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: RetailExpiryNotice.
-public struct RetailExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RetailExpiryNotice: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var requiresReview: Bool
-    public var parentID: String?
-    public var isPrimary: Bool
-    public var closedAt: Date?
-    public var feeAmount: Money
-    public var exchangeRate: Double
-    public var amount: Money
-    public var merchantCategoryCode: Int64
-    public var createdAt: Date
-    public var sequence: Int64
-    public var memo: String?
+    public var externalID: String
+    public var currency: CurrencyCode
     public var availableBalance: Money
-    public var reference: String
+    public var interestRate: Double
+    public var isPrimary: Bool
+    public var customerID: String
+    public var amount: Money
     public var counterpartyIBAN: String
+    public var effectiveAt: Date
     public var status: RetailExpiryNoticeStatus
 
-    public init(id: String, requiresReview: Bool, parentID: String?, isPrimary: Bool, closedAt: Date?, feeAmount: Money, exchangeRate: Double, amount: Money, merchantCategoryCode: Int64, createdAt: Date, sequence: Int64, memo: String?, availableBalance: Money, reference: String, counterpartyIBAN: String, status: RetailExpiryNoticeStatus) {
+    public init(id: String, externalID: String, currency: CurrencyCode, availableBalance: Money, interestRate: Double, isPrimary: Bool, customerID: String, amount: Money, counterpartyIBAN: String, effectiveAt: Date, status: RetailExpiryNoticeStatus) {
         self.id = id
-        self.requiresReview = requiresReview
-        self.parentID = parentID
-        self.isPrimary = isPrimary
-        self.closedAt = closedAt
-        self.feeAmount = feeAmount
-        self.exchangeRate = exchangeRate
-        self.amount = amount
-        self.merchantCategoryCode = merchantCategoryCode
-        self.createdAt = createdAt
-        self.sequence = sequence
-        self.memo = memo
+        self.externalID = externalID
+        self.currency = currency
         self.availableBalance = availableBalance
-        self.reference = reference
+        self.interestRate = interestRate
+        self.isPrimary = isPrimary
+        self.customerID = customerID
+        self.amount = amount
         self.counterpartyIBAN = counterpartyIBAN
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case requiresReview = "requires_review"
-        case parentID = "parent_i_d"
-        case isPrimary = "is_primary"
-        case closedAt = "closed_at"
-        case feeAmount = "fee_amount"
-        case exchangeRate = "exchange_rate"
-        case amount = "amount"
-        case merchantCategoryCode = "merchant_category_code"
-        case createdAt = "created_at"
-        case sequence = "sequence"
-        case memo = "memo"
+        case externalID = "external_i_d"
+        case currency = "currency"
         case availableBalance = "available_balance"
-        case reference = "reference"
+        case interestRate = "interest_rate"
+        case isPrimary = "is_primary"
+        case customerID = "customer_i_d"
+        case amount = "amount"
         case counterpartyIBAN = "counterparty_i_b_a_n"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "requires_review", "parent_i_d", "is_primary", "closed_at", "fee_amount", "exchange_rate", "amount", "merchant_category_code", "created_at", "sequence", "memo", "available_balance", "reference", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "currency", "available_balance", "interest_rate", "is_primary", "customer_i_d", "amount", "counterparty_i_b_a_n", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (requiresReview ? "Y" : "N"),
-            (parentID ?? ""),
-            (isPrimary ? "Y" : "N"),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            MoneyFormatter.format(feeAmount),
-            String(exchangeRate),
-            MoneyFormatter.format(amount),
-            String(merchantCategoryCode),
-            String(Int(createdAt.timeIntervalSince1970)),
-            String(sequence),
-            (memo ?? ""),
+            externalID,
+            currency.rawValue,
             MoneyFormatter.format(availableBalance),
-            reference,
+            String(interestRate),
+            (isPrimary ? "Y" : "N"),
+            customerID,
+            MoneyFormatter.format(amount),
             counterpartyIBAN,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RetailExpiryNotice \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(amount)) · \(String(merchantCategoryCode)) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "RetailExpiryNotice \(id) [\(status.rawValue)] \(externalID) · \(MoneyFormatter.format(availableBalance)) · \(customerID) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "RET") -> RetailExpiryNotice {
         RetailExpiryNotice(
             id: "\(prefix)-\(seed)",
-            requiresReview: seed % 2 == 0,
-            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            isPrimary: seed % 4 == 0,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 105) / 100.0,
+            externalID: "\(prefix)-0-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            interestRate: Double(seed % 103) / 100.0,
+            isPrimary: seed % 3 == 0,
+            customerID: "\(prefix)-5-\(seed)",
             amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            merchantCategoryCode: Int64(seed &* 18),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            sequence: Int64(seed &* 20),
-            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            reference: "\(prefix)-12-\(seed)",
-            counterpartyIBAN: "\(prefix)-13-\(seed)",
+            counterpartyIBAN: "\(prefix)-7-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
             status: RetailExpiryNoticeStatus.allCases[seed % RetailExpiryNoticeStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RetailExpiryNotice) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RetailExpiryNotice {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.customerID = Redaction.mask(customerID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RetailExpiryNotice {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RetailExpiryNotice {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> RetailExpiryNotice {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> RetailExpiryNotice {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RetailExpiryNotice {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> RetailExpiryNotice {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RetailExpiryNotice {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> RetailExpiryNotice {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RetailExpiryNotice {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: RetailExpiryNoticeStatus) -> RetailExpiryNotice {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case availableBalance
+        case interestRate
+        case customerID
+        case amount
+        case counterpartyIBAN
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [RetailExpiryNotice], by key: SortKey, ascending: Bool = true) -> [RetailExpiryNotice] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RetailExpiryNotice]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

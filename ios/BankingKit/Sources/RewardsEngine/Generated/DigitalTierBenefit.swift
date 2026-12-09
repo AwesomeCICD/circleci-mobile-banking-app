@@ -5,117 +5,377 @@ import BankingCore
 import Payments
 
 public enum DigitalTierBenefitStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case settled
-    case approved
-    case expired
-    case reversed
-    case cancelled
+    case active
     case rejected
+    case queued
+    case reversed
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .expired, .reversed, .cancelled, .rejected: return true
+        case .rejected, .reversed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: DigitalTierBenefit.
-public struct DigitalTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalTierBenefit: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var customerID: String
-    public var createdAt: Date
-    public var counterpartyIBAN: String
-    public var riskScore: Double
+    public var memo: String?
     public var limitAmount: Money
-    public var availableBalance: Money
-    public var currency: CurrencyCode
-    public var settlementDate: Date
-    public var retryCount: Int64
-    public var isReconciled: Bool
+    public var approvedBy: String?
+    public var region: String
+    public var notes: [String]
+    public var feeAmount: Money
+    public var reference: String
+    public var isPrimary: Bool
+    public var exchangeRate: Double
+    public var counterpartyIBAN: String
+    public var customerID: String
+    public var channel: String
+    public var parentID: String?
+    public var closedAt: Date?
+    public var accountNumber: String
     public var status: DigitalTierBenefitStatus
 
-    public init(id: String, customerID: String, createdAt: Date, counterpartyIBAN: String, riskScore: Double, limitAmount: Money, availableBalance: Money, currency: CurrencyCode, settlementDate: Date, retryCount: Int64, isReconciled: Bool, status: DigitalTierBenefitStatus) {
+    public init(id: String, memo: String?, limitAmount: Money, approvedBy: String?, region: String, notes: [String], feeAmount: Money, reference: String, isPrimary: Bool, exchangeRate: Double, counterpartyIBAN: String, customerID: String, channel: String, parentID: String?, closedAt: Date?, accountNumber: String, status: DigitalTierBenefitStatus) {
         self.id = id
-        self.customerID = customerID
-        self.createdAt = createdAt
-        self.counterpartyIBAN = counterpartyIBAN
-        self.riskScore = riskScore
+        self.memo = memo
         self.limitAmount = limitAmount
-        self.availableBalance = availableBalance
-        self.currency = currency
-        self.settlementDate = settlementDate
-        self.retryCount = retryCount
-        self.isReconciled = isReconciled
+        self.approvedBy = approvedBy
+        self.region = region
+        self.notes = notes
+        self.feeAmount = feeAmount
+        self.reference = reference
+        self.isPrimary = isPrimary
+        self.exchangeRate = exchangeRate
+        self.counterpartyIBAN = counterpartyIBAN
+        self.customerID = customerID
+        self.channel = channel
+        self.parentID = parentID
+        self.closedAt = closedAt
+        self.accountNumber = accountNumber
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case customerID = "customer_i_d"
-        case createdAt = "created_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case riskScore = "risk_score"
+        case memo = "memo"
         case limitAmount = "limit_amount"
-        case availableBalance = "available_balance"
-        case currency = "currency"
-        case settlementDate = "settlement_date"
-        case retryCount = "retry_count"
-        case isReconciled = "is_reconciled"
+        case approvedBy = "approved_by"
+        case region = "region"
+        case notes = "notes"
+        case feeAmount = "fee_amount"
+        case reference = "reference"
+        case isPrimary = "is_primary"
+        case exchangeRate = "exchange_rate"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case customerID = "customer_i_d"
+        case channel = "channel"
+        case parentID = "parent_i_d"
+        case closedAt = "closed_at"
+        case accountNumber = "account_number"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "customer_i_d", "created_at", "counterparty_i_b_a_n", "risk_score", "limit_amount", "available_balance", "currency", "settlement_date", "retry_count", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "memo", "limit_amount", "approved_by", "region", "notes", "fee_amount", "reference", "is_primary", "exchange_rate", "counterparty_i_b_a_n", "customer_i_d", "channel", "parent_i_d", "closed_at", "account_number", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            customerID,
-            String(Int(createdAt.timeIntervalSince1970)),
-            counterpartyIBAN,
-            String(riskScore),
+            (memo ?? ""),
             MoneyFormatter.format(limitAmount),
-            MoneyFormatter.format(availableBalance),
-            currency.rawValue,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(retryCount),
-            (isReconciled ? "Y" : "N"),
+            (approvedBy ?? ""),
+            region,
+            notes.joined(separator: "|"),
+            MoneyFormatter.format(feeAmount),
+            reference,
+            (isPrimary ? "Y" : "N"),
+            String(exchangeRate),
+            counterpartyIBAN,
+            customerID,
+            channel,
+            (parentID ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            accountNumber,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalTierBenefit \(id) [\(status.rawValue)] \(customerID) · \(String(Int(createdAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(MoneyFormatter.format(limitAmount))"
+        "DigitalTierBenefit \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(region) · \(MoneyFormatter.format(feeAmount)) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalTierBenefit {
         DigitalTierBenefit(
             id: "\(prefix)-\(seed)",
-            customerID: "\(prefix)-0-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            counterpartyIBAN: "\(prefix)-2-\(seed)",
-            riskScore: Double(seed % 103) / 100.0,
-            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            retryCount: Int64(seed &* 19),
-            isReconciled: seed % 2 == 0,
+            memo: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            region: "\(prefix)-3-\(seed)",
+            notes: ["4", "\(seed)"],
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-6-\(seed)",
+            isPrimary: seed % 3 == 0,
+            exchangeRate: Double(seed % 108) / 100.0,
+            counterpartyIBAN: "\(prefix)-9-\(seed)",
+            customerID: "\(prefix)-10-\(seed)",
+            channel: "\(prefix)-11-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-12-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 103)) : nil,
+            accountNumber: "\(prefix)-14-\(seed)",
             status: DigitalTierBenefitStatus.allCases[seed % DigitalTierBenefitStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalTierBenefit) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalTierBenefit {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.region = Redaction.mask(region)
+        copy.notes = Redaction.mask(notes)
+        copy.reference = Redaction.mask(reference)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        copy.parentID = Redaction.mask(parentID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> DigitalTierBenefit {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DigitalTierBenefit {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DigitalTierBenefit {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DigitalTierBenefit {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> DigitalTierBenefit {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> DigitalTierBenefit {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DigitalTierBenefit {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DigitalTierBenefit {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DigitalTierBenefit {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DigitalTierBenefit {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DigitalTierBenefit {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DigitalTierBenefit {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DigitalTierBenefit {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DigitalTierBenefit {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DigitalTierBenefit {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalTierBenefitStatus) -> DigitalTierBenefit {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case region
+        case feeAmount
+        case reference
+        case exchangeRate
+        case counterpartyIBAN
+        case customerID
+        case channel
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [DigitalTierBenefit], by key: SortKey, ascending: Bool = true) -> [DigitalTierBenefit] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalTierBenefit]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

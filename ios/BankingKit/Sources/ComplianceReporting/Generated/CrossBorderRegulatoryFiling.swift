@@ -6,131 +6,367 @@ import IBAN
 import AccountLedger
 
 public enum CrossBorderRegulatoryFilingStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case inReview
-    case active
+    case draft
+    case reversed
     case onHold
     case archived
-    case rejected
     case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .archived, .rejected, .expired: return true
+        case .reversed, .archived, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: CrossBorderRegulatoryFiling.
-public struct CrossBorderRegulatoryFiling: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderRegulatoryFiling: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var closedAt: Date?
-    public var interestRate: Double
-    public var merchantCategoryCode: Int64
-    public var postedAt: Date?
-    public var customerID: String
-    public var effectiveAt: Date
-    public var createdAt: Date
-    public var region: String
-    public var accountNumber: String
-    public var reference: String
     public var feeAmount: Money
+    public var isPrimary: Bool
+    public var externalID: String
+    public var notes: [String]
+    public var exchangeRate: Double
+    public var parentID: String?
+    public var closedAt: Date?
     public var tags: [String]
+    public var postedAt: Date?
+    public var amount: Money
+    public var currency: CurrencyCode
+    public var interestRate: Double
+    public var isReconciled: Bool
+    public var productCode: String
+    public var effectiveAt: Date
     public var status: CrossBorderRegulatoryFilingStatus
 
-    public init(id: String, closedAt: Date?, interestRate: Double, merchantCategoryCode: Int64, postedAt: Date?, customerID: String, effectiveAt: Date, createdAt: Date, region: String, accountNumber: String, reference: String, feeAmount: Money, tags: [String], status: CrossBorderRegulatoryFilingStatus) {
+    public init(id: String, feeAmount: Money, isPrimary: Bool, externalID: String, notes: [String], exchangeRate: Double, parentID: String?, closedAt: Date?, tags: [String], postedAt: Date?, amount: Money, currency: CurrencyCode, interestRate: Double, isReconciled: Bool, productCode: String, effectiveAt: Date, status: CrossBorderRegulatoryFilingStatus) {
         self.id = id
-        self.closedAt = closedAt
-        self.interestRate = interestRate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.postedAt = postedAt
-        self.customerID = customerID
-        self.effectiveAt = effectiveAt
-        self.createdAt = createdAt
-        self.region = region
-        self.accountNumber = accountNumber
-        self.reference = reference
         self.feeAmount = feeAmount
+        self.isPrimary = isPrimary
+        self.externalID = externalID
+        self.notes = notes
+        self.exchangeRate = exchangeRate
+        self.parentID = parentID
+        self.closedAt = closedAt
         self.tags = tags
+        self.postedAt = postedAt
+        self.amount = amount
+        self.currency = currency
+        self.interestRate = interestRate
+        self.isReconciled = isReconciled
+        self.productCode = productCode
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case closedAt = "closed_at"
-        case interestRate = "interest_rate"
-        case merchantCategoryCode = "merchant_category_code"
-        case postedAt = "posted_at"
-        case customerID = "customer_i_d"
-        case effectiveAt = "effective_at"
-        case createdAt = "created_at"
-        case region = "region"
-        case accountNumber = "account_number"
-        case reference = "reference"
         case feeAmount = "fee_amount"
+        case isPrimary = "is_primary"
+        case externalID = "external_i_d"
+        case notes = "notes"
+        case exchangeRate = "exchange_rate"
+        case parentID = "parent_i_d"
+        case closedAt = "closed_at"
         case tags = "tags"
+        case postedAt = "posted_at"
+        case amount = "amount"
+        case currency = "currency"
+        case interestRate = "interest_rate"
+        case isReconciled = "is_reconciled"
+        case productCode = "product_code"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "interest_rate", "merchant_category_code", "posted_at", "customer_i_d", "effective_at", "created_at", "region", "account_number", "reference", "fee_amount", "tags", "status"]
+    public static let csvHeader: [String] = ["id", "fee_amount", "is_primary", "external_i_d", "notes", "exchange_rate", "parent_i_d", "closed_at", "tags", "posted_at", "amount", "currency", "interest_rate", "is_reconciled", "product_code", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(interestRate),
-            String(merchantCategoryCode),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            customerID,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            String(Int(createdAt.timeIntervalSince1970)),
-            region,
-            accountNumber,
-            reference,
             MoneyFormatter.format(feeAmount),
+            (isPrimary ? "Y" : "N"),
+            externalID,
+            notes.joined(separator: "|"),
+            String(exchangeRate),
+            (parentID ?? ""),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             tags.joined(separator: "|"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(amount),
+            currency.rawValue,
+            String(interestRate),
+            (isReconciled ? "Y" : "N"),
+            productCode,
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderRegulatoryFiling \(id) [\(status.rawValue)] \(String(merchantCategoryCode)) · \(customerID) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970)))"
+        "CrossBorderRegulatoryFiling \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(externalID) · \(MoneyFormatter.format(amount)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderRegulatoryFiling {
         CrossBorderRegulatoryFiling(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            interestRate: Double(seed % 101) / 100.0,
-            merchantCategoryCode: Int64(seed &* 13),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            customerID: "\(prefix)-4-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
-            region: "\(prefix)-7-\(seed)",
-            accountNumber: "\(prefix)-8-\(seed)",
-            reference: "\(prefix)-9-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
-            tags: ["11", "\(seed)"],
+            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            isPrimary: seed % 3 == 0,
+            externalID: "\(prefix)-2-\(seed)",
+            notes: ["3", "\(seed)"],
+            exchangeRate: Double(seed % 104) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            tags: ["7", "\(seed)"],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
+            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            interestRate: Double(seed % 111) / 100.0,
+            isReconciled: seed % 2 == 0,
+            productCode: "\(prefix)-13-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 74)),
             status: CrossBorderRegulatoryFilingStatus.allCases[seed % CrossBorderRegulatoryFilingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderRegulatoryFiling) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        copy.parentID = Redaction.mask(parentID)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderRegulatoryFilingStatus) -> CrossBorderRegulatoryFiling {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case feeAmount
+        case externalID
+        case exchangeRate
+        case amount
+        case interestRate
+        case productCode
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [CrossBorderRegulatoryFiling], by key: SortKey, ascending: Bool = true) -> [CrossBorderRegulatoryFiling] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderRegulatoryFiling]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

@@ -5,127 +5,290 @@ import BankingCore
 import Cards
 
 public enum BusinessDescriptorRuleStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case rejected
-    case failed
-    case active
+    case inReview
+    case expired
     case settled
-    case approved
+    case queued
+    case reversed
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .failed, .settled: return true
+        case .expired, .settled, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: BusinessDescriptorRule.
-public struct BusinessDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BusinessDescriptorRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var createdAt: Date
-    public var notes: [String]
-    public var amount: Money
-    public var settlementDate: Date
-    public var postedAt: Date?
-    public var productCode: String
-    public var isReconciled: Bool
+    public var accountNumber: String
+    public var region: String
+    public var approvedBy: String?
+    public var tags: [String]
     public var interestRate: Double
     public var requiresReview: Bool
-    public var effectiveAt: Date
+    public var notes: [String]
     public var channel: String
-    public var availableBalance: Money
+    public var exchangeRate: Double
+    public var feeAmount: Money
     public var status: BusinessDescriptorRuleStatus
 
-    public init(id: String, createdAt: Date, notes: [String], amount: Money, settlementDate: Date, postedAt: Date?, productCode: String, isReconciled: Bool, interestRate: Double, requiresReview: Bool, effectiveAt: Date, channel: String, availableBalance: Money, status: BusinessDescriptorRuleStatus) {
+    public init(id: String, accountNumber: String, region: String, approvedBy: String?, tags: [String], interestRate: Double, requiresReview: Bool, notes: [String], channel: String, exchangeRate: Double, feeAmount: Money, status: BusinessDescriptorRuleStatus) {
         self.id = id
-        self.createdAt = createdAt
-        self.notes = notes
-        self.amount = amount
-        self.settlementDate = settlementDate
-        self.postedAt = postedAt
-        self.productCode = productCode
-        self.isReconciled = isReconciled
+        self.accountNumber = accountNumber
+        self.region = region
+        self.approvedBy = approvedBy
+        self.tags = tags
         self.interestRate = interestRate
         self.requiresReview = requiresReview
-        self.effectiveAt = effectiveAt
+        self.notes = notes
         self.channel = channel
-        self.availableBalance = availableBalance
+        self.exchangeRate = exchangeRate
+        self.feeAmount = feeAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case createdAt = "created_at"
-        case notes = "notes"
-        case amount = "amount"
-        case settlementDate = "settlement_date"
-        case postedAt = "posted_at"
-        case productCode = "product_code"
-        case isReconciled = "is_reconciled"
+        case accountNumber = "account_number"
+        case region = "region"
+        case approvedBy = "approved_by"
+        case tags = "tags"
         case interestRate = "interest_rate"
         case requiresReview = "requires_review"
-        case effectiveAt = "effective_at"
+        case notes = "notes"
         case channel = "channel"
-        case availableBalance = "available_balance"
+        case exchangeRate = "exchange_rate"
+        case feeAmount = "fee_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "created_at", "notes", "amount", "settlement_date", "posted_at", "product_code", "is_reconciled", "interest_rate", "requires_review", "effective_at", "channel", "available_balance", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "region", "approved_by", "tags", "interest_rate", "requires_review", "notes", "channel", "exchange_rate", "fee_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(createdAt.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
-            MoneyFormatter.format(amount),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            productCode,
-            (isReconciled ? "Y" : "N"),
+            accountNumber,
+            region,
+            (approvedBy ?? ""),
+            tags.joined(separator: "|"),
             String(interestRate),
             (requiresReview ? "Y" : "N"),
-            String(Int(effectiveAt.timeIntervalSince1970)),
+            notes.joined(separator: "|"),
             channel,
-            MoneyFormatter.format(availableBalance),
+            String(exchangeRate),
+            MoneyFormatter.format(feeAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BusinessDescriptorRule \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(productCode)"
+        "BusinessDescriptorRule \(id) [\(status.rawValue)] \(accountNumber) · \(region) · \(channel) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "BUS") -> BusinessDescriptorRule {
         BusinessDescriptorRule(
             id: "\(prefix)-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            notes: ["1", "\(seed)"],
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            productCode: "\(prefix)-5-\(seed)",
-            isReconciled: seed % 2 == 0,
-            interestRate: Double(seed % 107) / 100.0,
+            accountNumber: "\(prefix)-0-\(seed)",
+            region: "\(prefix)-1-\(seed)",
+            approvedBy: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            tags: ["3", "\(seed)"],
+            interestRate: Double(seed % 104) / 100.0,
             requiresReview: seed % 4 == 0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            channel: "\(prefix)-10-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
+            notes: ["6", "\(seed)"],
+            channel: "\(prefix)-7-\(seed)",
+            exchangeRate: Double(seed % 108) / 100.0,
+            feeAmount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
             status: BusinessDescriptorRuleStatus.allCases[seed % BusinessDescriptorRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BusinessDescriptorRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BusinessDescriptorRule {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.region = Redaction.mask(region)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.tags = Redaction.mask(tags)
+        copy.notes = Redaction.mask(notes)
+        copy.channel = Redaction.mask(channel)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BusinessDescriptorRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BusinessDescriptorRule {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> BusinessDescriptorRule {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> BusinessDescriptorRule {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> BusinessDescriptorRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> BusinessDescriptorRule {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BusinessDescriptorRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BusinessDescriptorRule {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> BusinessDescriptorRule {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BusinessDescriptorRule {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: BusinessDescriptorRuleStatus) -> BusinessDescriptorRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case region
+        case interestRate
+        case channel
+        case exchangeRate
+        case feeAmount
+    }
+
+    public static func sorted(_ records: [BusinessDescriptorRule], by key: SortKey, ascending: Bool = true) -> [BusinessDescriptorRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BusinessDescriptorRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

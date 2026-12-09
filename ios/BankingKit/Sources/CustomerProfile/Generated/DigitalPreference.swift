@@ -4,127 +4,267 @@ import Foundation
 import BankingCore
 
 public enum DigitalPreferenceStatus: String, Codable, CaseIterable, Sendable {
-    case active
-    case expired
-    case onHold
-    case reversed
-    case failed
+    case cancelled
+    case rejected
     case submitted
+    case queued
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .reversed, .failed: return true
+        case .cancelled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: DigitalPreference.
-public struct DigitalPreference: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalPreference: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var exchangeRate: Double
-    public var createdAt: Date
-    public var amount: Money
-    public var productCode: String
-    public var feeAmount: Money
+    public var parentID: String?
+    public var externalID: String
+    public var channel: String
+    public var reference: String
     public var effectiveAt: Date
-    public var approvedBy: String?
-    public var branchCode: String
-    public var merchantCategoryCode: Int64
-    public var settlementDate: Date
-    public var isReconciled: Bool
-    public var requiresReview: Bool
+    public var region: String
+    public var closedAt: Date?
+    public var createdAt: Date
+    public var riskScore: Double
     public var status: DigitalPreferenceStatus
 
-    public init(id: String, exchangeRate: Double, createdAt: Date, amount: Money, productCode: String, feeAmount: Money, effectiveAt: Date, approvedBy: String?, branchCode: String, merchantCategoryCode: Int64, settlementDate: Date, isReconciled: Bool, requiresReview: Bool, status: DigitalPreferenceStatus) {
+    public init(id: String, parentID: String?, externalID: String, channel: String, reference: String, effectiveAt: Date, region: String, closedAt: Date?, createdAt: Date, riskScore: Double, status: DigitalPreferenceStatus) {
         self.id = id
-        self.exchangeRate = exchangeRate
-        self.createdAt = createdAt
-        self.amount = amount
-        self.productCode = productCode
-        self.feeAmount = feeAmount
+        self.parentID = parentID
+        self.externalID = externalID
+        self.channel = channel
+        self.reference = reference
         self.effectiveAt = effectiveAt
-        self.approvedBy = approvedBy
-        self.branchCode = branchCode
-        self.merchantCategoryCode = merchantCategoryCode
-        self.settlementDate = settlementDate
-        self.isReconciled = isReconciled
-        self.requiresReview = requiresReview
+        self.region = region
+        self.closedAt = closedAt
+        self.createdAt = createdAt
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case exchangeRate = "exchange_rate"
-        case createdAt = "created_at"
-        case amount = "amount"
-        case productCode = "product_code"
-        case feeAmount = "fee_amount"
+        case parentID = "parent_i_d"
+        case externalID = "external_i_d"
+        case channel = "channel"
+        case reference = "reference"
         case effectiveAt = "effective_at"
-        case approvedBy = "approved_by"
-        case branchCode = "branch_code"
-        case merchantCategoryCode = "merchant_category_code"
-        case settlementDate = "settlement_date"
-        case isReconciled = "is_reconciled"
-        case requiresReview = "requires_review"
+        case region = "region"
+        case closedAt = "closed_at"
+        case createdAt = "created_at"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "created_at", "amount", "product_code", "fee_amount", "effective_at", "approved_by", "branch_code", "merchant_category_code", "settlement_date", "is_reconciled", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "external_i_d", "channel", "reference", "effective_at", "region", "closed_at", "created_at", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(exchangeRate),
-            String(Int(createdAt.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
-            productCode,
-            MoneyFormatter.format(feeAmount),
+            (parentID ?? ""),
+            externalID,
+            channel,
+            reference,
             String(Int(effectiveAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
-            branchCode,
-            String(merchantCategoryCode),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            (isReconciled ? "Y" : "N"),
-            (requiresReview ? "Y" : "N"),
+            region,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalPreference \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(amount)) · \(productCode) · \(MoneyFormatter.format(feeAmount))"
+        "DigitalPreference \(id) [\(status.rawValue)] \(externalID) · \(channel) · \(reference) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalPreference {
         DigitalPreference(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            amount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            productCode: "\(prefix)-3-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            approvedBy: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            branchCode: "\(prefix)-7-\(seed)",
-            merchantCategoryCode: Int64(seed &* 19),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
-            isReconciled: seed % 3 == 0,
-            requiresReview: seed % 4 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            externalID: "\(prefix)-1-\(seed)",
+            channel: "\(prefix)-2-\(seed)",
+            reference: "\(prefix)-3-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            region: "\(prefix)-5-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            riskScore: Double(seed % 108) / 100.0,
             status: DigitalPreferenceStatus.allCases[seed % DigitalPreferenceStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalPreference) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalPreference {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.externalID = Redaction.mask(externalID)
+        copy.channel = Redaction.mask(channel)
+        copy.reference = Redaction.mask(reference)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> DigitalPreference {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> DigitalPreference {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> DigitalPreference {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DigitalPreference {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DigitalPreference {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DigitalPreference {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DigitalPreference {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> DigitalPreference {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DigitalPreference {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalPreferenceStatus) -> DigitalPreference {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case channel
+        case reference
+        case effectiveAt
+        case region
+        case createdAt
+        case riskScore
+    }
+
+    public static func sorted(_ records: [DigitalPreference], by key: SortKey, ascending: Bool = true) -> [DigitalPreference] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalPreference]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

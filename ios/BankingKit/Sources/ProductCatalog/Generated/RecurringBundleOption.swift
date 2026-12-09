@@ -5,138 +5,286 @@ import BankingCore
 import Fees
 
 public enum RecurringBundleOptionStatus: String, Codable, CaseIterable, Sendable {
-    case active
-    case submitted
-    case pending
-    case expired
-    case archived
     case failed
-    case settled
-    case rejected
+    case draft
+    case queued
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .archived, .failed, .settled, .rejected: return true
+        case .failed: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: RecurringBundleOption.
-public struct RecurringBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RecurringBundleOption: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var externalID: String
+    public var currency: CurrencyCode
+    public var productCode: String
     public var parentID: String?
-    public var createdAt: Date
-    public var notes: [String]
-    public var counterpartyIBAN: String
-    public var customerID: String
-    public var limitAmount: Money
+    public var branchCode: String
+    public var reference: String
     public var isReconciled: Bool
-    public var riskScore: Double
-    public var exchangeRate: Double
-    public var memo: String?
+    public var feeAmount: Money
     public var merchantCategoryCode: Int64
-    public var tags: [String]
-    public var retryCount: Int64
+    public var region: String
     public var status: RecurringBundleOptionStatus
 
-    public init(id: String, parentID: String?, createdAt: Date, notes: [String], counterpartyIBAN: String, customerID: String, limitAmount: Money, isReconciled: Bool, riskScore: Double, exchangeRate: Double, memo: String?, merchantCategoryCode: Int64, tags: [String], retryCount: Int64, status: RecurringBundleOptionStatus) {
+    public init(id: String, externalID: String, currency: CurrencyCode, productCode: String, parentID: String?, branchCode: String, reference: String, isReconciled: Bool, feeAmount: Money, merchantCategoryCode: Int64, region: String, status: RecurringBundleOptionStatus) {
         self.id = id
+        self.externalID = externalID
+        self.currency = currency
+        self.productCode = productCode
         self.parentID = parentID
-        self.createdAt = createdAt
-        self.notes = notes
-        self.counterpartyIBAN = counterpartyIBAN
-        self.customerID = customerID
-        self.limitAmount = limitAmount
+        self.branchCode = branchCode
+        self.reference = reference
         self.isReconciled = isReconciled
-        self.riskScore = riskScore
-        self.exchangeRate = exchangeRate
-        self.memo = memo
+        self.feeAmount = feeAmount
         self.merchantCategoryCode = merchantCategoryCode
-        self.tags = tags
-        self.retryCount = retryCount
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case externalID = "external_i_d"
+        case currency = "currency"
+        case productCode = "product_code"
         case parentID = "parent_i_d"
-        case createdAt = "created_at"
-        case notes = "notes"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case customerID = "customer_i_d"
-        case limitAmount = "limit_amount"
+        case branchCode = "branch_code"
+        case reference = "reference"
         case isReconciled = "is_reconciled"
-        case riskScore = "risk_score"
-        case exchangeRate = "exchange_rate"
-        case memo = "memo"
+        case feeAmount = "fee_amount"
         case merchantCategoryCode = "merchant_category_code"
-        case tags = "tags"
-        case retryCount = "retry_count"
+        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "parent_i_d", "created_at", "notes", "counterparty_i_b_a_n", "customer_i_d", "limit_amount", "is_reconciled", "risk_score", "exchange_rate", "memo", "merchant_category_code", "tags", "retry_count", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "currency", "product_code", "parent_i_d", "branch_code", "reference", "is_reconciled", "fee_amount", "merchant_category_code", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            externalID,
+            currency.rawValue,
+            productCode,
             (parentID ?? ""),
-            String(Int(createdAt.timeIntervalSince1970)),
-            notes.joined(separator: "|"),
-            counterpartyIBAN,
-            customerID,
-            MoneyFormatter.format(limitAmount),
+            branchCode,
+            reference,
             (isReconciled ? "Y" : "N"),
-            String(riskScore),
-            String(exchangeRate),
-            (memo ?? ""),
+            MoneyFormatter.format(feeAmount),
             String(merchantCategoryCode),
-            tags.joined(separator: "|"),
-            String(retryCount),
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RecurringBundleOption \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(counterpartyIBAN) · \(customerID) · \(MoneyFormatter.format(limitAmount))"
+        "RecurringBundleOption \(id) [\(status.rawValue)] \(externalID) · \(productCode) · \(branchCode) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "REC") -> RecurringBundleOption {
         RecurringBundleOption(
             id: "\(prefix)-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            notes: ["2", "\(seed)"],
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            customerID: "\(prefix)-4-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            externalID: "\(prefix)-0-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            productCode: "\(prefix)-2-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            branchCode: "\(prefix)-4-\(seed)",
+            reference: "\(prefix)-5-\(seed)",
             isReconciled: seed % 2 == 0,
-            riskScore: Double(seed % 107) / 100.0,
-            exchangeRate: Double(seed % 108) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            merchantCategoryCode: Int64(seed &* 21),
-            tags: ["11", "\(seed)"],
-            retryCount: Int64(seed &* 23),
+            feeAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            merchantCategoryCode: Int64(seed &* 19),
+            region: "\(prefix)-9-\(seed)",
             status: RecurringBundleOptionStatus.allCases[seed % RecurringBundleOptionStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RecurringBundleOption) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RecurringBundleOption {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.reference = Redaction.mask(reference)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> RecurringBundleOption {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RecurringBundleOption {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RecurringBundleOption {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RecurringBundleOption {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RecurringBundleOption {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> RecurringBundleOption {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> RecurringBundleOption {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> RecurringBundleOption {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RecurringBundleOption {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RecurringBundleOption {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: RecurringBundleOptionStatus) -> RecurringBundleOption {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case productCode
+        case branchCode
+        case reference
+        case feeAmount
+        case merchantCategoryCode
+        case region
+    }
+
+    public static func sorted(_ records: [RecurringBundleOption], by key: SortKey, ascending: Bool = true) -> [RecurringBundleOption] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RecurringBundleOption]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

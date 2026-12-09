@@ -5,141 +5,268 @@ import BankingCore
 import AccountLedger
 
 public enum DigitalDisclosureBlockStatus: String, Codable, CaseIterable, Sendable {
-    case draft
-    case queued
-    case settled
+    case archived
     case rejected
-    case onHold
+    case approved
+    case pending
+    case failed
+    case expired
+    case draft
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .rejected: return true
+        case .archived, .rejected, .failed, .expired: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: DigitalDisclosureBlock.
-public struct DigitalDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalDisclosureBlock: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var riskScore: Double
+    public var accountNumber: String
+    public var currency: CurrencyCode
+    public var isReconciled: Bool
     public var exchangeRate: Double
     public var isPrimary: Bool
-    public var channel: String
-    public var reference: String
-    public var productCode: String
-    public var notes: [String]
-    public var retryCount: Int64
-    public var branchCode: String
-    public var settlementDate: Date
+    public var counterpartyIBAN: String
+    public var amount: Money
     public var tags: [String]
-    public var merchantCategoryCode: Int64
-    public var accountNumber: String
-    public var customerID: String
-    public var region: String
     public var status: DigitalDisclosureBlockStatus
 
-    public init(id: String, exchangeRate: Double, isPrimary: Bool, channel: String, reference: String, productCode: String, notes: [String], retryCount: Int64, branchCode: String, settlementDate: Date, tags: [String], merchantCategoryCode: Int64, accountNumber: String, customerID: String, region: String, status: DigitalDisclosureBlockStatus) {
+    public init(id: String, riskScore: Double, accountNumber: String, currency: CurrencyCode, isReconciled: Bool, exchangeRate: Double, isPrimary: Bool, counterpartyIBAN: String, amount: Money, tags: [String], status: DigitalDisclosureBlockStatus) {
         self.id = id
+        self.riskScore = riskScore
+        self.accountNumber = accountNumber
+        self.currency = currency
+        self.isReconciled = isReconciled
         self.exchangeRate = exchangeRate
         self.isPrimary = isPrimary
-        self.channel = channel
-        self.reference = reference
-        self.productCode = productCode
-        self.notes = notes
-        self.retryCount = retryCount
-        self.branchCode = branchCode
-        self.settlementDate = settlementDate
+        self.counterpartyIBAN = counterpartyIBAN
+        self.amount = amount
         self.tags = tags
-        self.merchantCategoryCode = merchantCategoryCode
-        self.accountNumber = accountNumber
-        self.customerID = customerID
-        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case riskScore = "risk_score"
+        case accountNumber = "account_number"
+        case currency = "currency"
+        case isReconciled = "is_reconciled"
         case exchangeRate = "exchange_rate"
         case isPrimary = "is_primary"
-        case channel = "channel"
-        case reference = "reference"
-        case productCode = "product_code"
-        case notes = "notes"
-        case retryCount = "retry_count"
-        case branchCode = "branch_code"
-        case settlementDate = "settlement_date"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case amount = "amount"
         case tags = "tags"
-        case merchantCategoryCode = "merchant_category_code"
-        case accountNumber = "account_number"
-        case customerID = "customer_i_d"
-        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "is_primary", "channel", "reference", "product_code", "notes", "retry_count", "branch_code", "settlement_date", "tags", "merchant_category_code", "account_number", "customer_i_d", "region", "status"]
+    public static let csvHeader: [String] = ["id", "risk_score", "account_number", "currency", "is_reconciled", "exchange_rate", "is_primary", "counterparty_i_b_a_n", "amount", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            String(riskScore),
+            accountNumber,
+            currency.rawValue,
+            (isReconciled ? "Y" : "N"),
             String(exchangeRate),
             (isPrimary ? "Y" : "N"),
-            channel,
-            reference,
-            productCode,
-            notes.joined(separator: "|"),
-            String(retryCount),
-            branchCode,
-            String(Int(settlementDate.timeIntervalSince1970)),
+            counterpartyIBAN,
+            MoneyFormatter.format(amount),
             tags.joined(separator: "|"),
-            String(merchantCategoryCode),
-            accountNumber,
-            customerID,
-            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalDisclosureBlock \(id) [\(status.rawValue)] \(channel) · \(reference) · \(productCode) · \(String(retryCount))"
+        "DigitalDisclosureBlock \(id) [\(status.rawValue)] \(accountNumber) · \(counterpartyIBAN) · \(MoneyFormatter.format(amount))"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalDisclosureBlock {
         DigitalDisclosureBlock(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            isPrimary: seed % 3 == 0,
-            channel: "\(prefix)-2-\(seed)",
-            reference: "\(prefix)-3-\(seed)",
-            productCode: "\(prefix)-4-\(seed)",
-            notes: ["5", "\(seed)"],
-            retryCount: Int64(seed &* 17),
-            branchCode: "\(prefix)-7-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            tags: ["9", "\(seed)"],
-            merchantCategoryCode: Int64(seed &* 21),
-            accountNumber: "\(prefix)-11-\(seed)",
-            customerID: "\(prefix)-12-\(seed)",
-            region: "\(prefix)-13-\(seed)",
+            riskScore: Double(seed % 100) / 100.0,
+            accountNumber: "\(prefix)-1-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            isReconciled: seed % 2 == 0,
+            exchangeRate: Double(seed % 104) / 100.0,
+            isPrimary: seed % 4 == 0,
+            counterpartyIBAN: "\(prefix)-6-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            tags: ["8", "\(seed)"],
             status: DigitalDisclosureBlockStatus.allCases[seed % DigitalDisclosureBlockStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalDisclosureBlock) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalDisclosureBlock {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> DigitalDisclosureBlock {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DigitalDisclosureBlock {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DigitalDisclosureBlock {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DigitalDisclosureBlock {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> DigitalDisclosureBlock {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DigitalDisclosureBlock {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DigitalDisclosureBlock {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DigitalDisclosureBlock {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DigitalDisclosureBlock {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalDisclosureBlockStatus) -> DigitalDisclosureBlock {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case accountNumber
+        case exchangeRate
+        case counterpartyIBAN
+        case amount
+    }
+
+    public static func sorted(_ records: [DigitalDisclosureBlock], by key: SortKey, ascending: Bool = true) -> [DigitalDisclosureBlock] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalDisclosureBlock]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

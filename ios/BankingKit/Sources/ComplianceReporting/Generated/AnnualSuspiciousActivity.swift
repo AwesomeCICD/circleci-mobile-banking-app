@@ -6,121 +6,264 @@ import IBAN
 import AccountLedger
 
 public enum AnnualSuspiciousActivityStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
     case active
-    case expired
-    case settled
+    case failed
+    case archived
+    case draft
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .expired, .settled: return true
+        case .failed, .archived, .reversed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: AnnualSuspiciousActivity.
-public struct AnnualSuspiciousActivity: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualSuspiciousActivity: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var availableBalance: Money
+    public var interestRate: Double
+    public var isPrimary: Bool
     public var effectiveAt: Date
-    public var createdAt: Date
-    public var approvedBy: String?
-    public var notes: [String]
-    public var currency: CurrencyCode
-    public var feeAmount: Money
-    public var externalID: String
+    public var memo: String?
+    public var postedAt: Date?
+    public var region: String
+    public var branchCode: String
     public var reference: String
-    public var amount: Money
-    public var exchangeRate: Double
+    public var externalID: String
     public var status: AnnualSuspiciousActivityStatus
 
-    public init(id: String, availableBalance: Money, effectiveAt: Date, createdAt: Date, approvedBy: String?, notes: [String], currency: CurrencyCode, feeAmount: Money, externalID: String, reference: String, amount: Money, exchangeRate: Double, status: AnnualSuspiciousActivityStatus) {
+    public init(id: String, interestRate: Double, isPrimary: Bool, effectiveAt: Date, memo: String?, postedAt: Date?, region: String, branchCode: String, reference: String, externalID: String, status: AnnualSuspiciousActivityStatus) {
         self.id = id
-        self.availableBalance = availableBalance
+        self.interestRate = interestRate
+        self.isPrimary = isPrimary
         self.effectiveAt = effectiveAt
-        self.createdAt = createdAt
-        self.approvedBy = approvedBy
-        self.notes = notes
-        self.currency = currency
-        self.feeAmount = feeAmount
-        self.externalID = externalID
+        self.memo = memo
+        self.postedAt = postedAt
+        self.region = region
+        self.branchCode = branchCode
         self.reference = reference
-        self.amount = amount
-        self.exchangeRate = exchangeRate
+        self.externalID = externalID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case availableBalance = "available_balance"
+        case interestRate = "interest_rate"
+        case isPrimary = "is_primary"
         case effectiveAt = "effective_at"
-        case createdAt = "created_at"
-        case approvedBy = "approved_by"
-        case notes = "notes"
-        case currency = "currency"
-        case feeAmount = "fee_amount"
-        case externalID = "external_i_d"
+        case memo = "memo"
+        case postedAt = "posted_at"
+        case region = "region"
+        case branchCode = "branch_code"
         case reference = "reference"
-        case amount = "amount"
-        case exchangeRate = "exchange_rate"
+        case externalID = "external_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "available_balance", "effective_at", "created_at", "approved_by", "notes", "currency", "fee_amount", "external_i_d", "reference", "amount", "exchange_rate", "status"]
+    public static let csvHeader: [String] = ["id", "interest_rate", "is_primary", "effective_at", "memo", "posted_at", "region", "branch_code", "reference", "external_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(availableBalance),
+            String(interestRate),
+            (isPrimary ? "Y" : "N"),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            String(Int(createdAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
-            notes.joined(separator: "|"),
-            currency.rawValue,
-            MoneyFormatter.format(feeAmount),
-            externalID,
+            (memo ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            region,
+            branchCode,
             reference,
-            MoneyFormatter.format(amount),
-            String(exchangeRate),
+            externalID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualSuspiciousActivity \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(createdAt.timeIntervalSince1970))) · \(MoneyFormatter.format(feeAmount))"
+        "AnnualSuspiciousActivity \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(region) · \(branchCode) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualSuspiciousActivity {
         AnnualSuspiciousActivity(
             id: "\(prefix)-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
-            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            notes: ["4", "\(seed)"],
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            externalID: "\(prefix)-7-\(seed)",
-            reference: "\(prefix)-8-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 46) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 110) / 100.0,
+            interestRate: Double(seed % 100) / 100.0,
+            isPrimary: seed % 3 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
+            region: "\(prefix)-5-\(seed)",
+            branchCode: "\(prefix)-6-\(seed)",
+            reference: "\(prefix)-7-\(seed)",
+            externalID: "\(prefix)-8-\(seed)",
             status: AnnualSuspiciousActivityStatus.allCases[seed % AnnualSuspiciousActivityStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualSuspiciousActivity) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualSuspiciousActivity {
+        var copy = self
+        copy.memo = Redaction.mask(memo)
+        copy.region = Redaction.mask(region)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.reference = Redaction.mask(reference)
+        copy.externalID = Redaction.mask(externalID)
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> AnnualSuspiciousActivity {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> AnnualSuspiciousActivity {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> AnnualSuspiciousActivity {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> AnnualSuspiciousActivity {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> AnnualSuspiciousActivity {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> AnnualSuspiciousActivity {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> AnnualSuspiciousActivity {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> AnnualSuspiciousActivity {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> AnnualSuspiciousActivity {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualSuspiciousActivityStatus) -> AnnualSuspiciousActivity {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case effectiveAt
+        case region
+        case branchCode
+        case reference
+        case externalID
+    }
+
+    public static func sorted(_ records: [AnnualSuspiciousActivity], by key: SortKey, ascending: Bool = true) -> [AnnualSuspiciousActivity] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualSuspiciousActivity]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

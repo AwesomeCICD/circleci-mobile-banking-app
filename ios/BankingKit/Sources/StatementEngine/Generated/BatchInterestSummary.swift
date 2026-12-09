@@ -5,125 +5,273 @@ import BankingCore
 import AccountLedger
 
 public enum BatchInterestSummaryStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case failed
     case submitted
+    case rejected
+    case active
     case inReview
-    case reversed
-    case pending
+    case onHold
+    case archived
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .failed, .reversed: return true
+        case .rejected, .archived, .settled: return true
         default: return false
         }
     }
 }
 
 /// StatementEngine record: BatchInterestSummary.
-public struct BatchInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchInterestSummary: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var closedAt: Date?
-    public var notes: [String]
+    public var currency: CurrencyCode
     public var externalID: String
-    public var parentID: String?
+    public var exchangeRate: Double
+    public var sequence: Int64
+    public var isReconciled: Bool
+    public var feeAmount: Money
+    public var notes: [String]
     public var tags: [String]
-    public var interestRate: Double
-    public var productCode: String
-    public var retryCount: Int64
-    public var effectiveAt: Date
-    public var accountNumber: String
-    public var reference: String
+    public var merchantCategoryCode: Int64
     public var status: BatchInterestSummaryStatus
 
-    public init(id: String, closedAt: Date?, notes: [String], externalID: String, parentID: String?, tags: [String], interestRate: Double, productCode: String, retryCount: Int64, effectiveAt: Date, accountNumber: String, reference: String, status: BatchInterestSummaryStatus) {
+    public init(id: String, currency: CurrencyCode, externalID: String, exchangeRate: Double, sequence: Int64, isReconciled: Bool, feeAmount: Money, notes: [String], tags: [String], merchantCategoryCode: Int64, status: BatchInterestSummaryStatus) {
         self.id = id
-        self.closedAt = closedAt
-        self.notes = notes
+        self.currency = currency
         self.externalID = externalID
-        self.parentID = parentID
+        self.exchangeRate = exchangeRate
+        self.sequence = sequence
+        self.isReconciled = isReconciled
+        self.feeAmount = feeAmount
+        self.notes = notes
         self.tags = tags
-        self.interestRate = interestRate
-        self.productCode = productCode
-        self.retryCount = retryCount
-        self.effectiveAt = effectiveAt
-        self.accountNumber = accountNumber
-        self.reference = reference
+        self.merchantCategoryCode = merchantCategoryCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case closedAt = "closed_at"
-        case notes = "notes"
+        case currency = "currency"
         case externalID = "external_i_d"
-        case parentID = "parent_i_d"
+        case exchangeRate = "exchange_rate"
+        case sequence = "sequence"
+        case isReconciled = "is_reconciled"
+        case feeAmount = "fee_amount"
+        case notes = "notes"
         case tags = "tags"
-        case interestRate = "interest_rate"
-        case productCode = "product_code"
-        case retryCount = "retry_count"
-        case effectiveAt = "effective_at"
-        case accountNumber = "account_number"
-        case reference = "reference"
+        case merchantCategoryCode = "merchant_category_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "notes", "external_i_d", "parent_i_d", "tags", "interest_rate", "product_code", "retry_count", "effective_at", "account_number", "reference", "status"]
+    public static let csvHeader: [String] = ["id", "currency", "external_i_d", "exchange_rate", "sequence", "is_reconciled", "fee_amount", "notes", "tags", "merchant_category_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            notes.joined(separator: "|"),
+            currency.rawValue,
             externalID,
-            (parentID ?? ""),
+            String(exchangeRate),
+            String(sequence),
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(feeAmount),
+            notes.joined(separator: "|"),
             tags.joined(separator: "|"),
-            String(interestRate),
-            productCode,
-            String(retryCount),
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            accountNumber,
-            reference,
+            String(merchantCategoryCode),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchInterestSummary \(id) [\(status.rawValue)] \(externalID) · \(productCode) · \(String(retryCount)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "BatchInterestSummary \(id) [\(status.rawValue)] \(externalID) · \(String(sequence)) · \(MoneyFormatter.format(feeAmount)) · \(String(merchantCategoryCode))"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchInterestSummary {
         BatchInterestSummary(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            notes: ["1", "\(seed)"],
-            externalID: "\(prefix)-2-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            tags: ["4", "\(seed)"],
-            interestRate: Double(seed % 105) / 100.0,
-            productCode: "\(prefix)-6-\(seed)",
-            retryCount: Int64(seed &* 18),
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            accountNumber: "\(prefix)-9-\(seed)",
-            reference: "\(prefix)-10-\(seed)",
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            externalID: "\(prefix)-1-\(seed)",
+            exchangeRate: Double(seed % 102) / 100.0,
+            sequence: Int64(seed &* 14),
+            isReconciled: seed % 3 == 0,
+            feeAmount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
+            notes: ["6", "\(seed)"],
+            tags: ["7", "\(seed)"],
+            merchantCategoryCode: Int64(seed &* 19),
             status: BatchInterestSummaryStatus.allCases[seed % BatchInterestSummaryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchInterestSummary) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchInterestSummary {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.notes = Redaction.mask(notes)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> BatchInterestSummary {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> BatchInterestSummary {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> BatchInterestSummary {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BatchInterestSummary {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> BatchInterestSummary {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> BatchInterestSummary {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> BatchInterestSummary {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> BatchInterestSummary {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> BatchInterestSummary {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchInterestSummaryStatus) -> BatchInterestSummary {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case exchangeRate
+        case sequence
+        case feeAmount
+        case merchantCategoryCode
+    }
+
+    public static func sorted(_ records: [BatchInterestSummary], by key: SortKey, ascending: Bool = true) -> [BatchInterestSummary] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchInterestSummary]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

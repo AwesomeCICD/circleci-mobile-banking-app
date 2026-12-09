@@ -6,146 +6,309 @@ import Cards
 import Limits
 
 public enum CrossBorderScoreBandStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case rejected
-    case expired
-    case inReview
     case onHold
-    case approved
+    case settled
+    case pending
+    case draft
+    case cancelled
+    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .rejected, .expired: return true
+        case .settled, .cancelled, .rejected: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: CrossBorderScoreBand.
-public struct CrossBorderScoreBand: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct CrossBorderScoreBand: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var feeAmount: Money
-    public var accountNumber: String
+    public var channel: String
     public var interestRate: Double
-    public var branchCode: String
-    public var externalID: String
-    public var createdAt: Date
-    public var currency: CurrencyCode
-    public var availableBalance: Money
-    public var exchangeRate: Double
-    public var retryCount: Int64
-    public var parentID: String?
     public var effectiveAt: Date
-    public var closedAt: Date?
+    public var memo: String?
+    public var sequence: Int64
+    public var currency: CurrencyCode
+    public var productCode: String
     public var counterpartyIBAN: String
-    public var isReconciled: Bool
+    public var customerID: String
+    public var retryCount: Int64
+    public var postedAt: Date?
     public var status: CrossBorderScoreBandStatus
 
-    public init(id: String, feeAmount: Money, accountNumber: String, interestRate: Double, branchCode: String, externalID: String, createdAt: Date, currency: CurrencyCode, availableBalance: Money, exchangeRate: Double, retryCount: Int64, parentID: String?, effectiveAt: Date, closedAt: Date?, counterpartyIBAN: String, isReconciled: Bool, status: CrossBorderScoreBandStatus) {
+    public init(id: String, channel: String, interestRate: Double, effectiveAt: Date, memo: String?, sequence: Int64, currency: CurrencyCode, productCode: String, counterpartyIBAN: String, customerID: String, retryCount: Int64, postedAt: Date?, status: CrossBorderScoreBandStatus) {
         self.id = id
-        self.feeAmount = feeAmount
-        self.accountNumber = accountNumber
+        self.channel = channel
         self.interestRate = interestRate
-        self.branchCode = branchCode
-        self.externalID = externalID
-        self.createdAt = createdAt
-        self.currency = currency
-        self.availableBalance = availableBalance
-        self.exchangeRate = exchangeRate
-        self.retryCount = retryCount
-        self.parentID = parentID
         self.effectiveAt = effectiveAt
-        self.closedAt = closedAt
+        self.memo = memo
+        self.sequence = sequence
+        self.currency = currency
+        self.productCode = productCode
         self.counterpartyIBAN = counterpartyIBAN
-        self.isReconciled = isReconciled
+        self.customerID = customerID
+        self.retryCount = retryCount
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case feeAmount = "fee_amount"
-        case accountNumber = "account_number"
+        case channel = "channel"
         case interestRate = "interest_rate"
-        case branchCode = "branch_code"
-        case externalID = "external_i_d"
-        case createdAt = "created_at"
-        case currency = "currency"
-        case availableBalance = "available_balance"
-        case exchangeRate = "exchange_rate"
-        case retryCount = "retry_count"
-        case parentID = "parent_i_d"
         case effectiveAt = "effective_at"
-        case closedAt = "closed_at"
+        case memo = "memo"
+        case sequence = "sequence"
+        case currency = "currency"
+        case productCode = "product_code"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case isReconciled = "is_reconciled"
+        case customerID = "customer_i_d"
+        case retryCount = "retry_count"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "fee_amount", "account_number", "interest_rate", "branch_code", "external_i_d", "created_at", "currency", "available_balance", "exchange_rate", "retry_count", "parent_i_d", "effective_at", "closed_at", "counterparty_i_b_a_n", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "interest_rate", "effective_at", "memo", "sequence", "currency", "product_code", "counterparty_i_b_a_n", "customer_i_d", "retry_count", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(feeAmount),
-            accountNumber,
+            channel,
             String(interestRate),
-            branchCode,
-            externalID,
-            String(Int(createdAt.timeIntervalSince1970)),
-            currency.rawValue,
-            MoneyFormatter.format(availableBalance),
-            String(exchangeRate),
-            String(retryCount),
-            (parentID ?? ""),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (memo ?? ""),
+            String(sequence),
+            currency.rawValue,
+            productCode,
             counterpartyIBAN,
-            (isReconciled ? "Y" : "N"),
+            customerID,
+            String(retryCount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "CrossBorderScoreBand \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(accountNumber) · \(branchCode) · \(externalID)"
+        "CrossBorderScoreBand \(id) [\(status.rawValue)] \(channel) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(sequence)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "CRO") -> CrossBorderScoreBand {
         CrossBorderScoreBand(
             id: "\(prefix)-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            accountNumber: "\(prefix)-1-\(seed)",
-            interestRate: Double(seed % 102) / 100.0,
-            branchCode: "\(prefix)-3-\(seed)",
-            externalID: "\(prefix)-4-\(seed)",
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            channel: "\(prefix)-0-\(seed)",
+            interestRate: Double(seed % 101) / 100.0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            sequence: Int64(seed &* 15),
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 108) / 100.0,
+            productCode: "\(prefix)-6-\(seed)",
+            counterpartyIBAN: "\(prefix)-7-\(seed)",
+            customerID: "\(prefix)-8-\(seed)",
             retryCount: Int64(seed &* 20),
-            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
-            counterpartyIBAN: "\(prefix)-13-\(seed)",
-            isReconciled: seed % 4 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
             status: CrossBorderScoreBandStatus.allCases[seed % CrossBorderScoreBandStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: CrossBorderScoreBand) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> CrossBorderScoreBand {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.memo = Redaction.mask(memo)
+        copy.productCode = Redaction.mask(productCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> CrossBorderScoreBand {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> CrossBorderScoreBand {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> CrossBorderScoreBand {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> CrossBorderScoreBand {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> CrossBorderScoreBand {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> CrossBorderScoreBand {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> CrossBorderScoreBand {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> CrossBorderScoreBand {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> CrossBorderScoreBand {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> CrossBorderScoreBand {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> CrossBorderScoreBand {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: CrossBorderScoreBandStatus) -> CrossBorderScoreBand {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case interestRate
+        case effectiveAt
+        case sequence
+        case productCode
+        case counterpartyIBAN
+        case customerID
+        case retryCount
+    }
+
+    public static func sorted(_ records: [CrossBorderScoreBand], by key: SortKey, ascending: Bool = true) -> [CrossBorderScoreBand] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [CrossBorderScoreBand]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+        }
     }
 }
 

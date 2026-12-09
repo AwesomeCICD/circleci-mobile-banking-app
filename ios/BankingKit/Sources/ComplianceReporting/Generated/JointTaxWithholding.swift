@@ -6,78 +6,69 @@ import IBAN
 import AccountLedger
 
 public enum JointTaxWithholdingStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case approved
-    case settled
     case inReview
-    case active
-    case draft
     case failed
+    case active
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .settled, .failed: return true
+        case .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: JointTaxWithholding.
-public struct JointTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct JointTaxWithholding: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var currency: CurrencyCode
-    public var notes: [String]
-    public var interestRate: Double
-    public var postedAt: Date?
-    public var tags: [String]
+    public var accountNumber: String
+    public var limitAmount: Money
+    public var createdAt: Date
     public var region: String
-    public var customerID: String
-    public var memo: String?
-    public var exchangeRate: Double
     public var effectiveAt: Date
-    public var externalID: String
+    public var exchangeRate: Double
+    public var riskScore: Double
     public var sequence: Int64
-    public var approvedBy: String?
+    public var customerID: String
+    public var isPrimary: Bool
+    public var parentID: String?
+    public var postedAt: Date?
     public var closedAt: Date?
     public var status: JointTaxWithholdingStatus
 
-    public init(id: String, branchCode: String, currency: CurrencyCode, notes: [String], interestRate: Double, postedAt: Date?, tags: [String], region: String, customerID: String, memo: String?, exchangeRate: Double, effectiveAt: Date, externalID: String, sequence: Int64, approvedBy: String?, closedAt: Date?, status: JointTaxWithholdingStatus) {
+    public init(id: String, accountNumber: String, limitAmount: Money, createdAt: Date, region: String, effectiveAt: Date, exchangeRate: Double, riskScore: Double, sequence: Int64, customerID: String, isPrimary: Bool, parentID: String?, postedAt: Date?, closedAt: Date?, status: JointTaxWithholdingStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.currency = currency
-        self.notes = notes
-        self.interestRate = interestRate
-        self.postedAt = postedAt
-        self.tags = tags
+        self.accountNumber = accountNumber
+        self.limitAmount = limitAmount
+        self.createdAt = createdAt
         self.region = region
-        self.customerID = customerID
-        self.memo = memo
-        self.exchangeRate = exchangeRate
         self.effectiveAt = effectiveAt
-        self.externalID = externalID
+        self.exchangeRate = exchangeRate
+        self.riskScore = riskScore
         self.sequence = sequence
-        self.approvedBy = approvedBy
+        self.customerID = customerID
+        self.isPrimary = isPrimary
+        self.parentID = parentID
+        self.postedAt = postedAt
         self.closedAt = closedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case currency = "currency"
-        case notes = "notes"
-        case interestRate = "interest_rate"
-        case postedAt = "posted_at"
-        case tags = "tags"
+        case accountNumber = "account_number"
+        case limitAmount = "limit_amount"
+        case createdAt = "created_at"
         case region = "region"
-        case customerID = "customer_i_d"
-        case memo = "memo"
-        case exchangeRate = "exchange_rate"
         case effectiveAt = "effective_at"
-        case externalID = "external_i_d"
+        case exchangeRate = "exchange_rate"
+        case riskScore = "risk_score"
         case sequence = "sequence"
-        case approvedBy = "approved_by"
+        case customerID = "customer_i_d"
+        case isPrimary = "is_primary"
+        case parentID = "parent_i_d"
+        case postedAt = "posted_at"
         case closedAt = "closed_at"
         case status = "status"
     }
@@ -85,70 +76,272 @@ public struct JointTaxWithholding: Codable, Hashable, Sendable, Identifiable, Va
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "currency", "notes", "interest_rate", "posted_at", "tags", "region", "customer_i_d", "memo", "exchange_rate", "effective_at", "external_i_d", "sequence", "approved_by", "closed_at", "status"]
+    public static let csvHeader: [String] = ["id", "account_number", "limit_amount", "created_at", "region", "effective_at", "exchange_rate", "risk_score", "sequence", "customer_i_d", "is_primary", "parent_i_d", "posted_at", "closed_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            currency.rawValue,
-            notes.joined(separator: "|"),
-            String(interestRate),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            tags.joined(separator: "|"),
+            accountNumber,
+            MoneyFormatter.format(limitAmount),
+            String(Int(createdAt.timeIntervalSince1970)),
             region,
-            customerID,
-            (memo ?? ""),
-            String(exchangeRate),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            externalID,
+            String(exchangeRate),
+            String(riskScore),
             String(sequence),
-            (approvedBy ?? ""),
+            customerID,
+            (isPrimary ? "Y" : "N"),
+            (parentID ?? ""),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "JointTaxWithholding \(id) [\(status.rawValue)] \(branchCode) · \(region) · \(customerID) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "JointTaxWithholding \(id) [\(status.rawValue)] \(accountNumber) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(createdAt.timeIntervalSince1970))) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "JOI") -> JointTaxWithholding {
         JointTaxWithholding(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            notes: ["2", "\(seed)"],
-            interestRate: Double(seed % 103) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 94)) : nil,
-            tags: ["5", "\(seed)"],
-            region: "\(prefix)-6-\(seed)",
-            customerID: "\(prefix)-7-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
-            exchangeRate: Double(seed % 109) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
-            externalID: "\(prefix)-11-\(seed)",
-            sequence: Int64(seed &* 23),
-            approvedBy: seed % 3 == 0 ? nil : "note-13-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 104)) : nil,
+            accountNumber: "\(prefix)-0-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            region: "\(prefix)-3-\(seed)",
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
+            exchangeRate: Double(seed % 105) / 100.0,
+            riskScore: Double(seed % 106) / 100.0,
+            sequence: Int64(seed &* 18),
+            customerID: "\(prefix)-8-\(seed)",
+            isPrimary: seed % 2 == 0,
+            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 101)) : nil,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
             status: JointTaxWithholdingStatus.allCases[seed % JointTaxWithholdingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: JointTaxWithholding) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> JointTaxWithholding {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.region = Redaction.mask(region)
+        copy.customerID = Redaction.mask(customerID)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> JointTaxWithholding {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> JointTaxWithholding {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> JointTaxWithholding {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> JointTaxWithholding {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> JointTaxWithholding {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> JointTaxWithholding {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> JointTaxWithholding {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> JointTaxWithholding {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> JointTaxWithholding {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> JointTaxWithholding {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> JointTaxWithholding {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> JointTaxWithholding {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> JointTaxWithholding {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: JointTaxWithholdingStatus) -> JointTaxWithholding {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case accountNumber
+        case limitAmount
+        case createdAt
+        case region
+        case effectiveAt
+        case exchangeRate
+        case riskScore
+        case sequence
+        case customerID
+    }
+
+    public static func sorted(_ records: [JointTaxWithholding], by key: SortKey, ascending: Bool = true) -> [JointTaxWithholding] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [JointTaxWithholding]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

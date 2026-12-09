@@ -5,139 +5,312 @@ import BankingCore
 import Cards
 
 public enum OvernightSettlementTermStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case failed
-    case rejected
     case draft
+    case reversed
+    case pending
+    case failed
+    case approved
+    case queued
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .failed, .rejected: return true
+        case .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: OvernightSettlementTerm.
-public struct OvernightSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct OvernightSettlementTerm: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var amount: Money
-    public var channel: String
-    public var exchangeRate: Double
-    public var merchantCategoryCode: Int64
-    public var retryCount: Int64
+    public var riskScore: Double
+    public var settlementDate: Date
     public var sequence: Int64
-    public var reference: String
-    public var externalID: String
-    public var isPrimary: Bool
+    public var region: String
     public var branchCode: String
-    public var isReconciled: Bool
-    public var limitAmount: Money
+    public var postedAt: Date?
+    public var tags: [String]
+    public var productCode: String
     public var createdAt: Date
-    public var approvedBy: String?
+    public var merchantCategoryCode: Int64
+    public var customerID: String
     public var status: OvernightSettlementTermStatus
 
-    public init(id: String, amount: Money, channel: String, exchangeRate: Double, merchantCategoryCode: Int64, retryCount: Int64, sequence: Int64, reference: String, externalID: String, isPrimary: Bool, branchCode: String, isReconciled: Bool, limitAmount: Money, createdAt: Date, approvedBy: String?, status: OvernightSettlementTermStatus) {
+    public init(id: String, riskScore: Double, settlementDate: Date, sequence: Int64, region: String, branchCode: String, postedAt: Date?, tags: [String], productCode: String, createdAt: Date, merchantCategoryCode: Int64, customerID: String, status: OvernightSettlementTermStatus) {
         self.id = id
-        self.amount = amount
-        self.channel = channel
-        self.exchangeRate = exchangeRate
-        self.merchantCategoryCode = merchantCategoryCode
-        self.retryCount = retryCount
+        self.riskScore = riskScore
+        self.settlementDate = settlementDate
         self.sequence = sequence
-        self.reference = reference
-        self.externalID = externalID
-        self.isPrimary = isPrimary
+        self.region = region
         self.branchCode = branchCode
-        self.isReconciled = isReconciled
-        self.limitAmount = limitAmount
+        self.postedAt = postedAt
+        self.tags = tags
+        self.productCode = productCode
         self.createdAt = createdAt
-        self.approvedBy = approvedBy
+        self.merchantCategoryCode = merchantCategoryCode
+        self.customerID = customerID
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case amount = "amount"
-        case channel = "channel"
-        case exchangeRate = "exchange_rate"
-        case merchantCategoryCode = "merchant_category_code"
-        case retryCount = "retry_count"
+        case riskScore = "risk_score"
+        case settlementDate = "settlement_date"
         case sequence = "sequence"
-        case reference = "reference"
-        case externalID = "external_i_d"
-        case isPrimary = "is_primary"
+        case region = "region"
         case branchCode = "branch_code"
-        case isReconciled = "is_reconciled"
-        case limitAmount = "limit_amount"
+        case postedAt = "posted_at"
+        case tags = "tags"
+        case productCode = "product_code"
         case createdAt = "created_at"
-        case approvedBy = "approved_by"
+        case merchantCategoryCode = "merchant_category_code"
+        case customerID = "customer_i_d"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "amount", "channel", "exchange_rate", "merchant_category_code", "retry_count", "sequence", "reference", "external_i_d", "is_primary", "branch_code", "is_reconciled", "limit_amount", "created_at", "approved_by", "status"]
+    public static let csvHeader: [String] = ["id", "risk_score", "settlement_date", "sequence", "region", "branch_code", "posted_at", "tags", "product_code", "created_at", "merchant_category_code", "customer_i_d", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(amount),
-            channel,
-            String(exchangeRate),
-            String(merchantCategoryCode),
-            String(retryCount),
+            String(riskScore),
+            String(Int(settlementDate.timeIntervalSince1970)),
             String(sequence),
-            reference,
-            externalID,
-            (isPrimary ? "Y" : "N"),
+            region,
             branchCode,
-            (isReconciled ? "Y" : "N"),
-            MoneyFormatter.format(limitAmount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            tags.joined(separator: "|"),
+            productCode,
             String(Int(createdAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
+            String(merchantCategoryCode),
+            customerID,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "OvernightSettlementTerm \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(channel) · \(String(merchantCategoryCode)) · \(String(retryCount))"
+        "OvernightSettlementTerm \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(sequence)) · \(region) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "OVE") -> OvernightSettlementTerm {
         OvernightSettlementTerm(
             id: "\(prefix)-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            channel: "\(prefix)-1-\(seed)",
-            exchangeRate: Double(seed % 102) / 100.0,
-            merchantCategoryCode: Int64(seed &* 14),
-            retryCount: Int64(seed &* 15),
-            sequence: Int64(seed &* 16),
-            reference: "\(prefix)-6-\(seed)",
-            externalID: "\(prefix)-7-\(seed)",
-            isPrimary: seed % 4 == 0,
-            branchCode: "\(prefix)-9-\(seed)",
-            isReconciled: seed % 3 == 0,
-            limitAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            approvedBy: seed % 3 == 0 ? nil : "note-13-\(seed)",
+            riskScore: Double(seed % 100) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            sequence: Int64(seed &* 13),
+            region: "\(prefix)-3-\(seed)",
+            branchCode: "\(prefix)-4-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 95)) : nil,
+            tags: ["6", "\(seed)"],
+            productCode: "\(prefix)-7-\(seed)",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            merchantCategoryCode: Int64(seed &* 20),
+            customerID: "\(prefix)-10-\(seed)",
             status: OvernightSettlementTermStatus.allCases[seed % OvernightSettlementTermStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: OvernightSettlementTerm) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> OvernightSettlementTerm {
+        var copy = self
+        copy.region = Redaction.mask(region)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.customerID = Redaction.mask(customerID)
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> OvernightSettlementTerm {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> OvernightSettlementTerm {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> OvernightSettlementTerm {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> OvernightSettlementTerm {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> OvernightSettlementTerm {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> OvernightSettlementTerm {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> OvernightSettlementTerm {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> OvernightSettlementTerm {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> OvernightSettlementTerm {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> OvernightSettlementTerm {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> OvernightSettlementTerm {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withStatus(_ value: OvernightSettlementTermStatus) -> OvernightSettlementTerm {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case settlementDate
+        case sequence
+        case region
+        case branchCode
+        case productCode
+        case createdAt
+        case merchantCategoryCode
+        case customerID
+    }
+
+    public static func sorted(_ records: [OvernightSettlementTerm], by key: SortKey, ascending: Bool = true) -> [OvernightSettlementTerm] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [OvernightSettlementTerm]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+        }
     }
 }
 

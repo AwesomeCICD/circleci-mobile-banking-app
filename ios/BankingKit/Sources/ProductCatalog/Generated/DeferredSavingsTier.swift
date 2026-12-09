@@ -5,121 +5,296 @@ import BankingCore
 import Fees
 
 public enum DeferredSavingsTierStatus: String, Codable, CaseIterable, Sendable {
+    case inReview
     case reversed
-    case expired
-    case rejected
-    case queued
+    case settled
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .expired, .rejected: return true
+        case .reversed, .settled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: DeferredSavingsTier.
-public struct DeferredSavingsTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DeferredSavingsTier: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var isPrimary: Bool
-    public var accountNumber: String
-    public var productCode: String
-    public var merchantCategoryCode: Int64
-    public var memo: String?
+    public var approvedBy: String?
+    public var tags: [String]
     public var settlementDate: Date
-    public var requiresReview: Bool
-    public var interestRate: Double
-    public var region: String
-    public var parentID: String?
-    public var riskScore: Double
+    public var productCode: String
+    public var limitAmount: Money
+    public var isPrimary: Bool
+    public var closedAt: Date?
+    public var effectiveAt: Date
+    public var customerID: String
+    public var counterpartyIBAN: String
+    public var branchCode: String
     public var status: DeferredSavingsTierStatus
 
-    public init(id: String, isPrimary: Bool, accountNumber: String, productCode: String, merchantCategoryCode: Int64, memo: String?, settlementDate: Date, requiresReview: Bool, interestRate: Double, region: String, parentID: String?, riskScore: Double, status: DeferredSavingsTierStatus) {
+    public init(id: String, approvedBy: String?, tags: [String], settlementDate: Date, productCode: String, limitAmount: Money, isPrimary: Bool, closedAt: Date?, effectiveAt: Date, customerID: String, counterpartyIBAN: String, branchCode: String, status: DeferredSavingsTierStatus) {
         self.id = id
-        self.isPrimary = isPrimary
-        self.accountNumber = accountNumber
-        self.productCode = productCode
-        self.merchantCategoryCode = merchantCategoryCode
-        self.memo = memo
+        self.approvedBy = approvedBy
+        self.tags = tags
         self.settlementDate = settlementDate
-        self.requiresReview = requiresReview
-        self.interestRate = interestRate
-        self.region = region
-        self.parentID = parentID
-        self.riskScore = riskScore
+        self.productCode = productCode
+        self.limitAmount = limitAmount
+        self.isPrimary = isPrimary
+        self.closedAt = closedAt
+        self.effectiveAt = effectiveAt
+        self.customerID = customerID
+        self.counterpartyIBAN = counterpartyIBAN
+        self.branchCode = branchCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case isPrimary = "is_primary"
-        case accountNumber = "account_number"
-        case productCode = "product_code"
-        case merchantCategoryCode = "merchant_category_code"
-        case memo = "memo"
+        case approvedBy = "approved_by"
+        case tags = "tags"
         case settlementDate = "settlement_date"
-        case requiresReview = "requires_review"
-        case interestRate = "interest_rate"
-        case region = "region"
-        case parentID = "parent_i_d"
-        case riskScore = "risk_score"
+        case productCode = "product_code"
+        case limitAmount = "limit_amount"
+        case isPrimary = "is_primary"
+        case closedAt = "closed_at"
+        case effectiveAt = "effective_at"
+        case customerID = "customer_i_d"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case branchCode = "branch_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "is_primary", "account_number", "product_code", "merchant_category_code", "memo", "settlement_date", "requires_review", "interest_rate", "region", "parent_i_d", "risk_score", "status"]
+    public static let csvHeader: [String] = ["id", "approved_by", "tags", "settlement_date", "product_code", "limit_amount", "is_primary", "closed_at", "effective_at", "customer_i_d", "counterparty_i_b_a_n", "branch_code", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (isPrimary ? "Y" : "N"),
-            accountNumber,
-            productCode,
-            String(merchantCategoryCode),
-            (memo ?? ""),
+            (approvedBy ?? ""),
+            tags.joined(separator: "|"),
             String(Int(settlementDate.timeIntervalSince1970)),
-            (requiresReview ? "Y" : "N"),
-            String(interestRate),
-            region,
-            (parentID ?? ""),
-            String(riskScore),
+            productCode,
+            MoneyFormatter.format(limitAmount),
+            (isPrimary ? "Y" : "N"),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            customerID,
+            counterpartyIBAN,
+            branchCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DeferredSavingsTier \(id) [\(status.rawValue)] \(accountNumber) · \(productCode) · \(String(merchantCategoryCode)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "DeferredSavingsTier \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(productCode) · \(MoneyFormatter.format(limitAmount)) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "DEF") -> DeferredSavingsTier {
         DeferredSavingsTier(
             id: "\(prefix)-\(seed)",
-            isPrimary: seed % 2 == 0,
-            accountNumber: "\(prefix)-1-\(seed)",
-            productCode: "\(prefix)-2-\(seed)",
-            merchantCategoryCode: Int64(seed &* 14),
-            memo: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
-            requiresReview: seed % 2 == 0,
-            interestRate: Double(seed % 107) / 100.0,
-            region: "\(prefix)-8-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-9-\(seed)",
-            riskScore: Double(seed % 110) / 100.0,
+            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            tags: ["1", "\(seed)"],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            productCode: "\(prefix)-3-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            isPrimary: seed % 4 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            customerID: "\(prefix)-8-\(seed)",
+            counterpartyIBAN: "\(prefix)-9-\(seed)",
+            branchCode: "\(prefix)-10-\(seed)",
             status: DeferredSavingsTierStatus.allCases[seed % DeferredSavingsTierStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DeferredSavingsTier) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DeferredSavingsTier {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.customerID = Redaction.mask(customerID)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> DeferredSavingsTier {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> DeferredSavingsTier {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> DeferredSavingsTier {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> DeferredSavingsTier {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> DeferredSavingsTier {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DeferredSavingsTier {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DeferredSavingsTier {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> DeferredSavingsTier {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DeferredSavingsTier {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> DeferredSavingsTier {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> DeferredSavingsTier {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withStatus(_ value: DeferredSavingsTierStatus) -> DeferredSavingsTier {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case settlementDate
+        case productCode
+        case limitAmount
+        case effectiveAt
+        case customerID
+        case counterpartyIBAN
+        case branchCode
+    }
+
+    public static func sorted(_ records: [DeferredSavingsTier], by key: SortKey, ascending: Bool = true) -> [DeferredSavingsTier] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DeferredSavingsTier]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

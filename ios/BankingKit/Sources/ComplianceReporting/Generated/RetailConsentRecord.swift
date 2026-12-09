@@ -7,123 +7,271 @@ import AccountLedger
 
 public enum RetailConsentRecordStatus: String, Codable, CaseIterable, Sendable {
     case inReview
-    case draft
-    case cancelled
-    case reversed
     case failed
-    case queued
+    case cancelled
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .reversed, .failed: return true
+        case .failed, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: RetailConsentRecord.
-public struct RetailConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RetailConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var closedAt: Date?
-    public var createdAt: Date
-    public var region: String
+    public var postedAt: Date?
+    public var approvedBy: String?
+    public var riskScore: Double
+    public var tags: [String]
     public var productCode: String
+    public var isPrimary: Bool
+    public var accountNumber: String
+    public var settlementDate: Date
+    public var requiresReview: Bool
     public var effectiveAt: Date
-    public var amount: Money
-    public var retryCount: Int64
-    public var memo: String?
-    public var merchantCategoryCode: Int64
-    public var channel: String
-    public var limitAmount: Money
     public var status: RetailConsentRecordStatus
 
-    public init(id: String, closedAt: Date?, createdAt: Date, region: String, productCode: String, effectiveAt: Date, amount: Money, retryCount: Int64, memo: String?, merchantCategoryCode: Int64, channel: String, limitAmount: Money, status: RetailConsentRecordStatus) {
+    public init(id: String, postedAt: Date?, approvedBy: String?, riskScore: Double, tags: [String], productCode: String, isPrimary: Bool, accountNumber: String, settlementDate: Date, requiresReview: Bool, effectiveAt: Date, status: RetailConsentRecordStatus) {
         self.id = id
-        self.closedAt = closedAt
-        self.createdAt = createdAt
-        self.region = region
+        self.postedAt = postedAt
+        self.approvedBy = approvedBy
+        self.riskScore = riskScore
+        self.tags = tags
         self.productCode = productCode
+        self.isPrimary = isPrimary
+        self.accountNumber = accountNumber
+        self.settlementDate = settlementDate
+        self.requiresReview = requiresReview
         self.effectiveAt = effectiveAt
-        self.amount = amount
-        self.retryCount = retryCount
-        self.memo = memo
-        self.merchantCategoryCode = merchantCategoryCode
-        self.channel = channel
-        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case closedAt = "closed_at"
-        case createdAt = "created_at"
-        case region = "region"
+        case postedAt = "posted_at"
+        case approvedBy = "approved_by"
+        case riskScore = "risk_score"
+        case tags = "tags"
         case productCode = "product_code"
+        case isPrimary = "is_primary"
+        case accountNumber = "account_number"
+        case settlementDate = "settlement_date"
+        case requiresReview = "requires_review"
         case effectiveAt = "effective_at"
-        case amount = "amount"
-        case retryCount = "retry_count"
-        case memo = "memo"
-        case merchantCategoryCode = "merchant_category_code"
-        case channel = "channel"
-        case limitAmount = "limit_amount"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "closed_at", "created_at", "region", "product_code", "effective_at", "amount", "retry_count", "memo", "merchant_category_code", "channel", "limit_amount", "status"]
+    public static let csvHeader: [String] = ["id", "posted_at", "approved_by", "risk_score", "tags", "product_code", "is_primary", "account_number", "settlement_date", "requires_review", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(createdAt.timeIntervalSince1970)),
-            region,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (approvedBy ?? ""),
+            String(riskScore),
+            tags.joined(separator: "|"),
             productCode,
+            (isPrimary ? "Y" : "N"),
+            accountNumber,
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (requiresReview ? "Y" : "N"),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            MoneyFormatter.format(amount),
-            String(retryCount),
-            (memo ?? ""),
-            String(merchantCategoryCode),
-            channel,
-            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RetailConsentRecord \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(region) · \(productCode) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "RetailConsentRecord \(id) [\(status.rawValue)] \(productCode) · \(accountNumber) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "RET") -> RetailConsentRecord {
         RetailConsentRecord(
             id: "\(prefix)-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            region: "\(prefix)-2-\(seed)",
-            productCode: "\(prefix)-3-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 17),
-            memo: seed % 3 == 0 ? nil : "note-7-\(seed)",
-            merchantCategoryCode: Int64(seed &* 19),
-            channel: "\(prefix)-9-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            approvedBy: seed % 3 == 0 ? nil : "note-1-\(seed)",
+            riskScore: Double(seed % 102) / 100.0,
+            tags: ["3", "\(seed)"],
+            productCode: "\(prefix)-4-\(seed)",
+            isPrimary: seed % 4 == 0,
+            accountNumber: "\(prefix)-6-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
+            requiresReview: seed % 4 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
             status: RetailConsentRecordStatus.allCases[seed % RetailConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RetailConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RetailConsentRecord {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RetailConsentRecord {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> RetailConsentRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> RetailConsentRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> RetailConsentRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RetailConsentRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RetailConsentRecord {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> RetailConsentRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> RetailConsentRecord {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> RetailConsentRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> RetailConsentRecord {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: RetailConsentRecordStatus) -> RetailConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case productCode
+        case accountNumber
+        case settlementDate
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [RetailConsentRecord], by key: SortKey, ascending: Bool = true) -> [RetailConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [RetailConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

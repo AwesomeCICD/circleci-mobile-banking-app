@@ -6,62 +6,57 @@ import IBAN
 import AccountLedger
 
 public enum PremierKycReviewStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case settled
-    case reversed
-    case inReview
-    case approved
-    case cancelled
+    case failed
+    case draft
+    case submitted
+    case active
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .settled, .reversed, .cancelled: return true
+        case .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: PremierKycReview.
-public struct PremierKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct PremierKycReview: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var approvedBy: String?
-    public var exchangeRate: Double
-    public var isReconciled: Bool
-    public var channel: String
-    public var customerID: String
-    public var currency: CurrencyCode
-    public var memo: String?
-    public var limitAmount: Money
+    public var createdAt: Date
+    public var interestRate: Double
+    public var reference: String
+    public var feeAmount: Money
     public var notes: [String]
+    public var settlementDate: Date
+    public var counterpartyIBAN: String
+    public var parentID: String?
     public var requiresReview: Bool
     public var status: PremierKycReviewStatus
 
-    public init(id: String, approvedBy: String?, exchangeRate: Double, isReconciled: Bool, channel: String, customerID: String, currency: CurrencyCode, memo: String?, limitAmount: Money, notes: [String], requiresReview: Bool, status: PremierKycReviewStatus) {
+    public init(id: String, createdAt: Date, interestRate: Double, reference: String, feeAmount: Money, notes: [String], settlementDate: Date, counterpartyIBAN: String, parentID: String?, requiresReview: Bool, status: PremierKycReviewStatus) {
         self.id = id
-        self.approvedBy = approvedBy
-        self.exchangeRate = exchangeRate
-        self.isReconciled = isReconciled
-        self.channel = channel
-        self.customerID = customerID
-        self.currency = currency
-        self.memo = memo
-        self.limitAmount = limitAmount
+        self.createdAt = createdAt
+        self.interestRate = interestRate
+        self.reference = reference
+        self.feeAmount = feeAmount
         self.notes = notes
+        self.settlementDate = settlementDate
+        self.counterpartyIBAN = counterpartyIBAN
+        self.parentID = parentID
         self.requiresReview = requiresReview
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case approvedBy = "approved_by"
-        case exchangeRate = "exchange_rate"
-        case isReconciled = "is_reconciled"
-        case channel = "channel"
-        case customerID = "customer_i_d"
-        case currency = "currency"
-        case memo = "memo"
-        case limitAmount = "limit_amount"
+        case createdAt = "created_at"
+        case interestRate = "interest_rate"
+        case reference = "reference"
+        case feeAmount = "fee_amount"
         case notes = "notes"
+        case settlementDate = "settlement_date"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case parentID = "parent_i_d"
         case requiresReview = "requires_review"
         case status = "status"
     }
@@ -69,54 +64,207 @@ public struct PremierKycReview: Codable, Hashable, Sendable, Identifiable, Valid
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "approved_by", "exchange_rate", "is_reconciled", "channel", "customer_i_d", "currency", "memo", "limit_amount", "notes", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "created_at", "interest_rate", "reference", "fee_amount", "notes", "settlement_date", "counterparty_i_b_a_n", "parent_i_d", "requires_review", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            (approvedBy ?? ""),
-            String(exchangeRate),
-            (isReconciled ? "Y" : "N"),
-            channel,
-            customerID,
-            currency.rawValue,
-            (memo ?? ""),
-            MoneyFormatter.format(limitAmount),
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(interestRate),
+            reference,
+            MoneyFormatter.format(feeAmount),
             notes.joined(separator: "|"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            counterpartyIBAN,
+            (parentID ?? ""),
             (requiresReview ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "PremierKycReview \(id) [\(status.rawValue)] \(channel) · \(customerID) · \(MoneyFormatter.format(limitAmount))"
+        "PremierKycReview \(id) [\(status.rawValue)] \(String(Int(createdAt.timeIntervalSince1970))) · \(reference) · \(MoneyFormatter.format(feeAmount)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "PRE") -> PremierKycReview {
         PremierKycReview(
             id: "\(prefix)-\(seed)",
-            approvedBy: seed % 3 == 0 ? nil : "note-0-\(seed)",
-            exchangeRate: Double(seed % 101) / 100.0,
-            isReconciled: seed % 4 == 0,
-            channel: "\(prefix)-3-\(seed)",
-            customerID: "\(prefix)-4-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            notes: ["8", "\(seed)"],
-            requiresReview: seed % 2 == 0,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            interestRate: Double(seed % 101) / 100.0,
+            reference: "\(prefix)-2-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 40) % 1_000_000), currency: .usd),
+            notes: ["4", "\(seed)"],
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 65)),
+            counterpartyIBAN: "\(prefix)-6-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            requiresReview: seed % 4 == 0,
             status: PremierKycReviewStatus.allCases[seed % PremierKycReviewStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: PremierKycReview) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> PremierKycReview {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.notes = Redaction.mask(notes)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> PremierKycReview {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> PremierKycReview {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> PremierKycReview {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> PremierKycReview {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> PremierKycReview {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> PremierKycReview {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> PremierKycReview {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> PremierKycReview {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> PremierKycReview {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withStatus(_ value: PremierKycReviewStatus) -> PremierKycReview {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case createdAt
+        case interestRate
+        case reference
+        case feeAmount
+        case settlementDate
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [PremierKycReview], by key: SortKey, ascending: Bool = true) -> [PremierKycReview] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [PremierKycReview]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+        }
     }
 }
 

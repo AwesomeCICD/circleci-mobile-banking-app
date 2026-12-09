@@ -6,121 +6,325 @@ import IBAN
 import AccountLedger
 
 public enum BatchAuditTrailEntryStatus: String, Codable, CaseIterable, Sendable {
-    case draft
+    case rejected
     case reversed
-    case archived
+    case active
+    case submitted
     case failed
-    case settled
-    case cancelled
-    case pending
-    case queued
+    case inReview
+    case onHold
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .archived, .failed, .settled, .cancelled: return true
+        case .rejected, .reversed, .failed: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: BatchAuditTrailEntry.
-public struct BatchAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct BatchAuditTrailEntry: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var interestRate: Double
-    public var parentID: String?
-    public var exchangeRate: Double
     public var effectiveAt: Date
-    public var approvedBy: String?
-    public var availableBalance: Money
-    public var notes: [String]
+    public var settlementDate: Date
+    public var retryCount: Int64
     public var accountNumber: String
-    public var riskScore: Double
-    public var merchantCategoryCode: Int64
+    public var sequence: Int64
+    public var region: String
+    public var closedAt: Date?
+    public var postedAt: Date?
+    public var limitAmount: Money
+    public var memo: String?
+    public var channel: String
+    public var tags: [String]
     public var status: BatchAuditTrailEntryStatus
 
-    public init(id: String, interestRate: Double, parentID: String?, exchangeRate: Double, effectiveAt: Date, approvedBy: String?, availableBalance: Money, notes: [String], accountNumber: String, riskScore: Double, merchantCategoryCode: Int64, status: BatchAuditTrailEntryStatus) {
+    public init(id: String, effectiveAt: Date, settlementDate: Date, retryCount: Int64, accountNumber: String, sequence: Int64, region: String, closedAt: Date?, postedAt: Date?, limitAmount: Money, memo: String?, channel: String, tags: [String], status: BatchAuditTrailEntryStatus) {
         self.id = id
-        self.interestRate = interestRate
-        self.parentID = parentID
-        self.exchangeRate = exchangeRate
         self.effectiveAt = effectiveAt
-        self.approvedBy = approvedBy
-        self.availableBalance = availableBalance
-        self.notes = notes
+        self.settlementDate = settlementDate
+        self.retryCount = retryCount
         self.accountNumber = accountNumber
-        self.riskScore = riskScore
-        self.merchantCategoryCode = merchantCategoryCode
+        self.sequence = sequence
+        self.region = region
+        self.closedAt = closedAt
+        self.postedAt = postedAt
+        self.limitAmount = limitAmount
+        self.memo = memo
+        self.channel = channel
+        self.tags = tags
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case interestRate = "interest_rate"
-        case parentID = "parent_i_d"
-        case exchangeRate = "exchange_rate"
         case effectiveAt = "effective_at"
-        case approvedBy = "approved_by"
-        case availableBalance = "available_balance"
-        case notes = "notes"
+        case settlementDate = "settlement_date"
+        case retryCount = "retry_count"
         case accountNumber = "account_number"
-        case riskScore = "risk_score"
-        case merchantCategoryCode = "merchant_category_code"
+        case sequence = "sequence"
+        case region = "region"
+        case closedAt = "closed_at"
+        case postedAt = "posted_at"
+        case limitAmount = "limit_amount"
+        case memo = "memo"
+        case channel = "channel"
+        case tags = "tags"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
         if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "interest_rate", "parent_i_d", "exchange_rate", "effective_at", "approved_by", "available_balance", "notes", "account_number", "risk_score", "merchant_category_code", "status"]
+    public static let csvHeader: [String] = ["id", "effective_at", "settlement_date", "retry_count", "account_number", "sequence", "region", "closed_at", "posted_at", "limit_amount", "memo", "channel", "tags", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(interestRate),
-            (parentID ?? ""),
-            String(exchangeRate),
             String(Int(effectiveAt.timeIntervalSince1970)),
-            (approvedBy ?? ""),
-            MoneyFormatter.format(availableBalance),
-            notes.joined(separator: "|"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(retryCount),
             accountNumber,
-            String(riskScore),
-            String(merchantCategoryCode),
+            String(sequence),
+            region,
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(limitAmount),
+            (memo ?? ""),
+            channel,
+            tags.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "BatchAuditTrailEntry \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(MoneyFormatter.format(availableBalance)) · \(accountNumber) · \(String(merchantCategoryCode))"
+        "BatchAuditTrailEntry \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(String(retryCount)) · \(accountNumber)"
     }
 
     public static func sample(seed: Int, prefix: String = "BAT") -> BatchAuditTrailEntry {
         BatchAuditTrailEntry(
             id: "\(prefix)-\(seed)",
-            interestRate: Double(seed % 100) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            exchangeRate: Double(seed % 102) / 100.0,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
-            approvedBy: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            notes: ["6", "\(seed)"],
-            accountNumber: "\(prefix)-7-\(seed)",
-            riskScore: Double(seed % 108) / 100.0,
-            merchantCategoryCode: Int64(seed &* 20),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            retryCount: Int64(seed &* 13),
+            accountNumber: "\(prefix)-3-\(seed)",
+            sequence: Int64(seed &* 15),
+            region: "\(prefix)-5-\(seed)",
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
+            channel: "\(prefix)-10-\(seed)",
+            tags: ["11", "\(seed)"],
             status: BatchAuditTrailEntryStatus.allCases[seed % BatchAuditTrailEntryStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: BatchAuditTrailEntry) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> BatchAuditTrailEntry {
+        var copy = self
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.region = Redaction.mask(region)
+        copy.memo = Redaction.mask(memo)
+        copy.channel = Redaction.mask(channel)
+        copy.tags = Redaction.mask(tags)
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withStatus(_ value: BatchAuditTrailEntryStatus) -> BatchAuditTrailEntry {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case effectiveAt
+        case settlementDate
+        case retryCount
+        case accountNumber
+        case sequence
+        case region
+        case limitAmount
+        case channel
+    }
+
+    public static func sorted(_ records: [BatchAuditTrailEntry], by key: SortKey, ascending: Bool = true) -> [BatchAuditTrailEntry] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [BatchAuditTrailEntry]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

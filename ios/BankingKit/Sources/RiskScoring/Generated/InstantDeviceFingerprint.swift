@@ -6,137 +6,342 @@ import Cards
 import Limits
 
 public enum InstantDeviceFingerprintStatus: String, Codable, CaseIterable, Sendable {
-    case rejected
-    case onHold
-    case expired
-    case failed
-    case queued
-    case draft
     case settled
+    case onHold
+    case queued
+    case failed
+    case archived
+    case pending
 
     public var isTerminal: Bool {
         switch self {
-        case .rejected, .expired, .failed, .settled: return true
+        case .settled, .failed, .archived: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: InstantDeviceFingerprint.
-public struct InstantDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantDeviceFingerprint: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var counterpartyIBAN: String
-    public var parentID: String?
-    public var feeAmount: Money
-    public var postedAt: Date?
+    public var externalID: String
     public var amount: Money
-    public var approvedBy: String?
-    public var customerID: String
-    public var closedAt: Date?
+    public var productCode: String
     public var settlementDate: Date
-    public var sequence: Int64
-    public var reference: String
+    public var riskScore: Double
+    public var interestRate: Double
     public var isPrimary: Bool
-    public var notes: [String]
+    public var exchangeRate: Double
+    public var parentID: String?
+    public var memo: String?
+    public var reference: String
+    public var isReconciled: Bool
+    public var postedAt: Date?
     public var status: InstantDeviceFingerprintStatus
 
-    public init(id: String, counterpartyIBAN: String, parentID: String?, feeAmount: Money, postedAt: Date?, amount: Money, approvedBy: String?, customerID: String, closedAt: Date?, settlementDate: Date, sequence: Int64, reference: String, isPrimary: Bool, notes: [String], status: InstantDeviceFingerprintStatus) {
+    public init(id: String, externalID: String, amount: Money, productCode: String, settlementDate: Date, riskScore: Double, interestRate: Double, isPrimary: Bool, exchangeRate: Double, parentID: String?, memo: String?, reference: String, isReconciled: Bool, postedAt: Date?, status: InstantDeviceFingerprintStatus) {
         self.id = id
-        self.counterpartyIBAN = counterpartyIBAN
-        self.parentID = parentID
-        self.feeAmount = feeAmount
-        self.postedAt = postedAt
+        self.externalID = externalID
         self.amount = amount
-        self.approvedBy = approvedBy
-        self.customerID = customerID
-        self.closedAt = closedAt
+        self.productCode = productCode
         self.settlementDate = settlementDate
-        self.sequence = sequence
-        self.reference = reference
+        self.riskScore = riskScore
+        self.interestRate = interestRate
         self.isPrimary = isPrimary
-        self.notes = notes
+        self.exchangeRate = exchangeRate
+        self.parentID = parentID
+        self.memo = memo
+        self.reference = reference
+        self.isReconciled = isReconciled
+        self.postedAt = postedAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case parentID = "parent_i_d"
-        case feeAmount = "fee_amount"
-        case postedAt = "posted_at"
+        case externalID = "external_i_d"
         case amount = "amount"
-        case approvedBy = "approved_by"
-        case customerID = "customer_i_d"
-        case closedAt = "closed_at"
+        case productCode = "product_code"
         case settlementDate = "settlement_date"
-        case sequence = "sequence"
-        case reference = "reference"
+        case riskScore = "risk_score"
+        case interestRate = "interest_rate"
         case isPrimary = "is_primary"
-        case notes = "notes"
+        case exchangeRate = "exchange_rate"
+        case parentID = "parent_i_d"
+        case memo = "memo"
+        case reference = "reference"
+        case isReconciled = "is_reconciled"
+        case postedAt = "posted_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
         if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "parent_i_d", "fee_amount", "posted_at", "amount", "approved_by", "customer_i_d", "closed_at", "settlement_date", "sequence", "reference", "is_primary", "notes", "status"]
+    public static let csvHeader: [String] = ["id", "external_i_d", "amount", "product_code", "settlement_date", "risk_score", "interest_rate", "is_primary", "exchange_rate", "parent_i_d", "memo", "reference", "is_reconciled", "posted_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            counterpartyIBAN,
-            (parentID ?? ""),
-            MoneyFormatter.format(feeAmount),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            externalID,
             MoneyFormatter.format(amount),
-            (approvedBy ?? ""),
-            customerID,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            productCode,
             String(Int(settlementDate.timeIntervalSince1970)),
-            String(sequence),
-            reference,
+            String(riskScore),
+            String(interestRate),
             (isPrimary ? "Y" : "N"),
-            notes.joined(separator: "|"),
+            String(exchangeRate),
+            (parentID ?? ""),
+            (memo ?? ""),
+            reference,
+            (isReconciled ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantDeviceFingerprint \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(feeAmount)) · \(MoneyFormatter.format(amount)) · \(customerID)"
+        "InstantDeviceFingerprint \(id) [\(status.rawValue)] \(externalID) · \(MoneyFormatter.format(amount)) · \(productCode) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantDeviceFingerprint {
         InstantDeviceFingerprint(
             id: "\(prefix)-\(seed)",
-            counterpartyIBAN: "\(prefix)-0-\(seed)",
-            parentID: seed % 3 == 0 ? nil : "note-1-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            approvedBy: seed % 3 == 0 ? nil : "note-5-\(seed)",
-            customerID: "\(prefix)-6-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
-            sequence: Int64(seed &* 20),
+            externalID: "\(prefix)-0-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-2-\(seed)",
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            riskScore: Double(seed % 104) / 100.0,
+            interestRate: Double(seed % 105) / 100.0,
+            isPrimary: seed % 2 == 0,
+            exchangeRate: Double(seed % 107) / 100.0,
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-9-\(seed)",
             reference: "\(prefix)-10-\(seed)",
-            isPrimary: seed % 4 == 0,
-            notes: ["12", "\(seed)"],
+            isReconciled: seed % 4 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 102)) : nil,
             status: InstantDeviceFingerprintStatus.allCases[seed % InstantDeviceFingerprintStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantDeviceFingerprint) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantDeviceFingerprint {
+        var copy = self
+        copy.externalID = Redaction.mask(externalID)
+        copy.productCode = Redaction.mask(productCode)
+        copy.parentID = Redaction.mask(parentID)
+        copy.memo = Redaction.mask(memo)
+        copy.reference = Redaction.mask(reference)
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantDeviceFingerprintStatus) -> InstantDeviceFingerprint {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case externalID
+        case amount
+        case productCode
+        case settlementDate
+        case riskScore
+        case interestRate
+        case exchangeRate
+        case reference
+    }
+
+    public static func sorted(_ records: [InstantDeviceFingerprint], by key: SortKey, ascending: Bool = true) -> [InstantDeviceFingerprint] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [InstantDeviceFingerprint]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

@@ -6,112 +6,311 @@ import Cards
 import Limits
 
 public enum RegionalVelocityCheckStatus: String, Codable, CaseIterable, Sendable {
-    case expired
-    case cancelled
-    case onHold
+    case approved
+    case submitted
     case active
-    case archived
     case rejected
+    case queued
+    case settled
+    case pending
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .expired, .cancelled, .archived, .rejected: return true
+        case .rejected, .settled: return true
         default: return false
         }
     }
 }
 
 /// RiskScoring record: RegionalVelocityCheck.
-public struct RegionalVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct RegionalVelocityCheck: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var region: String
-    public var counterpartyIBAN: String
+    public var isPrimary: Bool
+    public var postedAt: Date?
     public var currency: CurrencyCode
-    public var sequence: Int64
-    public var settlementDate: Date
-    public var riskScore: Double
+    public var productCode: String
+    public var region: String
+    public var merchantCategoryCode: Int64
+    public var branchCode: String
+    public var amount: Money
     public var parentID: String?
-    public var channel: String
-    public var feeAmount: Money
+    public var retryCount: Int64
+    public var sequence: Int64
     public var status: RegionalVelocityCheckStatus
 
-    public init(id: String, region: String, counterpartyIBAN: String, currency: CurrencyCode, sequence: Int64, settlementDate: Date, riskScore: Double, parentID: String?, channel: String, feeAmount: Money, status: RegionalVelocityCheckStatus) {
+    public init(id: String, isPrimary: Bool, postedAt: Date?, currency: CurrencyCode, productCode: String, region: String, merchantCategoryCode: Int64, branchCode: String, amount: Money, parentID: String?, retryCount: Int64, sequence: Int64, status: RegionalVelocityCheckStatus) {
         self.id = id
-        self.region = region
-        self.counterpartyIBAN = counterpartyIBAN
+        self.isPrimary = isPrimary
+        self.postedAt = postedAt
         self.currency = currency
-        self.sequence = sequence
-        self.settlementDate = settlementDate
-        self.riskScore = riskScore
+        self.productCode = productCode
+        self.region = region
+        self.merchantCategoryCode = merchantCategoryCode
+        self.branchCode = branchCode
+        self.amount = amount
         self.parentID = parentID
-        self.channel = channel
-        self.feeAmount = feeAmount
+        self.retryCount = retryCount
+        self.sequence = sequence
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case region = "region"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case isPrimary = "is_primary"
+        case postedAt = "posted_at"
         case currency = "currency"
-        case sequence = "sequence"
-        case settlementDate = "settlement_date"
-        case riskScore = "risk_score"
+        case productCode = "product_code"
+        case region = "region"
+        case merchantCategoryCode = "merchant_category_code"
+        case branchCode = "branch_code"
+        case amount = "amount"
         case parentID = "parent_i_d"
-        case channel = "channel"
-        case feeAmount = "fee_amount"
+        case retryCount = "retry_count"
+        case sequence = "sequence"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
         if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "region", "counterparty_i_b_a_n", "currency", "sequence", "settlement_date", "risk_score", "parent_i_d", "channel", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "is_primary", "posted_at", "currency", "product_code", "region", "merchant_category_code", "branch_code", "amount", "parent_i_d", "retry_count", "sequence", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            region,
-            counterpartyIBAN,
+            (isPrimary ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             currency.rawValue,
-            String(sequence),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            String(riskScore),
+            productCode,
+            region,
+            String(merchantCategoryCode),
+            branchCode,
+            MoneyFormatter.format(amount),
             (parentID ?? ""),
-            channel,
-            MoneyFormatter.format(feeAmount),
+            String(retryCount),
+            String(sequence),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "RegionalVelocityCheck \(id) [\(status.rawValue)] \(region) · \(counterpartyIBAN) · \(String(sequence)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
+        "RegionalVelocityCheck \(id) [\(status.rawValue)] \(productCode) · \(region) · \(String(merchantCategoryCode)) · \(branchCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "REG") -> RegionalVelocityCheck {
         RegionalVelocityCheck(
             id: "\(prefix)-\(seed)",
-            region: "\(prefix)-0-\(seed)",
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
+            isPrimary: seed % 2 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            sequence: Int64(seed &* 14),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            riskScore: Double(seed % 105) / 100.0,
-            parentID: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            channel: "\(prefix)-7-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-3-\(seed)",
+            region: "\(prefix)-4-\(seed)",
+            merchantCategoryCode: Int64(seed &* 16),
+            branchCode: "\(prefix)-6-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            retryCount: Int64(seed &* 20),
+            sequence: Int64(seed &* 21),
             status: RegionalVelocityCheckStatus.allCases[seed % RegionalVelocityCheckStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: RegionalVelocityCheck) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> RegionalVelocityCheck {
+        var copy = self
+        copy.productCode = Redaction.mask(productCode)
+        copy.region = Redaction.mask(region)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.parentID = Redaction.mask(parentID)
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> RegionalVelocityCheck {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> RegionalVelocityCheck {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> RegionalVelocityCheck {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> RegionalVelocityCheck {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> RegionalVelocityCheck {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> RegionalVelocityCheck {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> RegionalVelocityCheck {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> RegionalVelocityCheck {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> RegionalVelocityCheck {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> RegionalVelocityCheck {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> RegionalVelocityCheck {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withStatus(_ value: RegionalVelocityCheckStatus) -> RegionalVelocityCheck {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case productCode
+        case region
+        case merchantCategoryCode
+        case branchCode
+        case amount
+        case retryCount
+        case sequence
+    }
+
+    public static func sorted(_ records: [RegionalVelocityCheck], by key: SortKey, ascending: Bool = true) -> [RegionalVelocityCheck] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [RegionalVelocityCheck]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

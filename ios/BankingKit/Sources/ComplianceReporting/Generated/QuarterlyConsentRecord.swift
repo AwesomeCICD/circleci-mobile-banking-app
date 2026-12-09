@@ -6,114 +6,359 @@ import IBAN
 import AccountLedger
 
 public enum QuarterlyConsentRecordStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case rejected
-    case expired
-    case submitted
-    case inReview
+    case archived
     case failed
-    case approved
-    case queued
+    case pending
+    case expired
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .rejected, .expired, .failed: return true
+        case .archived, .failed, .expired: return true
         default: return false
         }
     }
 }
 
 /// ComplianceReporting record: QuarterlyConsentRecord.
-public struct QuarterlyConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyConsentRecord: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var productCode: String
-    public var customerID: String
-    public var externalID: String
-    public var memo: String?
-    public var region: String
-    public var isPrimary: Bool
-    public var channel: String
     public var closedAt: Date?
     public var currency: CurrencyCode
+    public var requiresReview: Bool
+    public var approvedBy: String?
+    public var amount: Money
+    public var accountNumber: String
+    public var interestRate: Double
+    public var tags: [String]
+    public var createdAt: Date
+    public var productCode: String
+    public var counterpartyIBAN: String
+    public var merchantCategoryCode: Int64
+    public var riskScore: Double
+    public var region: String
     public var status: QuarterlyConsentRecordStatus
 
-    public init(id: String, productCode: String, customerID: String, externalID: String, memo: String?, region: String, isPrimary: Bool, channel: String, closedAt: Date?, currency: CurrencyCode, status: QuarterlyConsentRecordStatus) {
+    public init(id: String, closedAt: Date?, currency: CurrencyCode, requiresReview: Bool, approvedBy: String?, amount: Money, accountNumber: String, interestRate: Double, tags: [String], createdAt: Date, productCode: String, counterpartyIBAN: String, merchantCategoryCode: Int64, riskScore: Double, region: String, status: QuarterlyConsentRecordStatus) {
         self.id = id
-        self.productCode = productCode
-        self.customerID = customerID
-        self.externalID = externalID
-        self.memo = memo
-        self.region = region
-        self.isPrimary = isPrimary
-        self.channel = channel
         self.closedAt = closedAt
         self.currency = currency
+        self.requiresReview = requiresReview
+        self.approvedBy = approvedBy
+        self.amount = amount
+        self.accountNumber = accountNumber
+        self.interestRate = interestRate
+        self.tags = tags
+        self.createdAt = createdAt
+        self.productCode = productCode
+        self.counterpartyIBAN = counterpartyIBAN
+        self.merchantCategoryCode = merchantCategoryCode
+        self.riskScore = riskScore
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case productCode = "product_code"
-        case customerID = "customer_i_d"
-        case externalID = "external_i_d"
-        case memo = "memo"
-        case region = "region"
-        case isPrimary = "is_primary"
-        case channel = "channel"
         case closedAt = "closed_at"
         case currency = "currency"
+        case requiresReview = "requires_review"
+        case approvedBy = "approved_by"
+        case amount = "amount"
+        case accountNumber = "account_number"
+        case interestRate = "interest_rate"
+        case tags = "tags"
+        case createdAt = "created_at"
+        case productCode = "product_code"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
+        case merchantCategoryCode = "merchant_category_code"
+        case riskScore = "risk_score"
+        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "product_code", "customer_i_d", "external_i_d", "memo", "region", "is_primary", "channel", "closed_at", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "currency", "requires_review", "approved_by", "amount", "account_number", "interest_rate", "tags", "created_at", "product_code", "counterparty_i_b_a_n", "merchant_category_code", "risk_score", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            productCode,
-            customerID,
-            externalID,
-            (memo ?? ""),
-            region,
-            (isPrimary ? "Y" : "N"),
-            channel,
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             currency.rawValue,
+            (requiresReview ? "Y" : "N"),
+            (approvedBy ?? ""),
+            MoneyFormatter.format(amount),
+            accountNumber,
+            String(interestRate),
+            tags.joined(separator: "|"),
+            String(Int(createdAt.timeIntervalSince1970)),
+            productCode,
+            counterpartyIBAN,
+            String(merchantCategoryCode),
+            String(riskScore),
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "QuarterlyConsentRecord \(id) [\(status.rawValue)] \(productCode) · \(customerID) · \(externalID) · \(region)"
+        "QuarterlyConsentRecord \(id) [\(status.rawValue)] \(MoneyFormatter.format(amount)) · \(accountNumber) · \(String(Int(createdAt.timeIntervalSince1970))) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "QUA") -> QuarterlyConsentRecord {
         QuarterlyConsentRecord(
             id: "\(prefix)-\(seed)",
-            productCode: "\(prefix)-0-\(seed)",
-            customerID: "\(prefix)-1-\(seed)",
-            externalID: "\(prefix)-2-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-3-\(seed)",
-            region: "\(prefix)-4-\(seed)",
-            isPrimary: seed % 4 == 0,
-            channel: "\(prefix)-6-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            requiresReview: seed % 4 == 0,
+            approvedBy: seed % 3 == 0 ? nil : "note-3-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-5-\(seed)",
+            interestRate: Double(seed % 106) / 100.0,
+            tags: ["7", "\(seed)"],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            productCode: "\(prefix)-9-\(seed)",
+            counterpartyIBAN: "\(prefix)-10-\(seed)",
+            merchantCategoryCode: Int64(seed &* 22),
+            riskScore: Double(seed % 112) / 100.0,
+            region: "\(prefix)-13-\(seed)",
             status: QuarterlyConsentRecordStatus.allCases[seed % QuarterlyConsentRecordStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyConsentRecord) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyConsentRecord {
+        var copy = self
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.tags = Redaction.mask(tags)
+        copy.productCode = Redaction.mask(productCode)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyConsentRecordStatus) -> QuarterlyConsentRecord {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case amount
+        case accountNumber
+        case interestRate
+        case createdAt
+        case productCode
+        case counterpartyIBAN
+        case merchantCategoryCode
+        case riskScore
+        case region
+    }
+
+    public static func sorted(_ records: [QuarterlyConsentRecord], by key: SortKey, ascending: Bool = true) -> [QuarterlyConsentRecord] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [QuarterlyConsentRecord]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

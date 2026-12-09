@@ -5,144 +5,331 @@ import BankingCore
 import Payments
 
 public enum AnnualBonusCampaignStatus: String, Codable, CaseIterable, Sendable {
-    case archived
+    case active
     case settled
-    case draft
-    case rejected
-    case submitted
+    case expired
+    case queued
+    case inReview
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .settled, .rejected: return true
+        case .settled, .expired: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: AnnualBonusCampaign.
-public struct AnnualBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct AnnualBonusCampaign: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var settlementDate: Date
-    public var channel: String
+    public var sequence: Int64
+    public var limitAmount: Money
     public var tags: [String]
-    public var requiresReview: Bool
-    public var amount: Money
-    public var availableBalance: Money
-    public var currency: CurrencyCode
+    public var riskScore: Double
+    public var notes: [String]
     public var isPrimary: Bool
-    public var retryCount: Int64
-    public var region: String
-    public var exchangeRate: Double
+    public var closedAt: Date?
+    public var availableBalance: Money
     public var productCode: String
-    public var interestRate: Double
-    public var memo: String?
-    public var isReconciled: Bool
+    public var retryCount: Int64
+    public var postedAt: Date?
+    public var exchangeRate: Double
     public var status: AnnualBonusCampaignStatus
 
-    public init(id: String, settlementDate: Date, channel: String, tags: [String], requiresReview: Bool, amount: Money, availableBalance: Money, currency: CurrencyCode, isPrimary: Bool, retryCount: Int64, region: String, exchangeRate: Double, productCode: String, interestRate: Double, memo: String?, isReconciled: Bool, status: AnnualBonusCampaignStatus) {
+    public init(id: String, sequence: Int64, limitAmount: Money, tags: [String], riskScore: Double, notes: [String], isPrimary: Bool, closedAt: Date?, availableBalance: Money, productCode: String, retryCount: Int64, postedAt: Date?, exchangeRate: Double, status: AnnualBonusCampaignStatus) {
         self.id = id
-        self.settlementDate = settlementDate
-        self.channel = channel
+        self.sequence = sequence
+        self.limitAmount = limitAmount
         self.tags = tags
-        self.requiresReview = requiresReview
-        self.amount = amount
-        self.availableBalance = availableBalance
-        self.currency = currency
+        self.riskScore = riskScore
+        self.notes = notes
         self.isPrimary = isPrimary
-        self.retryCount = retryCount
-        self.region = region
-        self.exchangeRate = exchangeRate
+        self.closedAt = closedAt
+        self.availableBalance = availableBalance
         self.productCode = productCode
-        self.interestRate = interestRate
-        self.memo = memo
-        self.isReconciled = isReconciled
+        self.retryCount = retryCount
+        self.postedAt = postedAt
+        self.exchangeRate = exchangeRate
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case settlementDate = "settlement_date"
-        case channel = "channel"
+        case sequence = "sequence"
+        case limitAmount = "limit_amount"
         case tags = "tags"
-        case requiresReview = "requires_review"
-        case amount = "amount"
-        case availableBalance = "available_balance"
-        case currency = "currency"
+        case riskScore = "risk_score"
+        case notes = "notes"
         case isPrimary = "is_primary"
-        case retryCount = "retry_count"
-        case region = "region"
-        case exchangeRate = "exchange_rate"
+        case closedAt = "closed_at"
+        case availableBalance = "available_balance"
         case productCode = "product_code"
-        case interestRate = "interest_rate"
-        case memo = "memo"
-        case isReconciled = "is_reconciled"
+        case retryCount = "retry_count"
+        case postedAt = "posted_at"
+        case exchangeRate = "exchange_rate"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
         if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "settlement_date", "channel", "tags", "requires_review", "amount", "available_balance", "currency", "is_primary", "retry_count", "region", "exchange_rate", "product_code", "interest_rate", "memo", "is_reconciled", "status"]
+    public static let csvHeader: [String] = ["id", "sequence", "limit_amount", "tags", "risk_score", "notes", "is_primary", "closed_at", "available_balance", "product_code", "retry_count", "posted_at", "exchange_rate", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(settlementDate.timeIntervalSince1970)),
-            channel,
+            String(sequence),
+            MoneyFormatter.format(limitAmount),
             tags.joined(separator: "|"),
-            (requiresReview ? "Y" : "N"),
-            MoneyFormatter.format(amount),
-            MoneyFormatter.format(availableBalance),
-            currency.rawValue,
+            String(riskScore),
+            notes.joined(separator: "|"),
             (isPrimary ? "Y" : "N"),
-            String(retryCount),
-            region,
-            String(exchangeRate),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            MoneyFormatter.format(availableBalance),
             productCode,
-            String(interestRate),
-            (memo ?? ""),
-            (isReconciled ? "Y" : "N"),
+            String(retryCount),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            String(exchangeRate),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "AnnualBonusCampaign \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(channel) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(availableBalance))"
+        "AnnualBonusCampaign \(id) [\(status.rawValue)] \(String(sequence)) · \(MoneyFormatter.format(limitAmount)) · \(MoneyFormatter.format(availableBalance)) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "ANN") -> AnnualBonusCampaign {
         AnnualBonusCampaign(
             id: "\(prefix)-\(seed)",
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            channel: "\(prefix)-1-\(seed)",
+            sequence: Int64(seed &* 11),
+            limitAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
             tags: ["2", "\(seed)"],
-            requiresReview: seed % 2 == 0,
-            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            availableBalance: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            isPrimary: seed % 3 == 0,
-            retryCount: Int64(seed &* 19),
-            region: "\(prefix)-9-\(seed)",
-            exchangeRate: Double(seed % 110) / 100.0,
-            productCode: "\(prefix)-11-\(seed)",
-            interestRate: Double(seed % 112) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-13-\(seed)",
-            isReconciled: seed % 4 == 0,
+            riskScore: Double(seed % 103) / 100.0,
+            notes: ["4", "\(seed)"],
+            isPrimary: seed % 4 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
+            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
+            productCode: "\(prefix)-8-\(seed)",
+            retryCount: Int64(seed &* 20),
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
+            exchangeRate: Double(seed % 111) / 100.0,
             status: AnnualBonusCampaignStatus.allCases[seed % AnnualBonusCampaignStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: AnnualBonusCampaign) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> AnnualBonusCampaign {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.notes = Redaction.mask(notes)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> AnnualBonusCampaign {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> AnnualBonusCampaign {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> AnnualBonusCampaign {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> AnnualBonusCampaign {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> AnnualBonusCampaign {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> AnnualBonusCampaign {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> AnnualBonusCampaign {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> AnnualBonusCampaign {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> AnnualBonusCampaign {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> AnnualBonusCampaign {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> AnnualBonusCampaign {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> AnnualBonusCampaign {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withStatus(_ value: AnnualBonusCampaignStatus) -> AnnualBonusCampaign {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case sequence
+        case limitAmount
+        case riskScore
+        case availableBalance
+        case productCode
+        case retryCount
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [AnnualBonusCampaign], by key: SortKey, ascending: Bool = true) -> [AnnualBonusCampaign] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [AnnualBonusCampaign]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

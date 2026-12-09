@@ -5,139 +5,343 @@ import BankingCore
 
 public enum ScheduledNotificationSettingStatus: String, Codable, CaseIterable, Sendable {
     case archived
-    case failed
-    case reversed
     case draft
+    case expired
+    case onHold
+    case queued
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .failed, .reversed: return true
+        case .archived, .expired, .failed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: ScheduledNotificationSetting.
-public struct ScheduledNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledNotificationSetting: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
+    public var channel: String
+    public var feeAmount: Money
+    public var accountNumber: String
+    public var isPrimary: Bool
     public var exchangeRate: Double
     public var counterpartyIBAN: String
-    public var requiresReview: Bool
-    public var riskScore: Double
-    public var availableBalance: Money
-    public var interestRate: Double
-    public var tags: [String]
-    public var customerID: String
     public var currency: CurrencyCode
-    public var merchantCategoryCode: Int64
     public var sequence: Int64
-    public var memo: String?
     public var reference: String
     public var branchCode: String
+    public var isReconciled: Bool
+    public var settlementDate: Date
+    public var region: String
     public var status: ScheduledNotificationSettingStatus
 
-    public init(id: String, exchangeRate: Double, counterpartyIBAN: String, requiresReview: Bool, riskScore: Double, availableBalance: Money, interestRate: Double, tags: [String], customerID: String, currency: CurrencyCode, merchantCategoryCode: Int64, sequence: Int64, memo: String?, reference: String, branchCode: String, status: ScheduledNotificationSettingStatus) {
+    public init(id: String, channel: String, feeAmount: Money, accountNumber: String, isPrimary: Bool, exchangeRate: Double, counterpartyIBAN: String, currency: CurrencyCode, sequence: Int64, reference: String, branchCode: String, isReconciled: Bool, settlementDate: Date, region: String, status: ScheduledNotificationSettingStatus) {
         self.id = id
+        self.channel = channel
+        self.feeAmount = feeAmount
+        self.accountNumber = accountNumber
+        self.isPrimary = isPrimary
         self.exchangeRate = exchangeRate
         self.counterpartyIBAN = counterpartyIBAN
-        self.requiresReview = requiresReview
-        self.riskScore = riskScore
-        self.availableBalance = availableBalance
-        self.interestRate = interestRate
-        self.tags = tags
-        self.customerID = customerID
         self.currency = currency
-        self.merchantCategoryCode = merchantCategoryCode
         self.sequence = sequence
-        self.memo = memo
         self.reference = reference
         self.branchCode = branchCode
+        self.isReconciled = isReconciled
+        self.settlementDate = settlementDate
+        self.region = region
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
+        case channel = "channel"
+        case feeAmount = "fee_amount"
+        case accountNumber = "account_number"
+        case isPrimary = "is_primary"
         case exchangeRate = "exchange_rate"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case requiresReview = "requires_review"
-        case riskScore = "risk_score"
-        case availableBalance = "available_balance"
-        case interestRate = "interest_rate"
-        case tags = "tags"
-        case customerID = "customer_i_d"
         case currency = "currency"
-        case merchantCategoryCode = "merchant_category_code"
         case sequence = "sequence"
-        case memo = "memo"
         case reference = "reference"
         case branchCode = "branch_code"
+        case isReconciled = "is_reconciled"
+        case settlementDate = "settlement_date"
+        case region = "region"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "exchange_rate", "counterparty_i_b_a_n", "requires_review", "risk_score", "available_balance", "interest_rate", "tags", "customer_i_d", "currency", "merchant_category_code", "sequence", "memo", "reference", "branch_code", "status"]
+    public static let csvHeader: [String] = ["id", "channel", "fee_amount", "account_number", "is_primary", "exchange_rate", "counterparty_i_b_a_n", "currency", "sequence", "reference", "branch_code", "is_reconciled", "settlement_date", "region", "status"]
 
     public var csvRow: [String] {
         [
             id,
+            channel,
+            MoneyFormatter.format(feeAmount),
+            accountNumber,
+            (isPrimary ? "Y" : "N"),
             String(exchangeRate),
             counterpartyIBAN,
-            (requiresReview ? "Y" : "N"),
-            String(riskScore),
-            MoneyFormatter.format(availableBalance),
-            String(interestRate),
-            tags.joined(separator: "|"),
-            customerID,
             currency.rawValue,
-            String(merchantCategoryCode),
             String(sequence),
-            (memo ?? ""),
             reference,
             branchCode,
+            (isReconciled ? "Y" : "N"),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            region,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledNotificationSetting \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(MoneyFormatter.format(availableBalance)) · \(customerID) · \(String(merchantCategoryCode))"
+        "ScheduledNotificationSetting \(id) [\(status.rawValue)] \(channel) · \(MoneyFormatter.format(feeAmount)) · \(accountNumber) · \(counterpartyIBAN)"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledNotificationSetting {
         ScheduledNotificationSetting(
             id: "\(prefix)-\(seed)",
-            exchangeRate: Double(seed % 100) / 100.0,
-            counterpartyIBAN: "\(prefix)-1-\(seed)",
-            requiresReview: seed % 4 == 0,
-            riskScore: Double(seed % 103) / 100.0,
-            availableBalance: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
-            interestRate: Double(seed % 105) / 100.0,
-            tags: ["6", "\(seed)"],
-            customerID: "\(prefix)-7-\(seed)",
+            channel: "\(prefix)-0-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 38) % 1_000_000), currency: .usd),
+            accountNumber: "\(prefix)-2-\(seed)",
+            isPrimary: seed % 2 == 0,
+            exchangeRate: Double(seed % 104) / 100.0,
+            counterpartyIBAN: "\(prefix)-5-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            merchantCategoryCode: Int64(seed &* 20),
-            sequence: Int64(seed &* 21),
-            memo: seed % 3 == 0 ? nil : "note-11-\(seed)",
-            reference: "\(prefix)-12-\(seed)",
-            branchCode: "\(prefix)-13-\(seed)",
+            sequence: Int64(seed &* 18),
+            reference: "\(prefix)-8-\(seed)",
+            branchCode: "\(prefix)-9-\(seed)",
+            isReconciled: seed % 3 == 0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 71)),
+            region: "\(prefix)-12-\(seed)",
             status: ScheduledNotificationSettingStatus.allCases[seed % ScheduledNotificationSettingStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledNotificationSetting) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledNotificationSetting {
+        var copy = self
+        copy.channel = Redaction.mask(channel)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.reference = Redaction.mask(reference)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.region = Redaction.mask(region)
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledNotificationSettingStatus) -> ScheduledNotificationSetting {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case channel
+        case feeAmount
+        case accountNumber
+        case exchangeRate
+        case counterpartyIBAN
+        case sequence
+        case reference
+        case branchCode
+        case settlementDate
+        case region
+    }
+
+    public static func sorted(_ records: [ScheduledNotificationSetting], by key: SortKey, ascending: Bool = true) -> [ScheduledNotificationSetting] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledNotificationSetting]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+        }
     }
 }
 

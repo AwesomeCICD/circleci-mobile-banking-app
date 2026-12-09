@@ -4,146 +4,354 @@ import Foundation
 import BankingCore
 
 public enum EscrowSuspenseItemStatus: String, Codable, CaseIterable, Sendable {
-    case approved
-    case onHold
-    case inReview
     case active
+    case settled
     case cancelled
+    case draft
+    case queued
     case submitted
+    case approved
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled: return true
+        case .settled, .cancelled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: EscrowSuspenseItem.
-public struct EscrowSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct EscrowSuspenseItem: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var currency: CurrencyCode
-    public var effectiveAt: Date
-    public var customerID: String
-    public var closedAt: Date?
-    public var parentID: String?
-    public var amount: Money
-    public var availableBalance: Money
+    public var counterpartyIBAN: String
     public var tags: [String]
+    public var postedAt: Date?
+    public var isReconciled: Bool
     public var externalID: String
-    public var exchangeRate: Double
     public var memo: String?
-    public var limitAmount: Money
-    public var settlementDate: Date
-    public var productCode: String
-    public var requiresReview: Bool
+    public var amount: Money
+    public var customerID: String
+    public var channel: String
+    public var region: String
+    public var parentID: String?
+    public var reference: String
+    public var branchCode: String
+    public var notes: [String]
     public var status: EscrowSuspenseItemStatus
 
-    public init(id: String, currency: CurrencyCode, effectiveAt: Date, customerID: String, closedAt: Date?, parentID: String?, amount: Money, availableBalance: Money, tags: [String], externalID: String, exchangeRate: Double, memo: String?, limitAmount: Money, settlementDate: Date, productCode: String, requiresReview: Bool, status: EscrowSuspenseItemStatus) {
+    public init(id: String, counterpartyIBAN: String, tags: [String], postedAt: Date?, isReconciled: Bool, externalID: String, memo: String?, amount: Money, customerID: String, channel: String, region: String, parentID: String?, reference: String, branchCode: String, notes: [String], status: EscrowSuspenseItemStatus) {
         self.id = id
-        self.currency = currency
-        self.effectiveAt = effectiveAt
-        self.customerID = customerID
-        self.closedAt = closedAt
-        self.parentID = parentID
-        self.amount = amount
-        self.availableBalance = availableBalance
+        self.counterpartyIBAN = counterpartyIBAN
         self.tags = tags
+        self.postedAt = postedAt
+        self.isReconciled = isReconciled
         self.externalID = externalID
-        self.exchangeRate = exchangeRate
         self.memo = memo
-        self.limitAmount = limitAmount
-        self.settlementDate = settlementDate
-        self.productCode = productCode
-        self.requiresReview = requiresReview
+        self.amount = amount
+        self.customerID = customerID
+        self.channel = channel
+        self.region = region
+        self.parentID = parentID
+        self.reference = reference
+        self.branchCode = branchCode
+        self.notes = notes
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case currency = "currency"
-        case effectiveAt = "effective_at"
-        case customerID = "customer_i_d"
-        case closedAt = "closed_at"
-        case parentID = "parent_i_d"
-        case amount = "amount"
-        case availableBalance = "available_balance"
+        case counterpartyIBAN = "counterparty_i_b_a_n"
         case tags = "tags"
+        case postedAt = "posted_at"
+        case isReconciled = "is_reconciled"
         case externalID = "external_i_d"
-        case exchangeRate = "exchange_rate"
         case memo = "memo"
-        case limitAmount = "limit_amount"
-        case settlementDate = "settlement_date"
-        case productCode = "product_code"
-        case requiresReview = "requires_review"
+        case amount = "amount"
+        case customerID = "customer_i_d"
+        case channel = "channel"
+        case region = "region"
+        case parentID = "parent_i_d"
+        case reference = "reference"
+        case branchCode = "branch_code"
+        case notes = "notes"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
         if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "currency", "effective_at", "customer_i_d", "closed_at", "parent_i_d", "amount", "available_balance", "tags", "external_i_d", "exchange_rate", "memo", "limit_amount", "settlement_date", "product_code", "requires_review", "status"]
+    public static let csvHeader: [String] = ["id", "counterparty_i_b_a_n", "tags", "posted_at", "is_reconciled", "external_i_d", "memo", "amount", "customer_i_d", "channel", "region", "parent_i_d", "reference", "branch_code", "notes", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            currency.rawValue,
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            customerID,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (parentID ?? ""),
-            MoneyFormatter.format(amount),
-            MoneyFormatter.format(availableBalance),
+            counterpartyIBAN,
             tags.joined(separator: "|"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            (isReconciled ? "Y" : "N"),
             externalID,
-            String(exchangeRate),
             (memo ?? ""),
-            MoneyFormatter.format(limitAmount),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            productCode,
-            (requiresReview ? "Y" : "N"),
+            MoneyFormatter.format(amount),
+            customerID,
+            channel,
+            region,
+            (parentID ?? ""),
+            reference,
+            branchCode,
+            notes.joined(separator: "|"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "EscrowSuspenseItem \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(customerID) · \(MoneyFormatter.format(amount)) · \(MoneyFormatter.format(availableBalance))"
+        "EscrowSuspenseItem \(id) [\(status.rawValue)] \(counterpartyIBAN) · \(externalID) · \(MoneyFormatter.format(amount)) · \(customerID)"
     }
 
     public static func sample(seed: Int, prefix: String = "ESC") -> EscrowSuspenseItem {
         EscrowSuspenseItem(
             id: "\(prefix)-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
-            customerID: "\(prefix)-2-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            parentID: seed % 3 == 0 ? nil : "note-4-\(seed)",
-            amount: Money(minorUnits: Int64((seed &* 42) % 1_000_000), currency: .usd),
-            availableBalance: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            tags: ["7", "\(seed)"],
-            externalID: "\(prefix)-8-\(seed)",
-            exchangeRate: Double(seed % 109) / 100.0,
-            memo: seed % 3 == 0 ? nil : "note-10-\(seed)",
-            limitAmount: Money(minorUnits: Int64((seed &* 48) % 1_000_000), currency: .usd),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            productCode: "\(prefix)-13-\(seed)",
-            requiresReview: seed % 4 == 0,
+            counterpartyIBAN: "\(prefix)-0-\(seed)",
+            tags: ["1", "\(seed)"],
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
+            isReconciled: seed % 2 == 0,
+            externalID: "\(prefix)-4-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-5-\(seed)",
+            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-7-\(seed)",
+            channel: "\(prefix)-8-\(seed)",
+            region: "\(prefix)-9-\(seed)",
+            parentID: seed % 3 == 0 ? nil : "note-10-\(seed)",
+            reference: "\(prefix)-11-\(seed)",
+            branchCode: "\(prefix)-12-\(seed)",
+            notes: ["13", "\(seed)"],
             status: EscrowSuspenseItemStatus.allCases[seed % EscrowSuspenseItemStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: EscrowSuspenseItem) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> EscrowSuspenseItem {
+        var copy = self
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.tags = Redaction.mask(tags)
+        copy.externalID = Redaction.mask(externalID)
+        copy.memo = Redaction.mask(memo)
+        copy.customerID = Redaction.mask(customerID)
+        copy.channel = Redaction.mask(channel)
+        copy.region = Redaction.mask(region)
+        copy.parentID = Redaction.mask(parentID)
+        copy.reference = Redaction.mask(reference)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> EscrowSuspenseItem {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> EscrowSuspenseItem {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> EscrowSuspenseItem {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> EscrowSuspenseItem {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> EscrowSuspenseItem {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> EscrowSuspenseItem {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> EscrowSuspenseItem {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> EscrowSuspenseItem {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> EscrowSuspenseItem {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> EscrowSuspenseItem {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> EscrowSuspenseItem {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> EscrowSuspenseItem {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> EscrowSuspenseItem {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> EscrowSuspenseItem {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withStatus(_ value: EscrowSuspenseItemStatus) -> EscrowSuspenseItem {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case counterpartyIBAN
+        case externalID
+        case amount
+        case customerID
+        case channel
+        case region
+        case reference
+        case branchCode
+    }
+
+    public static func sorted(_ records: [EscrowSuspenseItem], by key: SortKey, ascending: Bool = true) -> [EscrowSuspenseItem] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [EscrowSuspenseItem]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

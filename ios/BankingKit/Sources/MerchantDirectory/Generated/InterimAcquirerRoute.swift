@@ -5,112 +5,270 @@ import BankingCore
 import Cards
 
 public enum InterimAcquirerRouteStatus: String, Codable, CaseIterable, Sendable {
-    case approved
+    case queued
     case reversed
-    case cancelled
-    case settled
+    case onHold
+    case expired
     case failed
-    case rejected
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .cancelled, .settled, .failed, .rejected: return true
+        case .reversed, .expired, .failed: return true
         default: return false
         }
     }
 }
 
 /// MerchantDirectory record: InterimAcquirerRoute.
-public struct InterimAcquirerRoute: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InterimAcquirerRoute: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var feeAmount: Money
     public var retryCount: Int64
-    public var externalID: String
+    public var effectiveAt: Date
+    public var parentID: String?
+    public var accountNumber: String
+    public var reference: String
     public var branchCode: String
+    public var notes: [String]
     public var exchangeRate: Double
-    public var isReconciled: Bool
-    public var customerID: String
-    public var isPrimary: Bool
-    public var merchantCategoryCode: Int64
+    public var memo: String?
     public var status: InterimAcquirerRouteStatus
 
-    public init(id: String, feeAmount: Money, retryCount: Int64, externalID: String, branchCode: String, exchangeRate: Double, isReconciled: Bool, customerID: String, isPrimary: Bool, merchantCategoryCode: Int64, status: InterimAcquirerRouteStatus) {
+    public init(id: String, retryCount: Int64, effectiveAt: Date, parentID: String?, accountNumber: String, reference: String, branchCode: String, notes: [String], exchangeRate: Double, memo: String?, status: InterimAcquirerRouteStatus) {
         self.id = id
-        self.feeAmount = feeAmount
         self.retryCount = retryCount
-        self.externalID = externalID
+        self.effectiveAt = effectiveAt
+        self.parentID = parentID
+        self.accountNumber = accountNumber
+        self.reference = reference
         self.branchCode = branchCode
+        self.notes = notes
         self.exchangeRate = exchangeRate
-        self.isReconciled = isReconciled
-        self.customerID = customerID
-        self.isPrimary = isPrimary
-        self.merchantCategoryCode = merchantCategoryCode
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case feeAmount = "fee_amount"
         case retryCount = "retry_count"
-        case externalID = "external_i_d"
+        case effectiveAt = "effective_at"
+        case parentID = "parent_i_d"
+        case accountNumber = "account_number"
+        case reference = "reference"
         case branchCode = "branch_code"
+        case notes = "notes"
         case exchangeRate = "exchange_rate"
-        case isReconciled = "is_reconciled"
-        case customerID = "customer_i_d"
-        case isPrimary = "is_primary"
-        case merchantCategoryCode = "merchant_category_code"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
         if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
         if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "fee_amount", "retry_count", "external_i_d", "branch_code", "exchange_rate", "is_reconciled", "customer_i_d", "is_primary", "merchant_category_code", "status"]
+    public static let csvHeader: [String] = ["id", "retry_count", "effective_at", "parent_i_d", "account_number", "reference", "branch_code", "notes", "exchange_rate", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(feeAmount),
             String(retryCount),
-            externalID,
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            (parentID ?? ""),
+            accountNumber,
+            reference,
             branchCode,
+            notes.joined(separator: "|"),
             String(exchangeRate),
-            (isReconciled ? "Y" : "N"),
-            customerID,
-            (isPrimary ? "Y" : "N"),
-            String(merchantCategoryCode),
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InterimAcquirerRoute \(id) [\(status.rawValue)] \(MoneyFormatter.format(feeAmount)) · \(String(retryCount)) · \(externalID) · \(branchCode)"
+        "InterimAcquirerRoute \(id) [\(status.rawValue)] \(String(retryCount)) · \(String(Int(effectiveAt.timeIntervalSince1970))) · \(accountNumber) · \(reference)"
     }
 
     public static func sample(seed: Int, prefix: String = "INT") -> InterimAcquirerRoute {
         InterimAcquirerRoute(
             id: "\(prefix)-\(seed)",
-            feeAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            retryCount: Int64(seed &* 12),
-            externalID: "\(prefix)-2-\(seed)",
-            branchCode: "\(prefix)-3-\(seed)",
-            exchangeRate: Double(seed % 104) / 100.0,
-            isReconciled: seed % 4 == 0,
-            customerID: "\(prefix)-6-\(seed)",
-            isPrimary: seed % 3 == 0,
-            merchantCategoryCode: Int64(seed &* 19),
+            retryCount: Int64(seed &* 11),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 61)),
+            parentID: seed % 3 == 0 ? nil : "note-2-\(seed)",
+            accountNumber: "\(prefix)-3-\(seed)",
+            reference: "\(prefix)-4-\(seed)",
+            branchCode: "\(prefix)-5-\(seed)",
+            notes: ["6", "\(seed)"],
+            exchangeRate: Double(seed % 107) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
             status: InterimAcquirerRouteStatus.allCases[seed % InterimAcquirerRouteStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InterimAcquirerRoute) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if exchangeRate != previous.exchangeRate {
+            changes.append(FieldChange(field: "exchange_rate", oldValue: String(previous.exchangeRate), newValue: String(exchangeRate)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InterimAcquirerRoute {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.reference = Redaction.mask(reference)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.notes = Redaction.mask(notes)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> InterimAcquirerRoute {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> InterimAcquirerRoute {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InterimAcquirerRoute {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> InterimAcquirerRoute {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InterimAcquirerRoute {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> InterimAcquirerRoute {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> InterimAcquirerRoute {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withExchangeRate(_ value: Double) -> InterimAcquirerRoute {
+        var copy = self
+        copy.exchangeRate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InterimAcquirerRoute {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: InterimAcquirerRouteStatus) -> InterimAcquirerRoute {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case retryCount
+        case effectiveAt
+        case accountNumber
+        case reference
+        case branchCode
+        case exchangeRate
+    }
+
+    public static func sorted(_ records: [InterimAcquirerRoute], by key: SortKey, ascending: Bool = true) -> [InterimAcquirerRoute] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .exchangeRate:
+            return records.sorted { ascending ? $0.exchangeRate < $1.exchangeRate : $0.exchangeRate > $1.exchangeRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var exchangeRateTotal: Double = 0
+        public var exchangeRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [InterimAcquirerRoute]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.exchangeRateTotal += record.exchangeRate
+            acc.exchangeRateMax = Swift.max(acc.exchangeRateMax ?? record.exchangeRate, record.exchangeRate)
+        }
     }
 }
 

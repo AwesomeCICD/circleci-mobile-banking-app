@@ -4,116 +4,302 @@ import Foundation
 import BankingCore
 
 public enum TreasuryReversalStatus: String, Codable, CaseIterable, Sendable {
-    case submitted
-    case approved
-    case pending
-    case draft
-    case active
-    case inReview
-    case archived
     case cancelled
+    case active
+    case onHold
+    case draft
+    case submitted
 
     public var isTerminal: Bool {
         switch self {
-        case .archived, .cancelled: return true
+        case .cancelled: return true
         default: return false
         }
     }
 }
 
 /// AccountLedger record: TreasuryReversal.
-public struct TreasuryReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct TreasuryReversal: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var availableBalance: Money
-    public var exchangeRate: Double
+    public var customerID: String
+    public var postedAt: Date?
+    public var currency: CurrencyCode
+    public var region: String
+    public var channel: String
+    public var notes: [String]
+    public var effectiveAt: Date
+    public var externalID: String
+    public var limitAmount: Money
     public var reference: String
     public var counterpartyIBAN: String
-    public var tags: [String]
-    public var riskScore: Double
-    public var merchantCategoryCode: Int64
-    public var postedAt: Date?
-    public var productCode: String
     public var status: TreasuryReversalStatus
 
-    public init(id: String, availableBalance: Money, exchangeRate: Double, reference: String, counterpartyIBAN: String, tags: [String], riskScore: Double, merchantCategoryCode: Int64, postedAt: Date?, productCode: String, status: TreasuryReversalStatus) {
+    public init(id: String, customerID: String, postedAt: Date?, currency: CurrencyCode, region: String, channel: String, notes: [String], effectiveAt: Date, externalID: String, limitAmount: Money, reference: String, counterpartyIBAN: String, status: TreasuryReversalStatus) {
         self.id = id
-        self.availableBalance = availableBalance
-        self.exchangeRate = exchangeRate
+        self.customerID = customerID
+        self.postedAt = postedAt
+        self.currency = currency
+        self.region = region
+        self.channel = channel
+        self.notes = notes
+        self.effectiveAt = effectiveAt
+        self.externalID = externalID
+        self.limitAmount = limitAmount
         self.reference = reference
         self.counterpartyIBAN = counterpartyIBAN
-        self.tags = tags
-        self.riskScore = riskScore
-        self.merchantCategoryCode = merchantCategoryCode
-        self.postedAt = postedAt
-        self.productCode = productCode
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case availableBalance = "available_balance"
-        case exchangeRate = "exchange_rate"
+        case customerID = "customer_i_d"
+        case postedAt = "posted_at"
+        case currency = "currency"
+        case region = "region"
+        case channel = "channel"
+        case notes = "notes"
+        case effectiveAt = "effective_at"
+        case externalID = "external_i_d"
+        case limitAmount = "limit_amount"
         case reference = "reference"
         case counterpartyIBAN = "counterparty_i_b_a_n"
-        case tags = "tags"
-        case riskScore = "risk_score"
-        case merchantCategoryCode = "merchant_category_code"
-        case postedAt = "posted_at"
-        case productCode = "product_code"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "available_balance", "exchange_rate", "reference", "counterparty_i_b_a_n", "tags", "risk_score", "merchant_category_code", "posted_at", "product_code", "status"]
+    public static let csvHeader: [String] = ["id", "customer_i_d", "posted_at", "currency", "region", "channel", "notes", "effective_at", "external_i_d", "limit_amount", "reference", "counterparty_i_b_a_n", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            MoneyFormatter.format(availableBalance),
-            String(exchangeRate),
+            customerID,
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            currency.rawValue,
+            region,
+            channel,
+            notes.joined(separator: "|"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            externalID,
+            MoneyFormatter.format(limitAmount),
             reference,
             counterpartyIBAN,
-            tags.joined(separator: "|"),
-            String(riskScore),
-            String(merchantCategoryCode),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            productCode,
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "TreasuryReversal \(id) [\(status.rawValue)] \(MoneyFormatter.format(availableBalance)) · \(reference) · \(counterpartyIBAN) · \(String(merchantCategoryCode))"
+        "TreasuryReversal \(id) [\(status.rawValue)] \(customerID) · \(region) · \(channel) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "TRE") -> TreasuryReversal {
         TreasuryReversal(
             id: "\(prefix)-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
-            exchangeRate: Double(seed % 101) / 100.0,
-            reference: "\(prefix)-2-\(seed)",
-            counterpartyIBAN: "\(prefix)-3-\(seed)",
-            tags: ["4", "\(seed)"],
-            riskScore: Double(seed % 105) / 100.0,
-            merchantCategoryCode: Int64(seed &* 17),
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 97)) : nil,
-            productCode: "\(prefix)-8-\(seed)",
+            customerID: "\(prefix)-0-\(seed)",
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            region: "\(prefix)-3-\(seed)",
+            channel: "\(prefix)-4-\(seed)",
+            notes: ["5", "\(seed)"],
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 66)),
+            externalID: "\(prefix)-7-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 45) % 1_000_000), currency: .usd),
+            reference: "\(prefix)-9-\(seed)",
+            counterpartyIBAN: "\(prefix)-10-\(seed)",
             status: TreasuryReversalStatus.allCases[seed % TreasuryReversalStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: TreasuryReversal) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if externalID != previous.externalID {
+            changes.append(FieldChange(field: "external_i_d", oldValue: previous.externalID, newValue: externalID))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> TreasuryReversal {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        copy.channel = Redaction.mask(channel)
+        copy.notes = Redaction.mask(notes)
+        copy.externalID = Redaction.mask(externalID)
+        copy.reference = Redaction.mask(reference)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> TreasuryReversal {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> TreasuryReversal {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> TreasuryReversal {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> TreasuryReversal {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> TreasuryReversal {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> TreasuryReversal {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> TreasuryReversal {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withExternalID(_ value: String) -> TreasuryReversal {
+        var copy = self
+        copy.externalID = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> TreasuryReversal {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> TreasuryReversal {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> TreasuryReversal {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withStatus(_ value: TreasuryReversalStatus) -> TreasuryReversal {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case customerID
+        case region
+        case channel
+        case effectiveAt
+        case externalID
+        case limitAmount
+        case reference
+        case counterpartyIBAN
+    }
+
+    public static func sorted(_ records: [TreasuryReversal], by key: SortKey, ascending: Bool = true) -> [TreasuryReversal] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .externalID:
+            return records.sorted { ascending ? $0.externalID < $1.externalID : $0.externalID > $1.externalID }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [TreasuryReversal]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

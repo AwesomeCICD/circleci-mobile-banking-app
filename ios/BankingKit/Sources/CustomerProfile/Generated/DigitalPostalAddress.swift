@@ -4,131 +4,298 @@ import Foundation
 import BankingCore
 
 public enum DigitalPostalAddressStatus: String, Codable, CaseIterable, Sendable {
-    case settled
-    case rejected
-    case pending
+    case inReview
+    case submitted
     case expired
+    case draft
     case archived
-    case onHold
-    case queued
-    case approved
+    case cancelled
+    case active
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .settled, .rejected, .expired, .archived: return true
+        case .expired, .archived, .cancelled, .failed: return true
         default: return false
         }
     }
 }
 
 /// CustomerProfile record: DigitalPostalAddress.
-public struct DigitalPostalAddress: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct DigitalPostalAddress: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var branchCode: String
-    public var sequence: Int64
-    public var accountNumber: String
-    public var tags: [String]
-    public var isReconciled: Bool
-    public var reference: String
-    public var memo: String?
-    public var customerID: String
-    public var postedAt: Date?
     public var closedAt: Date?
-    public var requiresReview: Bool
+    public var interestRate: Double
+    public var reference: String
     public var currency: CurrencyCode
+    public var amount: Money
+    public var customerID: String
+    public var region: String
+    public var requiresReview: Bool
+    public var isReconciled: Bool
+    public var accountNumber: String
+    public var isPrimary: Bool
     public var status: DigitalPostalAddressStatus
 
-    public init(id: String, branchCode: String, sequence: Int64, accountNumber: String, tags: [String], isReconciled: Bool, reference: String, memo: String?, customerID: String, postedAt: Date?, closedAt: Date?, requiresReview: Bool, currency: CurrencyCode, status: DigitalPostalAddressStatus) {
+    public init(id: String, closedAt: Date?, interestRate: Double, reference: String, currency: CurrencyCode, amount: Money, customerID: String, region: String, requiresReview: Bool, isReconciled: Bool, accountNumber: String, isPrimary: Bool, status: DigitalPostalAddressStatus) {
         self.id = id
-        self.branchCode = branchCode
-        self.sequence = sequence
-        self.accountNumber = accountNumber
-        self.tags = tags
-        self.isReconciled = isReconciled
-        self.reference = reference
-        self.memo = memo
-        self.customerID = customerID
-        self.postedAt = postedAt
         self.closedAt = closedAt
-        self.requiresReview = requiresReview
+        self.interestRate = interestRate
+        self.reference = reference
         self.currency = currency
+        self.amount = amount
+        self.customerID = customerID
+        self.region = region
+        self.requiresReview = requiresReview
+        self.isReconciled = isReconciled
+        self.accountNumber = accountNumber
+        self.isPrimary = isPrimary
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case branchCode = "branch_code"
-        case sequence = "sequence"
-        case accountNumber = "account_number"
-        case tags = "tags"
-        case isReconciled = "is_reconciled"
-        case reference = "reference"
-        case memo = "memo"
-        case customerID = "customer_i_d"
-        case postedAt = "posted_at"
         case closedAt = "closed_at"
-        case requiresReview = "requires_review"
+        case interestRate = "interest_rate"
+        case reference = "reference"
         case currency = "currency"
+        case amount = "amount"
+        case customerID = "customer_i_d"
+        case region = "region"
+        case requiresReview = "requires_review"
+        case isReconciled = "is_reconciled"
+        case accountNumber = "account_number"
+        case isPrimary = "is_primary"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
         if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "branch_code", "sequence", "account_number", "tags", "is_reconciled", "reference", "memo", "customer_i_d", "posted_at", "closed_at", "requires_review", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "closed_at", "interest_rate", "reference", "currency", "amount", "customer_i_d", "region", "requires_review", "is_reconciled", "account_number", "is_primary", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            branchCode,
-            String(sequence),
-            accountNumber,
-            tags.joined(separator: "|"),
-            (isReconciled ? "Y" : "N"),
-            reference,
-            (memo ?? ""),
-            customerID,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
             closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            (requiresReview ? "Y" : "N"),
+            String(interestRate),
+            reference,
             currency.rawValue,
+            MoneyFormatter.format(amount),
+            customerID,
+            region,
+            (requiresReview ? "Y" : "N"),
+            (isReconciled ? "Y" : "N"),
+            accountNumber,
+            (isPrimary ? "Y" : "N"),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "DigitalPostalAddress \(id) [\(status.rawValue)] \(branchCode) · \(String(sequence)) · \(accountNumber) · \(reference)"
+        "DigitalPostalAddress \(id) [\(status.rawValue)] \(reference) · \(MoneyFormatter.format(amount)) · \(customerID) · \(region)"
     }
 
     public static func sample(seed: Int, prefix: String = "DIG") -> DigitalPostalAddress {
         DigitalPostalAddress(
             id: "\(prefix)-\(seed)",
-            branchCode: "\(prefix)-0-\(seed)",
-            sequence: Int64(seed &* 12),
-            accountNumber: "\(prefix)-2-\(seed)",
-            tags: ["3", "\(seed)"],
-            isReconciled: seed % 3 == 0,
-            reference: "\(prefix)-5-\(seed)",
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            customerID: "\(prefix)-7-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            requiresReview: seed % 3 == 0,
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 90)) : nil,
+            interestRate: Double(seed % 101) / 100.0,
+            reference: "\(prefix)-2-\(seed)",
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            amount: Money(minorUnits: Int64((seed &* 41) % 1_000_000), currency: .usd),
+            customerID: "\(prefix)-5-\(seed)",
+            region: "\(prefix)-6-\(seed)",
+            requiresReview: seed % 3 == 0,
+            isReconciled: seed % 4 == 0,
+            accountNumber: "\(prefix)-9-\(seed)",
+            isPrimary: seed % 3 == 0,
             status: DigitalPostalAddressStatus.allCases[seed % DigitalPostalAddressStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: DigitalPostalAddress) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if amount != previous.amount {
+            changes.append(FieldChange(field: "amount", oldValue: MoneyFormatter.format(previous.amount), newValue: MoneyFormatter.format(amount)))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if requiresReview != previous.requiresReview {
+            changes.append(FieldChange(field: "requires_review", oldValue: (previous.requiresReview ? "Y" : "N"), newValue: (requiresReview ? "Y" : "N")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> DigitalPostalAddress {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        copy.region = Redaction.mask(region)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> DigitalPostalAddress {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> DigitalPostalAddress {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> DigitalPostalAddress {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> DigitalPostalAddress {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withAmount(_ value: Money) -> DigitalPostalAddress {
+        var copy = self
+        copy.amount = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> DigitalPostalAddress {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> DigitalPostalAddress {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withRequiresReview(_ value: Bool) -> DigitalPostalAddress {
+        var copy = self
+        copy.requiresReview = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> DigitalPostalAddress {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> DigitalPostalAddress {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> DigitalPostalAddress {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withStatus(_ value: DigitalPostalAddressStatus) -> DigitalPostalAddress {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case interestRate
+        case reference
+        case amount
+        case customerID
+        case region
+        case accountNumber
+    }
+
+    public static func sorted(_ records: [DigitalPostalAddress], by key: SortKey, ascending: Bool = true) -> [DigitalPostalAddress] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .amount:
+            return records.sorted { ascending ? $0.amount.minorUnits < $1.amount.minorUnits : $0.amount.minorUnits > $1.amount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var amountTotal: Int64 = 0
+        public var amountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [DigitalPostalAddress]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.amountTotal += record.amount.minorUnits
+            acc.amountMax = Swift.max(acc.amountMax ?? record.amount.minorUnits, record.amount.minorUnits)
+        }
     }
 }
 

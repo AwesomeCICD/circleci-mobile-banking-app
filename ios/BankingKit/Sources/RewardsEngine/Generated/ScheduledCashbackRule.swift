@@ -5,71 +5,68 @@ import BankingCore
 import Payments
 
 public enum ScheduledCashbackRuleStatus: String, Codable, CaseIterable, Sendable {
+    case cancelled
     case inReview
-    case failed
     case settled
-    case onHold
+    case expired
+    case archived
     case draft
-    case submitted
-    case approved
-    case rejected
+    case active
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .failed, .settled, .rejected: return true
+        case .cancelled, .settled, .expired, .archived, .failed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: ScheduledCashbackRule.
-public struct ScheduledCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct ScheduledCashbackRule: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var effectiveAt: Date
     public var reference: String
-    public var exchangeRate: Double
-    public var postedAt: Date?
-    public var interestRate: Double
-    public var requiresReview: Bool
-    public var memo: String?
-    public var availableBalance: Money
-    public var closedAt: Date?
-    public var region: String
-    public var isReconciled: Bool
     public var counterpartyIBAN: String
+    public var availableBalance: Money
+    public var settlementDate: Date
+    public var riskScore: Double
+    public var isPrimary: Bool
+    public var interestRate: Double
+    public var accountNumber: String
+    public var notes: [String]
+    public var isReconciled: Bool
+    public var limitAmount: Money
     public var status: ScheduledCashbackRuleStatus
 
-    public init(id: String, effectiveAt: Date, reference: String, exchangeRate: Double, postedAt: Date?, interestRate: Double, requiresReview: Bool, memo: String?, availableBalance: Money, closedAt: Date?, region: String, isReconciled: Bool, counterpartyIBAN: String, status: ScheduledCashbackRuleStatus) {
+    public init(id: String, reference: String, counterpartyIBAN: String, availableBalance: Money, settlementDate: Date, riskScore: Double, isPrimary: Bool, interestRate: Double, accountNumber: String, notes: [String], isReconciled: Bool, limitAmount: Money, status: ScheduledCashbackRuleStatus) {
         self.id = id
-        self.effectiveAt = effectiveAt
         self.reference = reference
-        self.exchangeRate = exchangeRate
-        self.postedAt = postedAt
-        self.interestRate = interestRate
-        self.requiresReview = requiresReview
-        self.memo = memo
-        self.availableBalance = availableBalance
-        self.closedAt = closedAt
-        self.region = region
-        self.isReconciled = isReconciled
         self.counterpartyIBAN = counterpartyIBAN
+        self.availableBalance = availableBalance
+        self.settlementDate = settlementDate
+        self.riskScore = riskScore
+        self.isPrimary = isPrimary
+        self.interestRate = interestRate
+        self.accountNumber = accountNumber
+        self.notes = notes
+        self.isReconciled = isReconciled
+        self.limitAmount = limitAmount
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case effectiveAt = "effective_at"
         case reference = "reference"
-        case exchangeRate = "exchange_rate"
-        case postedAt = "posted_at"
-        case interestRate = "interest_rate"
-        case requiresReview = "requires_review"
-        case memo = "memo"
-        case availableBalance = "available_balance"
-        case closedAt = "closed_at"
-        case region = "region"
-        case isReconciled = "is_reconciled"
         case counterpartyIBAN = "counterparty_i_b_a_n"
+        case availableBalance = "available_balance"
+        case settlementDate = "settlement_date"
+        case riskScore = "risk_score"
+        case isPrimary = "is_primary"
+        case interestRate = "interest_rate"
+        case accountNumber = "account_number"
+        case notes = "notes"
+        case isReconciled = "is_reconciled"
+        case limitAmount = "limit_amount"
         case status = "status"
     }
 
@@ -77,59 +74,244 @@ public struct ScheduledCashbackRule: Codable, Hashable, Sendable, Identifiable, 
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
         if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
-        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
-        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
+        if availableBalance.isNegative { issues.append(ValidationIssue(field: "availableBalance", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
+        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "effective_at", "reference", "exchange_rate", "posted_at", "interest_rate", "requires_review", "memo", "available_balance", "closed_at", "region", "is_reconciled", "counterparty_i_b_a_n", "status"]
+    public static let csvHeader: [String] = ["id", "reference", "counterparty_i_b_a_n", "available_balance", "settlement_date", "risk_score", "is_primary", "interest_rate", "account_number", "notes", "is_reconciled", "limit_amount", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            String(Int(effectiveAt.timeIntervalSince1970)),
             reference,
-            String(exchangeRate),
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(interestRate),
-            (requiresReview ? "Y" : "N"),
-            (memo ?? ""),
-            MoneyFormatter.format(availableBalance),
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            region,
-            (isReconciled ? "Y" : "N"),
             counterpartyIBAN,
+            MoneyFormatter.format(availableBalance),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            String(riskScore),
+            (isPrimary ? "Y" : "N"),
+            String(interestRate),
+            accountNumber,
+            notes.joined(separator: "|"),
+            (isReconciled ? "Y" : "N"),
+            MoneyFormatter.format(limitAmount),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "ScheduledCashbackRule \(id) [\(status.rawValue)] \(String(Int(effectiveAt.timeIntervalSince1970))) · \(reference) · \(MoneyFormatter.format(availableBalance)) · \(region)"
+        "ScheduledCashbackRule \(id) [\(status.rawValue)] \(reference) · \(counterpartyIBAN) · \(MoneyFormatter.format(availableBalance)) · \(String(Int(settlementDate.timeIntervalSince1970)))"
     }
 
     public static func sample(seed: Int, prefix: String = "SCH") -> ScheduledCashbackRule {
         ScheduledCashbackRule(
             id: "\(prefix)-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 60)),
-            reference: "\(prefix)-1-\(seed)",
-            exchangeRate: Double(seed % 102) / 100.0,
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 93)) : nil,
-            interestRate: Double(seed % 104) / 100.0,
-            requiresReview: seed % 4 == 0,
-            memo: seed % 3 == 0 ? nil : "note-6-\(seed)",
-            availableBalance: Money(minorUnits: Int64((seed &* 44) % 1_000_000), currency: .usd),
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 98)) : nil,
-            region: "\(prefix)-9-\(seed)",
-            isReconciled: seed % 3 == 0,
-            counterpartyIBAN: "\(prefix)-11-\(seed)",
+            reference: "\(prefix)-0-\(seed)",
+            counterpartyIBAN: "\(prefix)-1-\(seed)",
+            availableBalance: Money(minorUnits: Int64((seed &* 39) % 1_000_000), currency: .usd),
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 63)),
+            riskScore: Double(seed % 104) / 100.0,
+            isPrimary: seed % 4 == 0,
+            interestRate: Double(seed % 106) / 100.0,
+            accountNumber: "\(prefix)-7-\(seed)",
+            notes: ["8", "\(seed)"],
+            isReconciled: seed % 2 == 0,
+            limitAmount: Money(minorUnits: Int64((seed &* 47) % 1_000_000), currency: .usd),
             status: ScheduledCashbackRuleStatus.allCases[seed % ScheduledCashbackRuleStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: ScheduledCashbackRule) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if counterpartyIBAN != previous.counterpartyIBAN {
+            changes.append(FieldChange(field: "counterparty_i_b_a_n", oldValue: previous.counterpartyIBAN, newValue: counterpartyIBAN))
+        }
+        if availableBalance != previous.availableBalance {
+            changes.append(FieldChange(field: "available_balance", oldValue: MoneyFormatter.format(previous.availableBalance), newValue: MoneyFormatter.format(availableBalance)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if accountNumber != previous.accountNumber {
+            changes.append(FieldChange(field: "account_number", oldValue: previous.accountNumber, newValue: accountNumber))
+        }
+        if notes != previous.notes {
+            changes.append(FieldChange(field: "notes", oldValue: previous.notes.joined(separator: "|"), newValue: notes.joined(separator: "|")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> ScheduledCashbackRule {
+        var copy = self
+        copy.reference = Redaction.mask(reference)
+        copy.counterpartyIBAN = Redaction.mask(counterpartyIBAN)
+        copy.accountNumber = Redaction.mask(accountNumber)
+        copy.notes = Redaction.mask(notes)
+        return copy
+    }
+
+    public func withReference(_ value: String) -> ScheduledCashbackRule {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCounterpartyIBAN(_ value: String) -> ScheduledCashbackRule {
+        var copy = self
+        copy.counterpartyIBAN = value
+        return copy
+    }
+
+    public func withAvailableBalance(_ value: Money) -> ScheduledCashbackRule {
+        var copy = self
+        copy.availableBalance = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> ScheduledCashbackRule {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> ScheduledCashbackRule {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> ScheduledCashbackRule {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> ScheduledCashbackRule {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withAccountNumber(_ value: String) -> ScheduledCashbackRule {
+        var copy = self
+        copy.accountNumber = value
+        return copy
+    }
+
+    public func withNotes(_ value: [String]) -> ScheduledCashbackRule {
+        var copy = self
+        copy.notes = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> ScheduledCashbackRule {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> ScheduledCashbackRule {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withStatus(_ value: ScheduledCashbackRuleStatus) -> ScheduledCashbackRule {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case counterpartyIBAN
+        case availableBalance
+        case settlementDate
+        case riskScore
+        case interestRate
+        case accountNumber
+        case limitAmount
+    }
+
+    public static func sorted(_ records: [ScheduledCashbackRule], by key: SortKey, ascending: Bool = true) -> [ScheduledCashbackRule] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .counterpartyIBAN:
+            return records.sorted { ascending ? $0.counterpartyIBAN < $1.counterpartyIBAN : $0.counterpartyIBAN > $1.counterpartyIBAN }
+        case .availableBalance:
+            return records.sorted { ascending ? $0.availableBalance.minorUnits < $1.availableBalance.minorUnits : $0.availableBalance.minorUnits > $1.availableBalance.minorUnits }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .accountNumber:
+            return records.sorted { ascending ? $0.accountNumber < $1.accountNumber : $0.accountNumber > $1.accountNumber }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var availableBalanceTotal: Int64 = 0
+        public var availableBalanceMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+    }
+
+    public static func aggregate(_ records: [ScheduledCashbackRule]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.availableBalanceTotal += record.availableBalance.minorUnits
+            acc.availableBalanceMax = Swift.max(acc.availableBalanceMax ?? record.availableBalance.minorUnits, record.availableBalance.minorUnits)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+        }
     }
 }
 

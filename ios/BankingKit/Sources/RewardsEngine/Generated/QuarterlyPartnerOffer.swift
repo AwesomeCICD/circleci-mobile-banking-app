@@ -5,139 +5,301 @@ import BankingCore
 import Payments
 
 public enum QuarterlyPartnerOfferStatus: String, Codable, CaseIterable, Sendable {
-    case inReview
-    case cancelled
-    case onHold
+    case rejected
     case failed
-    case active
+    case expired
+    case reversed
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .failed: return true
-        default: return false
+        case .rejected, .failed, .expired, .reversed: return true
         }
     }
 }
 
 /// RewardsEngine record: QuarterlyPartnerOffer.
-public struct QuarterlyPartnerOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct QuarterlyPartnerOffer: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var externalID: String
-    public var merchantCategoryCode: Int64
-    public var settlementDate: Date
-    public var reference: String
-    public var currency: CurrencyCode
-    public var isPrimary: Bool
-    public var amount: Money
-    public var sequence: Int64
-    public var branchCode: String
-    public var postedAt: Date?
-    public var counterpartyIBAN: String
-    public var customerID: String
-    public var effectiveAt: Date
     public var tags: [String]
+    public var isReconciled: Bool
+    public var postedAt: Date?
+    public var reference: String
+    public var customerID: String
+    public var branchCode: String
+    public var productCode: String
+    public var merchantCategoryCode: Int64
+    public var createdAt: Date
+    public var effectiveAt: Date
+    public var riskScore: Double
     public var status: QuarterlyPartnerOfferStatus
 
-    public init(id: String, externalID: String, merchantCategoryCode: Int64, settlementDate: Date, reference: String, currency: CurrencyCode, isPrimary: Bool, amount: Money, sequence: Int64, branchCode: String, postedAt: Date?, counterpartyIBAN: String, customerID: String, effectiveAt: Date, tags: [String], status: QuarterlyPartnerOfferStatus) {
+    public init(id: String, tags: [String], isReconciled: Bool, postedAt: Date?, reference: String, customerID: String, branchCode: String, productCode: String, merchantCategoryCode: Int64, createdAt: Date, effectiveAt: Date, riskScore: Double, status: QuarterlyPartnerOfferStatus) {
         self.id = id
-        self.externalID = externalID
-        self.merchantCategoryCode = merchantCategoryCode
-        self.settlementDate = settlementDate
-        self.reference = reference
-        self.currency = currency
-        self.isPrimary = isPrimary
-        self.amount = amount
-        self.sequence = sequence
-        self.branchCode = branchCode
-        self.postedAt = postedAt
-        self.counterpartyIBAN = counterpartyIBAN
-        self.customerID = customerID
-        self.effectiveAt = effectiveAt
         self.tags = tags
+        self.isReconciled = isReconciled
+        self.postedAt = postedAt
+        self.reference = reference
+        self.customerID = customerID
+        self.branchCode = branchCode
+        self.productCode = productCode
+        self.merchantCategoryCode = merchantCategoryCode
+        self.createdAt = createdAt
+        self.effectiveAt = effectiveAt
+        self.riskScore = riskScore
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case externalID = "external_i_d"
-        case merchantCategoryCode = "merchant_category_code"
-        case settlementDate = "settlement_date"
-        case reference = "reference"
-        case currency = "currency"
-        case isPrimary = "is_primary"
-        case amount = "amount"
-        case sequence = "sequence"
-        case branchCode = "branch_code"
-        case postedAt = "posted_at"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case customerID = "customer_i_d"
-        case effectiveAt = "effective_at"
         case tags = "tags"
+        case isReconciled = "is_reconciled"
+        case postedAt = "posted_at"
+        case reference = "reference"
+        case customerID = "customer_i_d"
+        case branchCode = "branch_code"
+        case productCode = "product_code"
+        case merchantCategoryCode = "merchant_category_code"
+        case createdAt = "created_at"
+        case effectiveAt = "effective_at"
+        case riskScore = "risk_score"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if externalID.isEmpty { issues.append(ValidationIssue(field: "externalID", message: "must not be empty")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
-        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
+        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "external_i_d", "merchant_category_code", "settlement_date", "reference", "currency", "is_primary", "amount", "sequence", "branch_code", "posted_at", "counterparty_i_b_a_n", "customer_i_d", "effective_at", "tags", "status"]
+    public static let csvHeader: [String] = ["id", "tags", "is_reconciled", "posted_at", "reference", "customer_i_d", "branch_code", "product_code", "merchant_category_code", "created_at", "effective_at", "risk_score", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            externalID,
-            String(merchantCategoryCode),
-            String(Int(settlementDate.timeIntervalSince1970)),
-            reference,
-            currency.rawValue,
-            (isPrimary ? "Y" : "N"),
-            MoneyFormatter.format(amount),
-            String(sequence),
-            branchCode,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            counterpartyIBAN,
-            customerID,
-            String(Int(effectiveAt.timeIntervalSince1970)),
             tags.joined(separator: "|"),
+            (isReconciled ? "Y" : "N"),
+            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            reference,
+            customerID,
+            branchCode,
+            productCode,
+            String(merchantCategoryCode),
+            String(Int(createdAt.timeIntervalSince1970)),
+            String(Int(effectiveAt.timeIntervalSince1970)),
+            String(riskScore),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "QuarterlyPartnerOffer \(id) [\(status.rawValue)] \(externalID) · \(String(merchantCategoryCode)) · \(String(Int(settlementDate.timeIntervalSince1970))) · \(reference)"
+        "QuarterlyPartnerOffer \(id) [\(status.rawValue)] \(reference) · \(customerID) · \(branchCode) · \(productCode)"
     }
 
     public static func sample(seed: Int, prefix: String = "QUA") -> QuarterlyPartnerOffer {
         QuarterlyPartnerOffer(
             id: "\(prefix)-\(seed)",
-            externalID: "\(prefix)-0-\(seed)",
-            merchantCategoryCode: Int64(seed &* 12),
-            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            tags: ["0", "\(seed)"],
+            isReconciled: seed % 3 == 0,
+            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 92)) : nil,
             reference: "\(prefix)-3-\(seed)",
-            currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
-            isPrimary: seed % 4 == 0,
-            amount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
-            sequence: Int64(seed &* 18),
-            branchCode: "\(prefix)-8-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 99)) : nil,
-            counterpartyIBAN: "\(prefix)-10-\(seed)",
-            customerID: "\(prefix)-11-\(seed)",
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 72)),
-            tags: ["13", "\(seed)"],
+            customerID: "\(prefix)-4-\(seed)",
+            branchCode: "\(prefix)-5-\(seed)",
+            productCode: "\(prefix)-6-\(seed)",
+            merchantCategoryCode: Int64(seed &* 18),
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 68)),
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 69)),
+            riskScore: Double(seed % 110) / 100.0,
             status: QuarterlyPartnerOfferStatus.allCases[seed % QuarterlyPartnerOfferStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: QuarterlyPartnerOffer) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if postedAt != previous.postedAt {
+            changes.append(FieldChange(field: "posted_at", oldValue: previous.postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if productCode != previous.productCode {
+            changes.append(FieldChange(field: "product_code", oldValue: previous.productCode, newValue: productCode))
+        }
+        if merchantCategoryCode != previous.merchantCategoryCode {
+            changes.append(FieldChange(field: "merchant_category_code", oldValue: String(previous.merchantCategoryCode), newValue: String(merchantCategoryCode)))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.tags = Redaction.mask(tags)
+        copy.reference = Redaction.mask(reference)
+        copy.customerID = Redaction.mask(customerID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.productCode = Redaction.mask(productCode)
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withPostedAt(_ value: Date?) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.postedAt = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withProductCode(_ value: String) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.productCode = value
+        return copy
+    }
+
+    public func withMerchantCategoryCode(_ value: Int64) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.merchantCategoryCode = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withStatus(_ value: QuarterlyPartnerOfferStatus) -> QuarterlyPartnerOffer {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case reference
+        case customerID
+        case branchCode
+        case productCode
+        case merchantCategoryCode
+        case createdAt
+        case effectiveAt
+        case riskScore
+    }
+
+    public static func sorted(_ records: [QuarterlyPartnerOffer], by key: SortKey, ascending: Bool = true) -> [QuarterlyPartnerOffer] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .productCode:
+            return records.sorted { ascending ? $0.productCode < $1.productCode : $0.productCode > $1.productCode }
+        case .merchantCategoryCode:
+            return records.sorted { ascending ? $0.merchantCategoryCode < $1.merchantCategoryCode : $0.merchantCategoryCode > $1.merchantCategoryCode }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var merchantCategoryCodeTotal: Int64 = 0
+        public var merchantCategoryCodeMax: Int64? = nil
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [QuarterlyPartnerOffer]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.merchantCategoryCodeTotal += record.merchantCategoryCode
+            acc.merchantCategoryCodeMax = Swift.max(acc.merchantCategoryCodeMax ?? record.merchantCategoryCode, record.merchantCategoryCode)
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+        }
     }
 }
 

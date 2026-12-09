@@ -5,110 +5,358 @@ import BankingCore
 import Payments
 
 public enum TreasuryMilestoneRewardStatus: String, Codable, CaseIterable, Sendable {
-    case onHold
     case cancelled
+    case reversed
     case rejected
-    case approved
+    case submitted
+    case settled
+    case onHold
+    case active
+    case failed
 
     public var isTerminal: Bool {
         switch self {
-        case .cancelled, .rejected: return true
+        case .cancelled, .reversed, .rejected, .settled, .failed: return true
         default: return false
         }
     }
 }
 
 /// RewardsEngine record: TreasuryMilestoneReward.
-public struct TreasuryMilestoneReward: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct TreasuryMilestoneReward: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var channel: String
-    public var exchangeRate: Double
-    public var riskScore: Double
+    public var limitAmount: Money
+    public var closedAt: Date?
+    public var customerID: String
+    public var sequence: Int64
+    public var retryCount: Int64
+    public var interestRate: Double
+    public var currency: CurrencyCode
+    public var approvedBy: String?
+    public var memo: String?
     public var tags: [String]
     public var createdAt: Date
-    public var productCode: String
-    public var sequence: Int64
-    public var reference: String
-    public var currency: CurrencyCode
+    public var branchCode: String
+    public var isReconciled: Bool
+    public var effectiveAt: Date
     public var status: TreasuryMilestoneRewardStatus
 
-    public init(id: String, channel: String, exchangeRate: Double, riskScore: Double, tags: [String], createdAt: Date, productCode: String, sequence: Int64, reference: String, currency: CurrencyCode, status: TreasuryMilestoneRewardStatus) {
+    public init(id: String, limitAmount: Money, closedAt: Date?, customerID: String, sequence: Int64, retryCount: Int64, interestRate: Double, currency: CurrencyCode, approvedBy: String?, memo: String?, tags: [String], createdAt: Date, branchCode: String, isReconciled: Bool, effectiveAt: Date, status: TreasuryMilestoneRewardStatus) {
         self.id = id
-        self.channel = channel
-        self.exchangeRate = exchangeRate
-        self.riskScore = riskScore
+        self.limitAmount = limitAmount
+        self.closedAt = closedAt
+        self.customerID = customerID
+        self.sequence = sequence
+        self.retryCount = retryCount
+        self.interestRate = interestRate
+        self.currency = currency
+        self.approvedBy = approvedBy
+        self.memo = memo
         self.tags = tags
         self.createdAt = createdAt
-        self.productCode = productCode
-        self.sequence = sequence
-        self.reference = reference
-        self.currency = currency
+        self.branchCode = branchCode
+        self.isReconciled = isReconciled
+        self.effectiveAt = effectiveAt
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case channel = "channel"
-        case exchangeRate = "exchange_rate"
-        case riskScore = "risk_score"
+        case limitAmount = "limit_amount"
+        case closedAt = "closed_at"
+        case customerID = "customer_i_d"
+        case sequence = "sequence"
+        case retryCount = "retry_count"
+        case interestRate = "interest_rate"
+        case currency = "currency"
+        case approvedBy = "approved_by"
+        case memo = "memo"
         case tags = "tags"
         case createdAt = "created_at"
-        case productCode = "product_code"
-        case sequence = "sequence"
-        case reference = "reference"
-        case currency = "currency"
+        case branchCode = "branch_code"
+        case isReconciled = "is_reconciled"
+        case effectiveAt = "effective_at"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if !exchangeRate.isFinite || exchangeRate < 0 { issues.append(ValidationIssue(field: "exchangeRate", message: "must be a non-negative number")) }
-        if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
+        if limitAmount.isNegative { issues.append(ValidationIssue(field: "limitAmount", message: "must not be negative")) }
+        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
         if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if retryCount < 0 { issues.append(ValidationIssue(field: "retryCount", message: "must not be negative")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = approvedBy, value.count > 140 { issues.append(ValidationIssue(field: "approvedBy", message: "is longer than 140 characters", severity: .warning)) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "channel", "exchange_rate", "risk_score", "tags", "created_at", "product_code", "sequence", "reference", "currency", "status"]
+    public static let csvHeader: [String] = ["id", "limit_amount", "closed_at", "customer_i_d", "sequence", "retry_count", "interest_rate", "currency", "approved_by", "memo", "tags", "created_at", "branch_code", "is_reconciled", "effective_at", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            channel,
-            String(exchangeRate),
-            String(riskScore),
+            MoneyFormatter.format(limitAmount),
+            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
+            customerID,
+            String(sequence),
+            String(retryCount),
+            String(interestRate),
+            currency.rawValue,
+            (approvedBy ?? ""),
+            (memo ?? ""),
             tags.joined(separator: "|"),
             String(Int(createdAt.timeIntervalSince1970)),
-            productCode,
-            String(sequence),
-            reference,
-            currency.rawValue,
+            branchCode,
+            (isReconciled ? "Y" : "N"),
+            String(Int(effectiveAt.timeIntervalSince1970)),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "TreasuryMilestoneReward \(id) [\(status.rawValue)] \(channel) · \(String(Int(createdAt.timeIntervalSince1970))) · \(productCode) · \(String(sequence))"
+        "TreasuryMilestoneReward \(id) [\(status.rawValue)] \(MoneyFormatter.format(limitAmount)) · \(customerID) · \(String(sequence)) · \(String(retryCount))"
     }
 
     public static func sample(seed: Int, prefix: String = "TRE") -> TreasuryMilestoneReward {
         TreasuryMilestoneReward(
             id: "\(prefix)-\(seed)",
-            channel: "\(prefix)-0-\(seed)",
-            exchangeRate: Double(seed % 101) / 100.0,
-            riskScore: Double(seed % 102) / 100.0,
-            tags: ["3", "\(seed)"],
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 64)),
-            productCode: "\(prefix)-5-\(seed)",
-            sequence: Int64(seed &* 17),
-            reference: "\(prefix)-7-\(seed)",
+            limitAmount: Money(minorUnits: Int64((seed &* 37) % 1_000_000), currency: .usd),
+            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 91)) : nil,
+            customerID: "\(prefix)-2-\(seed)",
+            sequence: Int64(seed &* 14),
+            retryCount: Int64(seed &* 15),
+            interestRate: Double(seed % 105) / 100.0,
             currency: CurrencyCode.allCases[seed % CurrencyCode.allCases.count],
+            approvedBy: seed % 3 == 0 ? nil : "note-7-\(seed)",
+            memo: seed % 3 == 0 ? nil : "note-8-\(seed)",
+            tags: ["9", "\(seed)"],
+            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 70)),
+            branchCode: "\(prefix)-11-\(seed)",
+            isReconciled: seed % 2 == 0,
+            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
             status: TreasuryMilestoneRewardStatus.allCases[seed % TreasuryMilestoneRewardStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: TreasuryMilestoneReward) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if limitAmount != previous.limitAmount {
+            changes.append(FieldChange(field: "limit_amount", oldValue: MoneyFormatter.format(previous.limitAmount), newValue: MoneyFormatter.format(limitAmount)))
+        }
+        if closedAt != previous.closedAt {
+            changes.append(FieldChange(field: "closed_at", oldValue: previous.closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "", newValue: closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? ""))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if retryCount != previous.retryCount {
+            changes.append(FieldChange(field: "retry_count", oldValue: String(previous.retryCount), newValue: String(retryCount)))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if currency != previous.currency {
+            changes.append(FieldChange(field: "currency", oldValue: previous.currency.rawValue, newValue: currency.rawValue))
+        }
+        if approvedBy != previous.approvedBy {
+            changes.append(FieldChange(field: "approved_by", oldValue: (previous.approvedBy ?? ""), newValue: (approvedBy ?? "")))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if createdAt != previous.createdAt {
+            changes.append(FieldChange(field: "created_at", oldValue: String(Int(previous.createdAt.timeIntervalSince1970)), newValue: String(Int(createdAt.timeIntervalSince1970))))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if isReconciled != previous.isReconciled {
+            changes.append(FieldChange(field: "is_reconciled", oldValue: (previous.isReconciled ? "Y" : "N"), newValue: (isReconciled ? "Y" : "N")))
+        }
+        if effectiveAt != previous.effectiveAt {
+            changes.append(FieldChange(field: "effective_at", oldValue: String(Int(previous.effectiveAt.timeIntervalSince1970)), newValue: String(Int(effectiveAt.timeIntervalSince1970))))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> TreasuryMilestoneReward {
+        var copy = self
+        copy.customerID = Redaction.mask(customerID)
+        copy.approvedBy = Redaction.mask(approvedBy)
+        copy.memo = Redaction.mask(memo)
+        copy.tags = Redaction.mask(tags)
+        copy.branchCode = Redaction.mask(branchCode)
+        return copy
+    }
+
+    public func withLimitAmount(_ value: Money) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.limitAmount = value
+        return copy
+    }
+
+    public func withClosedAt(_ value: Date?) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.closedAt = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withRetryCount(_ value: Int64) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.retryCount = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withCurrency(_ value: CurrencyCode) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.currency = value
+        return copy
+    }
+
+    public func withApprovedBy(_ value: String?) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.approvedBy = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withCreatedAt(_ value: Date) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.createdAt = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withIsReconciled(_ value: Bool) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.isReconciled = value
+        return copy
+    }
+
+    public func withEffectiveAt(_ value: Date) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.effectiveAt = value
+        return copy
+    }
+
+    public func withStatus(_ value: TreasuryMilestoneRewardStatus) -> TreasuryMilestoneReward {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case limitAmount
+        case customerID
+        case sequence
+        case retryCount
+        case interestRate
+        case createdAt
+        case branchCode
+        case effectiveAt
+    }
+
+    public static func sorted(_ records: [TreasuryMilestoneReward], by key: SortKey, ascending: Bool = true) -> [TreasuryMilestoneReward] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .limitAmount:
+            return records.sorted { ascending ? $0.limitAmount.minorUnits < $1.limitAmount.minorUnits : $0.limitAmount.minorUnits > $1.limitAmount.minorUnits }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .retryCount:
+            return records.sorted { ascending ? $0.retryCount < $1.retryCount : $0.retryCount > $1.retryCount }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        case .createdAt:
+            return records.sorted { ascending ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .effectiveAt:
+            return records.sorted { ascending ? $0.effectiveAt < $1.effectiveAt : $0.effectiveAt > $1.effectiveAt }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var limitAmountTotal: Int64 = 0
+        public var limitAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var retryCountTotal: Int64 = 0
+        public var retryCountMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [TreasuryMilestoneReward]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.limitAmountTotal += record.limitAmount.minorUnits
+            acc.limitAmountMax = Swift.max(acc.limitAmountMax ?? record.limitAmount.minorUnits, record.limitAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.retryCountTotal += record.retryCount
+            acc.retryCountMax = Swift.max(acc.retryCountMax ?? record.retryCount, record.retryCount)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 

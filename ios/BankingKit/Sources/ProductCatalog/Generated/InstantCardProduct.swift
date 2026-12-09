@@ -5,146 +5,365 @@ import BankingCore
 import Fees
 
 public enum InstantCardProductStatus: String, Codable, CaseIterable, Sendable {
-    case reversed
-    case inReview
-    case cancelled
-    case expired
+    case active
+    case failed
+    case draft
+    case settled
 
     public var isTerminal: Bool {
         switch self {
-        case .reversed, .cancelled, .expired: return true
+        case .failed, .settled: return true
         default: return false
         }
     }
 }
 
 /// ProductCatalog record: InstantCardProduct.
-public struct InstantCardProduct: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable {
+public struct InstantCardProduct: Codable, Hashable, Sendable, Identifiable, Validatable, CSVRepresentable, Auditable, Redactable {
     public var id: String
-    public var accountNumber: String
-    public var interestRate: Double
+    public var parentID: String?
     public var riskScore: Double
-    public var notes: [String]
-    public var productCode: String
-    public var counterpartyIBAN: String
-    public var closedAt: Date?
-    public var effectiveAt: Date
-    public var channel: String
-    public var reference: String
-    public var postedAt: Date?
-    public var merchantCategoryCode: Int64
-    public var amount: Money
-    public var createdAt: Date
+    public var settlementDate: Date
+    public var isPrimary: Bool
+    public var branchCode: String
+    public var region: String
     public var feeAmount: Money
+    public var tags: [String]
+    public var sequence: Int64
+    public var channel: String
+    public var customerID: String
+    public var reference: String
+    public var interestRate: Double
+    public var memo: String?
     public var status: InstantCardProductStatus
 
-    public init(id: String, accountNumber: String, interestRate: Double, riskScore: Double, notes: [String], productCode: String, counterpartyIBAN: String, closedAt: Date?, effectiveAt: Date, channel: String, reference: String, postedAt: Date?, merchantCategoryCode: Int64, amount: Money, createdAt: Date, feeAmount: Money, status: InstantCardProductStatus) {
+    public init(id: String, parentID: String?, riskScore: Double, settlementDate: Date, isPrimary: Bool, branchCode: String, region: String, feeAmount: Money, tags: [String], sequence: Int64, channel: String, customerID: String, reference: String, interestRate: Double, memo: String?, status: InstantCardProductStatus) {
         self.id = id
-        self.accountNumber = accountNumber
-        self.interestRate = interestRate
+        self.parentID = parentID
         self.riskScore = riskScore
-        self.notes = notes
-        self.productCode = productCode
-        self.counterpartyIBAN = counterpartyIBAN
-        self.closedAt = closedAt
-        self.effectiveAt = effectiveAt
-        self.channel = channel
-        self.reference = reference
-        self.postedAt = postedAt
-        self.merchantCategoryCode = merchantCategoryCode
-        self.amount = amount
-        self.createdAt = createdAt
+        self.settlementDate = settlementDate
+        self.isPrimary = isPrimary
+        self.branchCode = branchCode
+        self.region = region
         self.feeAmount = feeAmount
+        self.tags = tags
+        self.sequence = sequence
+        self.channel = channel
+        self.customerID = customerID
+        self.reference = reference
+        self.interestRate = interestRate
+        self.memo = memo
         self.status = status
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
-        case accountNumber = "account_number"
-        case interestRate = "interest_rate"
+        case parentID = "parent_i_d"
         case riskScore = "risk_score"
-        case notes = "notes"
-        case productCode = "product_code"
-        case counterpartyIBAN = "counterparty_i_b_a_n"
-        case closedAt = "closed_at"
-        case effectiveAt = "effective_at"
-        case channel = "channel"
-        case reference = "reference"
-        case postedAt = "posted_at"
-        case merchantCategoryCode = "merchant_category_code"
-        case amount = "amount"
-        case createdAt = "created_at"
+        case settlementDate = "settlement_date"
+        case isPrimary = "is_primary"
+        case branchCode = "branch_code"
+        case region = "region"
         case feeAmount = "fee_amount"
+        case tags = "tags"
+        case sequence = "sequence"
+        case channel = "channel"
+        case customerID = "customer_i_d"
+        case reference = "reference"
+        case interestRate = "interest_rate"
+        case memo = "memo"
         case status = "status"
     }
 
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
         if id.isEmpty { issues.append(ValidationIssue(field: "id", message: "must not be empty")) }
-        if accountNumber.isEmpty { issues.append(ValidationIssue(field: "accountNumber", message: "must not be empty")) }
-        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = parentID, value.count > 140 { issues.append(ValidationIssue(field: "parentID", message: "is longer than 140 characters", severity: .warning)) }
         if !riskScore.isFinite || riskScore < 0 { issues.append(ValidationIssue(field: "riskScore", message: "must be a non-negative number")) }
-        if notes.count > 32 { issues.append(ValidationIssue(field: "notes", message: "has too many entries", severity: .warning)) }
-        if productCode.isEmpty { issues.append(ValidationIssue(field: "productCode", message: "must not be empty")) }
-        if counterpartyIBAN.isEmpty { issues.append(ValidationIssue(field: "counterpartyIBAN", message: "must not be empty")) }
-        if let value = closedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "closedAt", message: "predates the epoch")) }
-        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
-        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
-        if let value = postedAt, value < Date(timeIntervalSince1970: 0) { issues.append(ValidationIssue(field: "postedAt", message: "predates the epoch")) }
-        if merchantCategoryCode < 0 { issues.append(ValidationIssue(field: "merchantCategoryCode", message: "must not be negative")) }
-        if amount.isNegative { issues.append(ValidationIssue(field: "amount", message: "must not be negative")) }
+        if branchCode.isEmpty { issues.append(ValidationIssue(field: "branchCode", message: "must not be empty")) }
+        if region.isEmpty { issues.append(ValidationIssue(field: "region", message: "must not be empty")) }
         if feeAmount.isNegative { issues.append(ValidationIssue(field: "feeAmount", message: "must not be negative")) }
+        if tags.count > 32 { issues.append(ValidationIssue(field: "tags", message: "has too many entries", severity: .warning)) }
+        if sequence < 0 { issues.append(ValidationIssue(field: "sequence", message: "must not be negative")) }
+        if channel.isEmpty { issues.append(ValidationIssue(field: "channel", message: "must not be empty")) }
+        if customerID.isEmpty { issues.append(ValidationIssue(field: "customerID", message: "must not be empty")) }
+        if reference.isEmpty { issues.append(ValidationIssue(field: "reference", message: "must not be empty")) }
+        if !interestRate.isFinite || interestRate < 0 { issues.append(ValidationIssue(field: "interestRate", message: "must be a non-negative number")) }
+        if let value = memo, value.count > 140 { issues.append(ValidationIssue(field: "memo", message: "is longer than 140 characters", severity: .warning)) }
         return issues
     }
 
-    public static let csvHeader: [String] = ["id", "account_number", "interest_rate", "risk_score", "notes", "product_code", "counterparty_i_b_a_n", "closed_at", "effective_at", "channel", "reference", "posted_at", "merchant_category_code", "amount", "created_at", "fee_amount", "status"]
+    public static let csvHeader: [String] = ["id", "parent_i_d", "risk_score", "settlement_date", "is_primary", "branch_code", "region", "fee_amount", "tags", "sequence", "channel", "customer_i_d", "reference", "interest_rate", "memo", "status"]
 
     public var csvRow: [String] {
         [
             id,
-            accountNumber,
-            String(interestRate),
+            (parentID ?? ""),
             String(riskScore),
-            notes.joined(separator: "|"),
-            productCode,
-            counterpartyIBAN,
-            closedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(Int(effectiveAt.timeIntervalSince1970)),
-            channel,
-            reference,
-            postedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "",
-            String(merchantCategoryCode),
-            MoneyFormatter.format(amount),
-            String(Int(createdAt.timeIntervalSince1970)),
+            String(Int(settlementDate.timeIntervalSince1970)),
+            (isPrimary ? "Y" : "N"),
+            branchCode,
+            region,
             MoneyFormatter.format(feeAmount),
+            tags.joined(separator: "|"),
+            String(sequence),
+            channel,
+            customerID,
+            reference,
+            String(interestRate),
+            (memo ?? ""),
             status.rawValue,
         ]
     }
 
     public var displaySummary: String {
-        "InstantCardProduct \(id) [\(status.rawValue)] \(accountNumber) · \(productCode) · \(counterpartyIBAN) · \(String(Int(effectiveAt.timeIntervalSince1970)))"
+        "InstantCardProduct \(id) [\(status.rawValue)] \(String(Int(settlementDate.timeIntervalSince1970))) · \(branchCode) · \(region) · \(MoneyFormatter.format(feeAmount))"
     }
 
     public static func sample(seed: Int, prefix: String = "INS") -> InstantCardProduct {
         InstantCardProduct(
             id: "\(prefix)-\(seed)",
-            accountNumber: "\(prefix)-0-\(seed)",
-            interestRate: Double(seed % 101) / 100.0,
-            riskScore: Double(seed % 102) / 100.0,
-            notes: ["3", "\(seed)"],
-            productCode: "\(prefix)-4-\(seed)",
-            counterpartyIBAN: "\(prefix)-5-\(seed)",
-            closedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 96)) : nil,
-            effectiveAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 67)),
-            channel: "\(prefix)-8-\(seed)",
-            reference: "\(prefix)-9-\(seed)",
-            postedAt: seed % 2 == 0 ? Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 100)) : nil,
-            merchantCategoryCode: Int64(seed &* 22),
-            amount: Money(minorUnits: Int64((seed &* 49) % 1_000_000), currency: .usd),
-            createdAt: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 73)),
-            feeAmount: Money(minorUnits: Int64((seed &* 51) % 1_000_000), currency: .usd),
+            parentID: seed % 3 == 0 ? nil : "note-0-\(seed)",
+            riskScore: Double(seed % 101) / 100.0,
+            settlementDate: Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + seed * 62)),
+            isPrimary: seed % 2 == 0,
+            branchCode: "\(prefix)-4-\(seed)",
+            region: "\(prefix)-5-\(seed)",
+            feeAmount: Money(minorUnits: Int64((seed &* 43) % 1_000_000), currency: .usd),
+            tags: ["7", "\(seed)"],
+            sequence: Int64(seed &* 19),
+            channel: "\(prefix)-9-\(seed)",
+            customerID: "\(prefix)-10-\(seed)",
+            reference: "\(prefix)-11-\(seed)",
+            interestRate: Double(seed % 112) / 100.0,
+            memo: seed % 3 == 0 ? nil : "note-13-\(seed)",
             status: InstantCardProductStatus.allCases[seed % InstantCardProductStatus.allCases.count]
         )
+    }
+
+    public func changes(from previous: InstantCardProduct) -> [FieldChange] {
+        var changes: [FieldChange] = []
+        if id != previous.id {
+            changes.append(FieldChange(field: "id", oldValue: previous.id, newValue: id))
+        }
+        if parentID != previous.parentID {
+            changes.append(FieldChange(field: "parent_i_d", oldValue: (previous.parentID ?? ""), newValue: (parentID ?? "")))
+        }
+        if riskScore != previous.riskScore {
+            changes.append(FieldChange(field: "risk_score", oldValue: String(previous.riskScore), newValue: String(riskScore)))
+        }
+        if settlementDate != previous.settlementDate {
+            changes.append(FieldChange(field: "settlement_date", oldValue: String(Int(previous.settlementDate.timeIntervalSince1970)), newValue: String(Int(settlementDate.timeIntervalSince1970))))
+        }
+        if isPrimary != previous.isPrimary {
+            changes.append(FieldChange(field: "is_primary", oldValue: (previous.isPrimary ? "Y" : "N"), newValue: (isPrimary ? "Y" : "N")))
+        }
+        if branchCode != previous.branchCode {
+            changes.append(FieldChange(field: "branch_code", oldValue: previous.branchCode, newValue: branchCode))
+        }
+        if region != previous.region {
+            changes.append(FieldChange(field: "region", oldValue: previous.region, newValue: region))
+        }
+        if feeAmount != previous.feeAmount {
+            changes.append(FieldChange(field: "fee_amount", oldValue: MoneyFormatter.format(previous.feeAmount), newValue: MoneyFormatter.format(feeAmount)))
+        }
+        if tags != previous.tags {
+            changes.append(FieldChange(field: "tags", oldValue: previous.tags.joined(separator: "|"), newValue: tags.joined(separator: "|")))
+        }
+        if sequence != previous.sequence {
+            changes.append(FieldChange(field: "sequence", oldValue: String(previous.sequence), newValue: String(sequence)))
+        }
+        if channel != previous.channel {
+            changes.append(FieldChange(field: "channel", oldValue: previous.channel, newValue: channel))
+        }
+        if customerID != previous.customerID {
+            changes.append(FieldChange(field: "customer_i_d", oldValue: previous.customerID, newValue: customerID))
+        }
+        if reference != previous.reference {
+            changes.append(FieldChange(field: "reference", oldValue: previous.reference, newValue: reference))
+        }
+        if interestRate != previous.interestRate {
+            changes.append(FieldChange(field: "interest_rate", oldValue: String(previous.interestRate), newValue: String(interestRate)))
+        }
+        if memo != previous.memo {
+            changes.append(FieldChange(field: "memo", oldValue: (previous.memo ?? ""), newValue: (memo ?? "")))
+        }
+        if status != previous.status {
+            changes.append(FieldChange(field: "status", oldValue: previous.status.rawValue, newValue: status.rawValue))
+        }
+        return changes
+    }
+
+    public func redacted() -> InstantCardProduct {
+        var copy = self
+        copy.parentID = Redaction.mask(parentID)
+        copy.branchCode = Redaction.mask(branchCode)
+        copy.region = Redaction.mask(region)
+        copy.tags = Redaction.mask(tags)
+        copy.channel = Redaction.mask(channel)
+        copy.customerID = Redaction.mask(customerID)
+        copy.reference = Redaction.mask(reference)
+        copy.memo = Redaction.mask(memo)
+        return copy
+    }
+
+    public func withParentID(_ value: String?) -> InstantCardProduct {
+        var copy = self
+        copy.parentID = value
+        return copy
+    }
+
+    public func withRiskScore(_ value: Double) -> InstantCardProduct {
+        var copy = self
+        copy.riskScore = value
+        return copy
+    }
+
+    public func withSettlementDate(_ value: Date) -> InstantCardProduct {
+        var copy = self
+        copy.settlementDate = value
+        return copy
+    }
+
+    public func withIsPrimary(_ value: Bool) -> InstantCardProduct {
+        var copy = self
+        copy.isPrimary = value
+        return copy
+    }
+
+    public func withBranchCode(_ value: String) -> InstantCardProduct {
+        var copy = self
+        copy.branchCode = value
+        return copy
+    }
+
+    public func withRegion(_ value: String) -> InstantCardProduct {
+        var copy = self
+        copy.region = value
+        return copy
+    }
+
+    public func withFeeAmount(_ value: Money) -> InstantCardProduct {
+        var copy = self
+        copy.feeAmount = value
+        return copy
+    }
+
+    public func withTags(_ value: [String]) -> InstantCardProduct {
+        var copy = self
+        copy.tags = value
+        return copy
+    }
+
+    public func withSequence(_ value: Int64) -> InstantCardProduct {
+        var copy = self
+        copy.sequence = value
+        return copy
+    }
+
+    public func withChannel(_ value: String) -> InstantCardProduct {
+        var copy = self
+        copy.channel = value
+        return copy
+    }
+
+    public func withCustomerID(_ value: String) -> InstantCardProduct {
+        var copy = self
+        copy.customerID = value
+        return copy
+    }
+
+    public func withReference(_ value: String) -> InstantCardProduct {
+        var copy = self
+        copy.reference = value
+        return copy
+    }
+
+    public func withInterestRate(_ value: Double) -> InstantCardProduct {
+        var copy = self
+        copy.interestRate = value
+        return copy
+    }
+
+    public func withMemo(_ value: String?) -> InstantCardProduct {
+        var copy = self
+        copy.memo = value
+        return copy
+    }
+
+    public func withStatus(_ value: InstantCardProductStatus) -> InstantCardProduct {
+        var copy = self
+        copy.status = value
+        return copy
+    }
+
+    public enum SortKey: String, CaseIterable, Sendable {
+        case id
+        case riskScore
+        case settlementDate
+        case branchCode
+        case region
+        case feeAmount
+        case sequence
+        case channel
+        case customerID
+        case reference
+        case interestRate
+    }
+
+    public static func sorted(_ records: [InstantCardProduct], by key: SortKey, ascending: Bool = true) -> [InstantCardProduct] {
+        switch key {
+        case .id:
+            return records.sorted { ascending ? $0.id < $1.id : $0.id > $1.id }
+        case .riskScore:
+            return records.sorted { ascending ? $0.riskScore < $1.riskScore : $0.riskScore > $1.riskScore }
+        case .settlementDate:
+            return records.sorted { ascending ? $0.settlementDate < $1.settlementDate : $0.settlementDate > $1.settlementDate }
+        case .branchCode:
+            return records.sorted { ascending ? $0.branchCode < $1.branchCode : $0.branchCode > $1.branchCode }
+        case .region:
+            return records.sorted { ascending ? $0.region < $1.region : $0.region > $1.region }
+        case .feeAmount:
+            return records.sorted { ascending ? $0.feeAmount.minorUnits < $1.feeAmount.minorUnits : $0.feeAmount.minorUnits > $1.feeAmount.minorUnits }
+        case .sequence:
+            return records.sorted { ascending ? $0.sequence < $1.sequence : $0.sequence > $1.sequence }
+        case .channel:
+            return records.sorted { ascending ? $0.channel < $1.channel : $0.channel > $1.channel }
+        case .customerID:
+            return records.sorted { ascending ? $0.customerID < $1.customerID : $0.customerID > $1.customerID }
+        case .reference:
+            return records.sorted { ascending ? $0.reference < $1.reference : $0.reference > $1.reference }
+        case .interestRate:
+            return records.sorted { ascending ? $0.interestRate < $1.interestRate : $0.interestRate > $1.interestRate }
+        }
+    }
+
+    public struct Aggregate: Hashable, Sendable {
+        public var count: Int = 0
+        public var byStatus: [String: Int] = [:]
+        public var riskScoreTotal: Double = 0
+        public var riskScoreMax: Double? = nil
+        public var feeAmountTotal: Int64 = 0
+        public var feeAmountMax: Int64? = nil
+        public var sequenceTotal: Int64 = 0
+        public var sequenceMax: Int64? = nil
+        public var interestRateTotal: Double = 0
+        public var interestRateMax: Double? = nil
+    }
+
+    public static func aggregate(_ records: [InstantCardProduct]) -> Aggregate {
+        records.reduce(into: Aggregate()) { acc, record in
+            acc.count += 1
+            acc.byStatus[record.status.rawValue, default: 0] += 1
+            acc.riskScoreTotal += record.riskScore
+            acc.riskScoreMax = Swift.max(acc.riskScoreMax ?? record.riskScore, record.riskScore)
+            acc.feeAmountTotal += record.feeAmount.minorUnits
+            acc.feeAmountMax = Swift.max(acc.feeAmountMax ?? record.feeAmount.minorUnits, record.feeAmount.minorUnits)
+            acc.sequenceTotal += record.sequence
+            acc.sequenceMax = Swift.max(acc.sequenceMax ?? record.sequence, record.sequence)
+            acc.interestRateTotal += record.interestRate
+            acc.interestRateMax = Swift.max(acc.interestRateMax ?? record.interestRate, record.interestRate)
+        }
     }
 }
 
