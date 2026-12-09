@@ -1,5 +1,12 @@
 version: 2.1
 
+parameters:
+  # Folded into the iOS jobs' save_cache keys and Swift compiler flags. Bump it to make
+  # the next run of the build-tool-cache-demo workflow start completely cold.
+  ios-cache-epoch:
+    type: string
+    default: "1"
+
 # Demo pipeline — mirrors the Chunk Sidecar gates 1:1 so that "sidecar green"
 # reliably means "CI green". Gate order matches .chunk/config.json:
 # install → lint → scan (Trivy) → test → bundle, for each mini-app.
@@ -57,6 +64,89 @@ jobs:
           name: Bundle iOS
           command: cd << parameters.miniapp_path >> && mkdir -p dist/ios/assets && npm run bundle:ios
 
+  # --- Build tool cache demo (iOS) -------------------------------------------------
+  # Three jobs run the same xcodebuild build-for-testing + test-without-building against
+  # the BankingKit Swift package (scripts/ios-build-test.sh). Only the caching differs.
+
+  test-ios-no-cache:
+    macos:
+      xcode: 27.1.0
+    resource_class: m4pro.medium
+    environment:
+      CACHE_EPOCH: << pipeline.parameters.ios-cache-epoch >>
+    steps:
+      - checkout
+      - run:
+          name: xcodebuild build-for-testing + test (no cache)
+          command: scripts/ios-build-test.sh
+      - store_test_results:
+          path: test-results/junit
+      - store_artifacts:
+          path: test-results/logs
+
+  test-ios-save-cache:
+    macos:
+      xcode: 27.1.0
+    resource_class: m4pro.medium
+    environment:
+      CACHE_EPOCH: << pipeline.parameters.ios-cache-epoch >>
+      DERIVED_DATA_PATH: /Users/distiller/bankingkit-derived-data
+    steps:
+      - checkout
+      - run:
+          name: Checksum BankingKit sources
+          command: |
+            cd ios/BankingKit
+            find Package.swift Sources Tests -type f -name '*.swift' | LC_ALL=C sort | xargs shasum -a 256 > /tmp/bankingkit-sources.sha256
+            wc -l < /tmp/bankingkit-sources.sha256
+      - restore_cache:
+          keys:
+            - v<< pipeline.parameters.ios-cache-epoch >>-bankingkit-dd-{{ checksum "/tmp/bankingkit-sources.sha256" }}-{{ .Branch }}
+            - v<< pipeline.parameters.ios-cache-epoch >>-bankingkit-dd-{{ checksum "/tmp/bankingkit-sources.sha256" }}-
+            - v<< pipeline.parameters.ios-cache-epoch >>-bankingkit-dd-
+      - run:
+          name: xcodebuild build-for-testing + test (DerivedData save_cache)
+          command: scripts/ios-build-test.sh
+      - save_cache:
+          key: v<< pipeline.parameters.ios-cache-epoch >>-bankingkit-dd-{{ checksum "/tmp/bankingkit-sources.sha256" }}-{{ .Branch }}
+          paths:
+            - /Users/distiller/bankingkit-derived-data
+      - store_test_results:
+          path: test-results/junit
+      - store_artifacts:
+          path: test-results/logs
+
+  test-ios-build-tool-cache:
+    macos:
+      xcode: 27.1.0
+    resource_class: m4pro.medium
+    environment:
+      CACHE_EPOCH: << pipeline.parameters.ios-cache-epoch >>
+    steps:
+      - checkout
+      - with_tool_cache:
+          tool: xcode
+          steps:
+            - run:
+                name: xcodebuild build-for-testing + test (build tool cache)
+                command: |
+                  sock="${COMPILATION_CACHE_REMOTE_SERVICE_PATH#unix://}"
+                  scripts/ios-build-test.sh \
+                    COMPILATION_CACHE_ENABLE_CACHING=YES \
+                    COMPILATION_CACHE_REMOTE_SERVICE_PATH="$sock" \
+                    COMPILATION_CACHE_ENABLE_PLUGIN=YES \
+                    SWIFT_ENABLE_COMPILE_CACHE=YES \
+                    CLANG_ENABLE_COMPILE_CACHE=YES \
+                    SWIFT_ENABLE_EXPLICIT_MODULES=YES \
+                    SWIFT_USE_INTEGRATED_DRIVER=YES \
+                    CLANG_ENABLE_MODULES=YES \
+                    COMPILATION_CACHE_ENABLE_INTEGRATED_QUERIES=YES \
+                    COMPILATION_CACHE_ENABLE_DETACHED_KEY_QUERIES=YES
+      - store_test_results:
+          path: test-results/junit
+      - store_artifacts:
+          path: test-results/logs
+
 workflows:
   mobile-banking-pipeline:
     jobs:
@@ -68,3 +158,9 @@ workflows:
           name: "Transfers"
           miniapp_name: transfers
           miniapp_path: miniapps/transfers
+
+  build-tool-cache-demo:
+    jobs:
+      - test-ios-no-cache
+      - test-ios-save-cache
+      - test-ios-build-tool-cache
