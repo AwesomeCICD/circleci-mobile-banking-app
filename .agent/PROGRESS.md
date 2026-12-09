@@ -11,7 +11,7 @@
 - [x] Runs A, B, C completed and RESULTS-build-tool-cache.md has measured durations with pipeline links.
   A = pipeline 66, B = 67, C = 68.
 - [x] README section added. No more than 10 macOS pushes used (state the count).
-  **4 macOS pushes** (pipelines 65, 66, 67, 68). The final docs commit uses `[skip ci]`.
+  **5 macOS pushes**: 65, 66, 67 and 68 by the original run, plus 69 from the review fix (test for `DailyLimit.isExhausted`). The docs commits use `[skip ci]`.
 
 ## Decisions
 
@@ -39,3 +39,5 @@
 - Push 4 (a0e1629, pipeline 68) = Run C, added `DailyLimit.isExhausted` in Limits.swift: build-tool-cache 76s vs 234s no-cache. save-cache 198s.
 - Wrote RESULTS-build-tool-cache.md and added the headline numbers to the README section.
 - macOS pushes used: 4
+- Review: checked the task, the config against the docs snippet (matches), job durations in RESULTS against the API for pipelines 66-68 (match within 1s), and that both workflows are green there.
+- Review fix (eb84791, pipeline 69): Run C added the public `DailyLimit.isExhausted` with no test. Added `testIsExhaustedOnlyOnceNothingRemains` to LimitsTests. Pipeline 69: all three iOS jobs and validate-miniapp green, 991 tests pass in each iOS job, including the new one. macOS pushes used: 5 of 10.
