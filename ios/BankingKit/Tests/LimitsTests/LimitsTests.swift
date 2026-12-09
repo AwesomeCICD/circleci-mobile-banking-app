@@ -28,4 +28,13 @@ final class LimitsTests: XCTestCase {
         XCTAssertEqual(limit.remaining, 7500)
         XCTAssertFalse(limit.allows(8000))
     }
+
+    func testIsExhaustedOnlyOnceNothingRemains() {
+        var limit = DailyLimit(limitMinorUnits: 10000, spentMinorUnits: 9999)
+        XCTAssertFalse(limit.isExhausted)
+        limit.record(1)
+        XCTAssertTrue(limit.isExhausted)
+        limit.record(500)
+        XCTAssertTrue(limit.isExhausted)
+    }
 }
