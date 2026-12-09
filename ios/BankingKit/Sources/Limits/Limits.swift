@@ -11,6 +11,7 @@ public struct DailyLimit: Hashable, Codable, Sendable {
     }
 
     public var remaining: Int64 { Limits.remainingLimit(spent: spentMinorUnits, limit: limitMinorUnits) }
+    public var isExhausted: Bool { remaining == 0 }
 
     public func allows(_ amountMinorUnits: Int64) -> Bool {
         Limits.withinDailyLimit(amountMinorUnits, spent: spentMinorUnits, limit: limitMinorUnits)
