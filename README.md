@@ -149,7 +149,7 @@ Three jobs on `macos` / Xcode 27.1 / `m4pro.medium` run the same command, [`scri
 | `test-ios-save-cache` | `restore_cache` / `save_cache` of a fixed `-derivedDataPath`, keyed on a checksum of the package sources plus branch, with fallbacks |
 | `test-ios-build-tool-cache` | `with_tool_cache: { tool: xcode }`, passing the cache server socket (`COMPILATION_CACHE_REMOTE_SERVICE_PATH` without `unix://`) and the compilation cache build settings to `xcodebuild` |
 
-Measured results (cold run, empty commit, one-line change) are in [`RESULTS-build-tool-cache.md`](./RESULTS-build-tool-cache.md). Expect a moderate win, not Gradle-style numbers: Xcode's compilation cache works at the object level (compiler outputs keyed on source content), and the docs cite about 29% on WordPress-iOS. Bump the `ios-cache-epoch` pipeline parameter default to make the next run fully cold.
+Measured results (cold run, empty commit, one-line change) are in [`RESULTS-build-tool-cache.md`](./RESULTS-build-tool-cache.md). On the warm runs, build-for-testing dropped from 234-267s with no cache to 71-76s with the build tool cache. The cold run gained nothing, and restoring DerivedData with `save_cache` saved only about 15%. Expect a moderate win, not Gradle-style numbers: Xcode's compilation cache works at the object level (compiler outputs keyed on source content), and the docs cite about 29% on WordPress-iOS. Bump the `ios-cache-epoch` pipeline parameter default to make the next run fully cold.
 
 Build and test locally (macOS, Xcode 26+): `scripts/ios-build-test.sh`. Resize the generated bulk with `python3 scripts/generate-bankingkit.py --types-per-module N`.
 
